@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Dispatch, type SetStateAction } from "react";
 import {
-  Activity, ArrowDownLeft, ArrowUpLeft, BarChart3, Bell, BookOpen, Check, CheckCheck,
+  Activity, ArrowDownLeft, ArrowUpLeft, BarChart3, Bell, BookOpen, Check, CheckCheck, Store,
   ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleDollarSign,
   ClipboardList, Clock3, Coffee, Download, Eye, FileImage, FileText, Filter, Home,
   ImagePlus, LayoutGrid, LogOut, Menu as MenuIcon, Moon, MoreHorizontal, Package,
