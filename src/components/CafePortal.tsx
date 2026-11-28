@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight, CheckCircle2, ChefHat, Eye, EyeOff, KeyRound, LogOut, Plus, ShieldCheck, Store, UserRound, Users } from "lucide-react";
 import { readCafeAccounts, saveCafeAccounts, type CafeAccount, type CafeStaffAccount } from "../data/cafeOnboarding";
 import "./CafeOnboarding.css";
@@ -10,6 +10,7 @@ export default function CafePortal() {
   const slug=decodeURIComponent(parts[0]||"");
   const routeUsername=decodeURIComponent(parts[1]||"");
   const [accounts,setAccounts]=useState<CafeAccount[]>(()=>readCafeAccounts());
+  useEffect(()=>{const sync=()=>setAccounts(readCafeAccounts());window.addEventListener("storage",sync);window.addEventListener("rinna-cafe-onboarding-updated",sync);return()=>{window.removeEventListener("storage",sync);window.removeEventListener("rinna-cafe-onboarding-updated",sync);};},[]);
   const account=accounts.find(x=>x.slug===slug);
   const staff=account?.staff.find(x=>x.username===routeUsername);
   const ownerRoute=account?.username===routeUsername;
@@ -31,7 +32,7 @@ export default function CafePortal() {
   const role=currentStaff?.role || "owner";
   const login=()=>{const current=accounts.find(x=>x.slug===slug);if(username!==routeUsername){setMessage("نام کاربری باید با لینک اختصاصی شما مطابقت داشته باشد.");return;}if(!current||!current.active){setMessage("این حساب پیدا نشد یا غیرفعال است.");return;}if(current.username===username&&current.password===password){setLoggedIn(true);setEditUsername(current.username);setMessage("");return;}const member=current.staff.find(x=>x.username===username&&x.password===password&&x.active);if(member&&member.username===routeUsername){setLoggedIn(true);setEditUsername(member.username);setMessage("");return;}setMessage("نام کاربری یا رمز عبور اشتباه است.");};
   const verify=()=>{if(identity.fullName.trim().length<3||identity.phone.replace(/\D/g,"").length<10||!/^\d{10}$/.test(identity.nationalId)){setMessage("نام، شماره تماس و کد ملی معتبر را وارد کن.");return;}const next=accounts.map(x=>x.id===account?.id?{...x,verified:false,verificationStatus:"pending" as const}:x);save(next);setIdentityDone(true);setMessage("اطلاعات هویتی برای بررسی ثبت شد. پس از تأیید مدیر، دسترسی فعال می‌شود.");};
-  const changeCredentials=()=>{if(editUsername.trim().length<3||editPassword.length<10){setMessage("نام کاربری حداقل ۳ و رمز عبور حداقل ۱۰ کاراکتر باشد.");return;}if(accounts.some(a=>a.id!==account?.id&&(a.username===clean(editUsername)||a.staff.some(s=>s.username===clean(editUsername))))){setMessage("این نام کاربری قبلاً استفاده شده است.");return;}const next=accounts.map(a=>a.id===account?.id?{...a,username:clean(editUsername),password:editPassword}:a);save(next);window.history.replaceState({},"","/"+slug+"/"+clean(editUsername));setMessage("اطلاعات ورود در پیش‌نمایش تغییر کرد.");};
+  const changeCredentials=()=>{if(editUsername.trim().length<3||editPassword.length<10){setMessage("نام کاربری حداقل ۳ و رمز عبور حداقل ۱۰ کاراکتر باشد.");return;}if(accounts.some(a=>(a.id!==account?.id&&a.username===clean(editUsername))||a.staff.some(s=>s.username===clean(editUsername)))){setMessage("این نام کاربری قبلاً استفاده شده است.");return;}const next=accounts.map(a=>a.id===account?.id?{...a,username:clean(editUsername),password:editPassword}:a);save(next);window.history.replaceState({},"","/"+slug+"/"+clean(editUsername));setMessage("اطلاعات ورود در پیش‌نمایش تغییر کرد.");};
   const addStaff=()=>{if(!newStaff.name.trim()||clean(newStaff.username).length<3||newStaff.password.length<10){setMessage("نام، نام کاربری و رمز حداقل ۱۰ کاراکتری را کامل کن.");return;}if(accounts.some(a=>a.username===clean(newStaff.username)||a.staff.some(s=>s.username===clean(newStaff.username)))){setMessage("این نام کاربری قبلاً استفاده شده است.");return;}const member:CafeStaffAccount={id:"ST-"+Date.now().toString(36),name:newStaff.name.trim(),role:newStaff.role,username:clean(newStaff.username),password:newStaff.password,active:true,createdAt:new Date().toISOString()};const next=accounts.map(a=>a.id===account?.id?{...a,staff:[member,...a.staff]}:a);save(next);setNewCredentials(member);setNewStaff({name:"",username:"",role:"cashier",password:""});setMessage("حساب کارمند ساخته شد.");};
   const toggleStaff=(id:string)=>save(accounts.map(a=>a.id===account?.id?{...a,staff:a.staff.map(s=>s.id===id?{...s,active:!s.active}:s)}:a));
   const copy=async(v:string)=>{try{await navigator.clipboard.writeText(v);setMessage("کپی شد.");}catch{setMessage("متن را دستی انتخاب و کپی کن.");}};
