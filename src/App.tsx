@@ -31,7 +31,9 @@ export default function App() {
   if (path === "/distributor" || path.startsWith("/distributor/")) return <DistributorDashboard />;
   if (path.startsWith("/products/")) return <ProductDetail />;
   if (path.startsWith("/sellers/")) return <SellerStore />;
-  if (path.split("/").filter(Boolean).length === 2) return <CafePortal />;
+  const pathSegments = path.split("/").filter(Boolean);
+  const reservedCafeRouteRoots = ["admin","cafe","invite","business","manufacturer","distributor","products","sellers","marketplace","cart","checkout","orders","login","register","contact","about","privacy","terms","support"];
+  if (pathSegments.length === 2 && !reservedCafeRouteRoots.includes(pathSegments[0])) return <CafePortal />;
   if (["/marketplace", "/cart", "/checkout", "/orders"].includes(path) || path.startsWith("/orders/")) return <WholesaleMarketplace />;
   if (path === "/login") return <AccountPage mode="login" />;
   if (path === "/register") return <AccountPage mode="register" />;
