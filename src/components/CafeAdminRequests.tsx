@@ -29,6 +29,7 @@ export default function CafeAdminRequests() {
   const createAccount = () => {
     if (!selected || !slug.trim() || !username.trim() || password.length < 10) { setMessage("آدرس، نام کاربری و رمز حداقل ۱۰ کاراکتری را کامل کن."); return; }
     const cleanSlug = slugify(slug), cleanUser = slugify(username);
+    if (["admin","cafe","invite","business","manufacturer","distributor","products","sellers","marketplace","cart","checkout","orders","login","register","contact","about","privacy","terms","support"].includes(cleanSlug)) { setMessage("این نام برای مسیرهای اصلی RINNA رزرو شده است."); return; }
     if (accounts.some(x => x.slug === cleanSlug)) { setMessage("این آدرس کافه قبلاً استفاده شده است."); return; }
     if (accounts.some(x => x.username === cleanUser) || accounts.some(x => x.staff.some(s => s.username === cleanUser))) { setMessage("این نام کاربری قبلاً استفاده شده است."); return; }
     const account: CafeAccount = { id: "CA-" + Date.now().toString(36), requestId: selected.id, cafeName: selected.cafeName, ownerName: selected.ownerName, phone: selected.phone, city: selected.city, slug: cleanSlug, username: cleanUser, password, active: true, verified: false, verificationStatus: "not-submitted", createdAt: new Date().toISOString(), staff: [] };
