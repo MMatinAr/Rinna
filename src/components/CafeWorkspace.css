@@ -522,3 +522,5 @@
 .cw-addon-library-card>div,.cw-addon-library-card label{display:flex;flex-direction:column;gap:4px;min-width:0}
 .cw-addon-library-card b{font-size:11px}.cw-addon-library-card small,.cw-addon-library-card label span{font-size:8px;color:var(--cw-muted);overflow-wrap:anywhere}
 @media(max-width:640px){.cw-addon-create{grid-template-columns:1fr}.cw-addon-library-grid{grid-template-columns:1fr}.cw-addon-library-card{grid-template-columns:minmax(0,1fr) minmax(110px,.7fr) 32px}}
+
+.cw-tenant-actions{display:grid;gap:6px;margin:10px 12px 14px;padding-top:10px;border-top:1px solid var(--cw-line,#e7ece8)}.cw-tenant-actions .cw-nav-item{width:100%;border:0;background:transparent;text-align:right;cursor:pointer;font:inherit;color:inherit;padding:11px 12px;border-radius:10px;display:flex;align-items:center;gap:12px}.cw-tenant-actions .cw-nav-item:hover{background:rgba(84,122,104,.1)}
