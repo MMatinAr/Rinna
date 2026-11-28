@@ -37,6 +37,7 @@ export default function CafeAdminRequests() {
     setCreated(account); setSelected(null); setMessage("حساب آزمایشی ساخته شد. اطلاعات ورود را فقط از مسیر امن به صاحب کافه بده.");
   };
   const approveIdentity = (account: CafeAccount) => { const next = accounts.map(x => x.id === account.id ? { ...x, verified: true, verificationStatus: "verified" as const } : x); saveCafeAccounts(next); setAccounts(next); setMessage("احراز هویت در پیش‌نمایش تأیید شد."); };
+  const approveIdentity = (account: CafeAccount) => { const next = accounts.map(x => x.id === account.id ? { ...x, verified: true, verificationStatus: "verified" as const } : x); saveCafeAccounts(next); setAccounts(next); setMessage("احراز هویت در پیش‌نمایش تأیید شد."); };
   const copy = async (value: string) => { try { await navigator.clipboard.writeText(value); setMessage("کپی شد."); } catch { setMessage("کپی خودکار در دسترس نیست؛ متن را انتخاب و کپی کن."); } };
   return <section className="co-admin" dir="rtl">
     <div className="co-heading"><div><span className="co-eyebrow">CAFE PARTNERSHIPS</span><h2>درخواست‌های همکاری کافه</h2><p>درخواست‌های ثبت‌شده از صفحه اصلی را بررسی و پس از تأیید، حساب صاحب کافه را دستی بساز.</p></div><div className="co-pending"><Bell size={18}/><b>{pending}</b><span>در انتظار بررسی</span></div></div>
