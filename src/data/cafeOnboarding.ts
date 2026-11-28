@@ -11,6 +11,7 @@ export type CafeAccount = {
   id: string; requestId: string; cafeName: string; ownerName: string; phone: string; city: string;
   slug: string; username: string; password: string; active: boolean; verified: boolean; verificationStatus: "not-submitted" | "pending" | "verified";
   createdAt: string; staff: CafeStaffAccount[];
+  identitySubmission?: { fullName: string; phone: string; nationalIdLast4: string; submittedAt: string };
 };
 const REQUESTS_KEY = "rinna-cafe-cooperation-requests-v1";
 const ACCOUNTS_KEY = "rinna-cafe-accounts-v1";
