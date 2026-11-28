@@ -42,9 +42,9 @@ The data module is `src/data/cafeOnboarding.ts`. Replace its localStorage functi
 
 ### Manual owner provisioning
 
-- `POST /api/v1/admin/cafes/:cafeId/owner-account`
-  - Request: `{ slug, username }` (the server generates a one-time activation credential or invitation).
-  - Response should return a one-time activation URL, not a reusable plaintext password.
+- `POST /api/v1/admin/cafe-cooperation-requests/:requestId/provision`
+  - Request: `{ slug, username }` (the server creates the cafe tenant from the approved request and generates a one-time activation credential or invitation).
+  - Response should return `cafeId` and a one-time activation URL, not a reusable plaintext password.
   - Enforce unique slug and username, reserve platform/system routes, and record the admin actor.
 - `POST /api/v1/auth/activate`
   - Request: `{ token, newPassword }`
@@ -64,7 +64,7 @@ The data module is `src/data/cafeOnboarding.ts`. Replace its localStorage functi
 - `GET /api/v1/admin/cafe-identity-verifications?status=pending`
 - `PATCH /api/v1/admin/cafe-identity-verifications/:verificationId`
   - Admin/authorized verifier; approve or reject with reason and audit trail.
-- The frontend's current national-ID input is only a visual contract. Actual verification must use the approved provider and applicable privacy/retention rules.
+- The frontend's current national-ID input is only a visual contract; only the last four digits are retained in the local preview for admin review. Actual verification must use the approved provider and applicable privacy/retention rules. The full national ID/document must be transmitted directly to the backend over TLS and must never be retained in browser storage or logs.
 
 ### Staff accounts
 
