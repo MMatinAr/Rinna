@@ -25,6 +25,6 @@ export const submitCafeRequest = (input: Omit<CafeRequest, "id" | "createdAt" | 
   saveCafeRequests([request, ...readCafeRequests()]);
   return request;
 };
-export const readCafeAccounts = () => read<CafeAccount>(ACCOUNTS_KEY);
-export const saveCafeAccounts = (items: CafeAccount[]) => write(ACCOUNTS_KEY, items);
+export const readCafeAccounts = () => read<CafeAccount>(ACCOUNTS_KEY).map(account => ({ ...account, staff: Array.isArray(account.staff) ? account.staff : [] }));
+export const saveCafeAccounts = (items: CafeAccount[]) => write(ACCOUNTS_KEY, items.map(account => ({ ...account, staff: Array.isArray(account.staff) ? account.staff : [] })));
 export const ONBOARDING_EVENT = EVENT_NAME;
