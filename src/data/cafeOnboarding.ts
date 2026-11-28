@@ -9,7 +9,7 @@ export type CafeStaffAccount = {
 };
 export type CafeAccount = {
   id: string; requestId: string; cafeName: string; ownerName: string; phone: string; city: string;
-  slug: string; username: string; password: string; active: boolean; verified: boolean;
+  slug: string; username: string; password: string; active: boolean; verified: boolean; verificationStatus: "not-submitted" | "pending" | "verified";
   createdAt: string; staff: CafeStaffAccount[];
 };
 const REQUESTS_KEY = "rinna-cafe-cooperation-requests-v1";
