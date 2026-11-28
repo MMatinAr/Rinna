@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import CafeWorkspace from "./CafeWorkspace";
-import { ArrowRight, CheckCircle2, ChefHat, Eye, EyeOff, KeyRound, LogOut, Plus, ShieldCheck, Store, UserRound, Users } from "lucide-react";
+import { ArrowRight, CheckCircle2, ChefHat, Eye, EyeOff, KeyRound, LogOut, Plus, RefreshCw, ShieldCheck, Store, UserRound, Users } from "lucide-react";
 import { readCafeAccounts, saveCafeAccounts, type CafeAccount, type CafeStaffAccount } from "../data/cafeOnboarding";
 import "./CafeOnboarding.css";
 
