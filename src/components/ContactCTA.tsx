@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { ArrowLeft, CheckCircle2, Info } from "lucide-react";
-
-type LeadRole = "cafe" | "supplier";
+import { submitCafeRequest } from "../data/cafeOnboarding";
 
 const normalizePhone = (value: string) => value
   .replace(/[۰-۹]/g, digit => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
@@ -9,44 +8,50 @@ const normalizePhone = (value: string) => value
   .replace(/[\s()-]/g, "");
 
 export default function ContactCTA() {
-  const [role, setRole] = useState<LeadRole>(() => new URLSearchParams(window.location.search).get("role") === "supplier" ? "supplier" : "cafe");
-  const [name, setName] = useState("");
+  const [cafeName, setCafeName] = useState("");
+  const [ownerName, setOwnerName] = useState("");
   const [phone, setPhone] = useState("");
+  const [city, setCity] = useState("");
   const [error, setError] = useState("");
-  const [validated, setValidated] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
 
   function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
-    setValidated(false);
-    const cleanName = name.trim();
+    setSubmitted(false);
     const cleanPhone = normalizePhone(phone);
     const iranianMobile = /^(?:\+98|0098|98|0)?9\d{9}$/;
-    if (cleanName.length < 2) { setError("لطفاً نام و نام خانوادگی را وارد کن."); return; }
+    if (cafeName.trim().length < 2) { setError("نام کافه را وارد کن."); return; }
+    if (ownerName.trim().length < 3) { setError("نام و نام خانوادگی را کامل وارد کن."); return; }
     if (!iranianMobile.test(cleanPhone)) { setError("شماره موبایل معتبر وارد کن؛ مانند ۰۹۱۲۱۲۳۴۵۶۷."); return; }
-    setValidated(true);
+    if (city.trim().length < 2) { setError("شهر محل فعالیت کافه را وارد کن."); return; }
+    try {
+      submitCafeRequest({ cafeName: cafeName.trim(), ownerName: ownerName.trim(), phone: cleanPhone, city: city.trim() });
+      setSubmitted(true);
+      setCafeName(""); setOwnerName(""); setPhone(""); setCity("");
+    } catch {
+      setError("ثبت درخواست انجام نشد. دوباره تلاش کن.");
+    }
   }
 
   return (
     <section className="section contact-section" id="contact">
       <div className="container contact-card">
         <div className="contact-copy">
-          <span className="eyebrow">شروع گفت‌وگو</span>
-          <h2>برای همکاری با RINNA<br />قدم اول را بردار.</h2>
-          <p>اگر صاحب کسب‌وکار، تولیدکننده یا توزیع‌کننده هستی، اطلاعاتت را ثبت کن تا مسیر مناسب همکاری مشخص شود.</p>
-          <div className="contact-assurance"><CheckCircle2 size={17} /> ثبت درخواست به معنی تعهد یا شروع قطعی همکاری نیست.</div>
+          <span className="eyebrow">همکاری با کافه‌ها</span>
+          <h2>کافه‌ات را به RINNA متصل کن.</h2>
+          <p>اطلاعات کافه و راه ارتباطی‌ات را ثبت کن. درخواستت بررسی می‌شود و نتیجه از طریق تماس به تو اطلاع داده خواهد شد.</p>
+          <div className="contact-assurance"><CheckCircle2 size={17} /> ثبت درخواست رایگان است و به معنی تأیید قطعی همکاری نیست.</div>
         </div>
         <form className="lead-form" onSubmit={submit} noValidate>
-          <div className="role-switch" role="group" aria-label="نوع درخواست">
-            <button type="button" className={role === "cafe" ? "selected" : ""} aria-pressed={role === "cafe"} onClick={() => { setRole("cafe"); setValidated(false); }}>کسب‌وکار خریدار</button>
-            <button type="button" className={role === "supplier" ? "selected" : ""} aria-pressed={role === "supplier"} onClick={() => { setRole("supplier"); setValidated(false); }}>تولیدکننده / توزیع‌کننده</button>
-          </div>
-          <label>نام و نام خانوادگی<input required autoComplete="name" value={name} onChange={event => setName(event.target.value)} placeholder="نام شما" /></label>
-          <label>شماره موبایل<input required type="tel" inputMode="tel" autoComplete="tel" dir="ltr" value={phone} onChange={event => setPhone(event.target.value)} placeholder="0912 123 4567" /></label>
-          <button className="btn submit-btn" type="submit">بررسی اطلاعات <ArrowLeft size={16} /></button>
+          <label>نام کافه<input required value={cafeName} onChange={e=>setCafeName(e.target.value)} placeholder="مثلاً کافه رُستا" /></label>
+          <label>نام و نام خانوادگی<input required autoComplete="name" value={ownerName} onChange={e=>setOwnerName(e.target.value)} placeholder="نام صاحب کافه" /></label>
+          <label>شماره تماس<input required type="tel" inputMode="tel" autoComplete="tel" dir="ltr" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="0912 123 4567" /></label>
+          <label>شهر<input required value={city} onChange={e=>setCity(e.target.value)} placeholder="مثلاً تهران" /></label>
+          <button className="btn submit-btn" type="submit">ثبت درخواست همکاری <ArrowLeft size={16} /></button>
           {error && <p className="form-error" role="alert">{error}</p>}
-          {validated && <p className="form-success" role="status">اطلاعات واردشده معتبر است؛ اما چون سرویس ثبت درخواست هنوز متصل نشده، چیزی ارسال یا ذخیره نشده است.</p>}
-          <p className="lead-form-note"><Info size={14} /> فرم از نظر رابط کاربری آماده است؛ ارسال واقعی پس از اتصال سرویس ثبت درخواست فعال می‌شود.</p>
+          {submitted && <p className="form-success" role="status">درخواست همکاری ثبت شد. پس از بررسی، با شما تماس می‌گیریم.</p>}
+          <p className="lead-form-note"><Info size={14} /> در نسخه فعلی درخواست در مرورگر ذخیره می‌شود؛ برای دریافت واقعی و اعلان سراسری باید API بک‌اند متصل شود.</p>
         </form>
       </div>
     </section>
