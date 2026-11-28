@@ -13,6 +13,7 @@ import DistributorDashboard from "./components/DistributorDashboard";
 import AdminDashboard from "./components/AdminDashboard";
 import BusinessDashboard from "./components/BusinessDashboard";
 import CafeWorkspace from "./components/CafeWorkspace";
+import CafePortal from "./components/CafePortal";
 import InvitationLanding from "./components/InvitationLanding";
 import ProductDetail from "./components/ProductDetail";
 import WholesaleMarketplace from "./components/WholesaleMarketplace";
@@ -30,6 +31,7 @@ export default function App() {
   if (path === "/distributor" || path.startsWith("/distributor/")) return <DistributorDashboard />;
   if (path.startsWith("/products/")) return <ProductDetail />;
   if (path.startsWith("/sellers/")) return <SellerStore />;
+  if (path.split("/").filter(Boolean).length === 2) return <CafePortal />;
   if (["/marketplace", "/cart", "/checkout", "/orders"].includes(path) || path.startsWith("/orders/")) return <WholesaleMarketplace />;
   if (path === "/login") return <AccountPage mode="login" />;
   if (path === "/register") return <AccountPage mode="register" />;
