@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Bell, Check, CheckCircle2, Copy, KeyRound, Link2, RefreshCw, ShieldCheck, Store, X } from "lucide-react";
+import { Bell, Check, CheckCircle2, Copy, RefreshCw, ShieldCheck, Store, X } from "lucide-react";
 import { readCafeAccounts, readCafeRequests, saveCafeAccounts, saveCafeRequests, ONBOARDING_EVENT, type CafeAccount, type CafeRequest } from "../data/cafeOnboarding";
 import "./CafeOnboarding.css";
 
