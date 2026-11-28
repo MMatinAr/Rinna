@@ -1,0 +1,93 @@
+# Cafe onboarding frontend handoff
+
+## Scope implemented in this branch
+
+The frontend now contains a cafe-only cooperation request form, an admin inbox for reviewing requests, manual cafe account provisioning, a cafe owner/staff route shell, owner identity-submission UI, and owner-managed accountant/cashier accounts.
+
+All browser persistence in this branch is a **local frontend preview**. It is not production authentication or cross-device storage. The backend must replace the local adapters before launch.
+
+## Frontend preview flow
+
+1. The homepage `ContactCTA` collects cafe name, owner full name, mobile number, and city.
+2. `submitCafeRequest` stores a request in browser storage and emits `rinna-cafe-onboarding-updated`.
+3. Admin > Commerce & Supply > Cafe cooperation requests shows pending requests and a pending-count badge.
+4. Admin can reject a request or approve it by entering a cafe slug and owner username, then generating a temporary password.
+5. A provisioned owner route is `/:cafeSlug/:ownerUsername`.
+6. Owner signs in, submits identity fields, and sees a pending-review screen. Admin can approve the identity preview from the account list.
+7. Once approved, the owner gets an empty workspace (no seeded orders, invoices, sales, customers, or demo menu records).
+8. Owner can change username/password and create accountant/cashier users with individual usernames, generated passwords, active flags, and routes `/:cafeSlug/:staffUsername`.
+
+The legacy `/cafe` workspace is retained for backward-compatible preview; provisioned cafe accounts use the new two-segment route.
+
+## Browser storage keys (temporary only)
+
+- `rinna-cafe-cooperation-requests-v1`
+- `rinna-cafe-accounts-v1`
+
+The data module is `src/data/cafeOnboarding.ts`. Replace its localStorage functions with API calls and keep UI components independent from storage details.
+
+## Proposed backend API contract
+
+### Public cooperation requests
+
+- `POST /api/v1/cafe-cooperation-requests`
+  - Request: `{ cafeName, ownerName, phone, city }`
+  - Response: `{ id, status: "pending", createdAt }`
+  - Validate and normalize mobile numbers server-side; rate-limit and add spam protection.
+- `GET /api/v1/admin/cafe-cooperation-requests?status=pending`
+  - Admin-only; return paginated request records.
+- `PATCH /api/v1/admin/cafe-cooperation-requests/:requestId`
+  - Request: `{ status: "approved" | "rejected", reviewNote? }`
+  - Admin-only; audit every decision.
+
+### Manual owner provisioning
+
+- `POST /api/v1/admin/cafes/:cafeId/owner-account`
+  - Request: `{ slug, username }` (the server generates a one-time activation credential or invitation).
+  - Response should return a one-time activation URL, not a reusable plaintext password.
+  - Enforce unique slug and username, reserve platform/system routes, and record the admin actor.
+- `POST /api/v1/auth/activate`
+  - Request: `{ token, newPassword }`
+  - Atomically consume a short-lived, single-use token; store only a strong password hash.
+- `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `POST /api/v1/auth/refresh`
+  - Use secure, HttpOnly, SameSite cookies (or the platform's approved session strategy), CSRF protection where applicable, throttling, and session revocation.
+- `GET /api/v1/cafes/:cafeId/me`
+  - Return the authenticated user's role, cafe membership, and permissions. Never infer authorization from the URL.
+- `PATCH /api/v1/cafes/:cafeId/owner-credentials`
+  - Authenticated owner; require current password or step-up verification, validate uniqueness, rotate sessions as appropriate.
+
+### Identity verification
+
+- `POST /api/v1/cafes/:cafeId/identity-verification`
+  - Authenticated owner; accept only the required identity attributes/documents over TLS.
+  - Do not persist national ID or document data in browser storage or application logs.
+- `GET /api/v1/admin/cafe-identity-verifications?status=pending`
+- `PATCH /api/v1/admin/cafe-identity-verifications/:verificationId`
+  - Admin/authorized verifier; approve or reject with reason and audit trail.
+- The frontend's current national-ID input is only a visual contract. Actual verification must use the approved provider and applicable privacy/retention rules.
+
+### Staff accounts
+
+- `POST /api/v1/cafes/:cafeId/staff`
+  - Owner-only; request: `{ fullName, username, role: "accountant" | "cashier" }`.
+  - Server creates a one-time activation invitation; never accept or store an owner-supplied plaintext password as the permanent credential.
+- `GET /api/v1/cafes/:cafeId/staff`
+- `PATCH /api/v1/cafes/:cafeId/staff/:staffId`
+  - Update permitted profile/active state; role changes must be permission-checked.
+- `DELETE /api/v1/cafes/:cafeId/staff/:staffId`
+  - Prefer soft-deactivation/revocation and audit rather than destructive deletion.
+- Accountant/cashier route access must be authorized from the authenticated membership, with tenant isolation enforced on every API request.
+
+### Notifications and SMS
+
+- Emit a backend event when a cooperation request is created; surface it through the admin notification feed or WebSocket/SSE.
+- Send SMS only after the backend confirms the request/activation workflow.
+- Do not send reusable plaintext passwords by SMS. Send a short-lived activation link; the recipient sets their own password. SMS provider credentials and templates belong on the server.
+
+## Security and production blockers
+
+- The current localStorage preview stores account passwords in plaintext to make the UI flow testable. This must be removed before production.
+- Browser storage is user-controlled and shared only within the same browser profile; it is not a notification system or source of truth.
+- Admin pages currently have no real server-side admin authorization.
+- All slug/username uniqueness, role checks, identity status, account activation, audit logging, session management, and tenant boundaries must be enforced server-side.
+- Never trust a path segment, hidden UI, or client-side role flag as authorization.
