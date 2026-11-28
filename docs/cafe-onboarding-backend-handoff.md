@@ -91,3 +91,8 @@ The data module is `src/data/cafeOnboarding.ts`. Replace its localStorage functi
 - Admin pages currently have no real server-side admin authorization.
 - All slug/username uniqueness, role checks, identity status, account activation, audit logging, session management, and tenant boundaries must be enforced server-side.
 - Never trust a path segment, hidden UI, or client-side role flag as authorization.
+## Tenant workspace integration update
+
+The provisioned `/:cafeSlug/:username` owner/staff portal now mounts the full legacy CafeWorkspace feature set after the owner identity gate. Workspace browser data keys are namespaced by cafe slug to prevent cafes sharing one browser profile from overwriting each other's menu, sales, expenses, inventory, theme, and settings. Provisioned tenants start with empty menu, add-ons, inventory, procurement orders, sales, and expenses; the legacy `/cafe` preview keeps its original demo seed data for backward compatibility. Owner/staff route roles are fixed by the provisioned account rather than the legacy role switch. The owner returns to the dedicated staff and credential management screens through workspace shortcuts.
+
+This remains a localStorage-only frontend preview. Tenant namespacing is not a security boundary; the backend must enforce tenant isolation and all role permissions server-side. Staff activation, password handling, and credential changes must be implemented through authenticated backend APIs before production.
