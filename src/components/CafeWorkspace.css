@@ -475,3 +475,36 @@
  .cw-menu-row.inventory>.cw-status{grid-column:1;grid-row:2}
  .cw-menu-row.inventory>.cw-row-actions{grid-column:2;grid-row:2;border:0;padding:0}
 }
+
+
+/* Accountant workspace and cashier order controls */
+.cw-account-tabs{display:flex;gap:7px;flex-wrap:wrap;border-bottom:1px solid var(--cw-border);padding-bottom:10px}
+.cw-account-tabs button{border:1px solid var(--cw-border);background:var(--cw-surface);color:var(--cw-muted);border-radius:9px;padding:9px 15px;font:inherit;font-size:10px;font-weight:700}
+.cw-account-tabs button.active{background:color-mix(in srgb,var(--cw-accent) 12%,var(--cw-surface));border-color:color-mix(in srgb,var(--cw-accent) 40%,var(--cw-border));color:var(--cw-accent)}
+.cw-account-method{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:13px 0;border-bottom:1px solid var(--cw-border);font-size:10px}
+.cw-account-method:last-child{border-bottom:0}
+.cw-account-method>span{display:flex;flex-direction:column;gap:3px;color:var(--cw-muted);min-width:0}
+.cw-account-method>span b{color:var(--cw-text)}
+.cw-account-method small{font-size:9px;color:var(--cw-muted);overflow-wrap:anywhere}
+.cw-account-method> b{font-size:10px;white-space:nowrap}
+.cw-account-table{width:100%;overflow-x:auto;margin-top:15px}
+.cw-account-table-head,.cw-account-table-row{display:grid;grid-template-columns:1fr 1.4fr 1fr 1fr 1fr;gap:12px;align-items:center;min-width:690px;padding:13px 8px;border-bottom:1px solid var(--cw-border);font-size:10px}
+.cw-account-table-head{background:var(--cw-surface-2);border-radius:8px;color:var(--cw-muted);font-size:9px}
+.cw-account-table-row span{color:var(--cw-muted)}
+.cw-account-table-row>b:last-child{text-align:left}
+.cw-expense-form .cw-editor-grid{margin-top:18px}
+.cw-closing-panel{max-width:650px;display:flex;flex-direction:column;gap:14px}
+.cw-closing-panel .cw-cost-preview{margin:0}
+.cw-closing-panel .cw-button{align-self:flex-start}
+.cw-pos-extra{display:flex;flex-direction:column;gap:8px;margin:15px 0;padding:13px 0;border-top:1px solid var(--cw-border);border-bottom:1px solid var(--cw-border)}
+.cw-pos-extra .cw-field-label{margin:3px 0 0}
+.cw-pos-cart .cw-cart-total{padding:7px 0}
+@media(max-width:700px){
+ .cw-account-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .cw-account-tabs button{padding:10px 7px}
+ .cw-account-table-head,.cw-account-table-row{min-width:620px}
+ .cw-page-heading:has(.cw-heading-actions){align-items:flex-start;flex-direction:column}
+ .cw-page-heading .cw-heading-actions{width:100%;flex-wrap:wrap}
+ .cw-page-heading .cw-heading-actions .cw-select{flex:1}
+ .cw-pos-extra{gap:6px}
+}
