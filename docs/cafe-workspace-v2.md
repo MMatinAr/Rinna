@@ -11,8 +11,8 @@
 
 ## Navigation
 Owner: Home, Reports, Menu Management, Inventory & Ingredients, Users, Digital Menu, Cafe Orders, Settings.
-Accountant: Reports, Inventory (read-oriented in the current UI), Cafe Orders.
-Cashier: POS.
+Accountant: Accounting, Inventory (read-only), Supplier Orders (read-only).
+Cashier: POS (order entry and checkout).
 
 ## Menu management
 - One editor owns product details, sale price, recipe ingredients, and cost inputs.
