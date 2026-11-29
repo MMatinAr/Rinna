@@ -96,3 +96,37 @@ The data module is `src/data/cafeOnboarding.ts`. Replace its localStorage functi
 The provisioned `/:cafeSlug/:username` owner/staff portal now mounts the full legacy CafeWorkspace feature set after the owner identity gate. Workspace browser data keys are namespaced by cafe slug to prevent cafes sharing one browser profile from overwriting each other's menu, sales, expenses, inventory, theme, and settings. Provisioned tenants start with empty menu, add-ons, inventory, procurement orders, sales, and expenses; the legacy `/cafe` preview keeps its original demo seed data for backward compatibility. Owner/staff route roles are fixed by the provisioned account rather than the legacy role switch. The owner returns to the dedicated staff and credential management screens through workspace shortcuts.
 
 This remains a localStorage-only frontend preview. Tenant namespacing is not a security boundary; the backend must enforce tenant isolation and all role permissions server-side. Staff activation, password handling, and credential changes must be implemented through authenticated backend APIs before production.
+
+
+## Workspace analytics, recipes, public menu and POS backend contract
+
+All endpoints must derive cafeId from the authenticated membership and enforce tenant isolation and role permissions server-side.
+
+### Dashboard and reports
+- GET /api/v1/cafes/:cafeId/dashboard?from=&to=: paid sales totals, paid/pending invoice counts, expense totals, average ticket, payment-method aggregates, latest invoices and low-stock ingredients.
+- GET /api/v1/cafes/:cafeId/reports?from=&to=&groupBy=day|week|month: revenue, discounts, expenses, cost of goods, gross margin, payment breakdown and invoice rows. Define timezone and date boundaries consistently.
+
+### Menu, recipes and inventory
+- GET|POST|PATCH|DELETE /api/v1/cafes/:cafeId/menu-items: products, categories, active status, prices, descriptions, recipe lines and attached add-ons.
+- GET|POST|PATCH|DELETE /api/v1/cafes/:cafeId/add-ons: add-on active status, price and recipe lines. Inactive add-ons must not be selectable in POS or shown publicly.
+- GET|POST|PATCH /api/v1/cafes/:cafeId/inventory: ingredient identity, canonical unit, on-hand quantity, reorder threshold and stock movements.
+- POST /api/v1/cafes/:cafeId/inventory/recipe-materials: idempotently upsert ingredient references from product/add-on recipes. Newly created ingredients start with zero stock; never invent an on-hand quantity.
+- GET|PUT /api/v1/public/cafes/:slug/menu: public read-only menu payload with active items, category order, descriptions, prices, availability and approved theme settings.
+- POST /api/v1/cafes/:cafeId/menu/publication: owner-only publish/unpublish operation returning a stable public URL and publication version. QR generation must encode that URL.
+- GET|POST|PATCH /api/v1/cafes/:cafeId/staff: owner-only staff profile, role and active-state updates. Credential rotation must use a secure password/activation flow and never expose password hashes.
+
+### POS and invoice APIs
+- POST /api/v1/cafes/:cafeId/invoices: create a pending invoice with human-readable number, title/customer, order type/table, item rows, nested add-ons, quantities, subtotal, discount type (amount or percent), discount amount and total. Recalculate every price and total on the server.
+- GET /api/v1/cafes/:cafeId/invoices?status=pending|paid&limit=10: pending invoices, paid invoices and latest ten invoices with stable sorting.
+- PATCH /api/v1/cafes/:cafeId/invoices/:invoiceId/payment: record payment method and server timestamp. Require an idempotency key and transaction boundary to prevent duplicate payment.
+- PATCH /api/v1/cafes/:cafeId/invoices/:invoiceId: permit edits only while pending and audit changes.
+- GET /api/v1/cafes/:cafeId/customers?query=: return a small, permission-scoped autocomplete result without exposing unnecessary personal data.
+
+### Inventory and accounting invariants
+- On successful payment/fulfilment, deduct product recipe ingredients multiplied by item quantity, plus selected add-on recipe ingredients multiplied by add-on quantity.
+- Reject or explicitly allow negative stock according to a cafe setting; record each movement with invoice, user and timestamp references.
+- Validate discounts server-side: percentage is 0–100, fixed discounts cannot exceed subtotal, and final total cannot be negative.
+- Pending invoices must not count as paid revenue or consume stock before the configured payment/fulfilment event.
+- Store payment method, payment status, paidAt, cashier identity and immutable invoice-line snapshots so later menu-price edits cannot rewrite historical invoices.
+
+The current frontend remains a localStorage preview. These contracts are implementation requirements for the backend handoff, not claims that server endpoints already exist.
