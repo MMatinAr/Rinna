@@ -303,7 +303,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
         {page === "digital" && <DigitalMenuPage brandColor={brandColor} toast={setToast}/>}
         {page === "orders" && <OrdersPage canUpdate={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={tenantMode ? scopedKey("orders") : undefined}/>}
         {page === "settings" && <SettingsPage cafeName={cafeName} setCafeName={setCafeName} brandColor={brandColor} setBrandColor={setBrandColor} showColorPicker={showColorPicker} setShowColorPicker={setShowColorPicker} dark={dark} setDark={setDark} toast={setToast}/>}
-        {page === "pos" && <PosPage items={items.filter((item) => item.active)} activeInvoice={activeInvoice} setActiveInvoice={setActiveInvoice} onCheckout={(sale) => setTransactions(current => [sale, ...current])} toast={setToast}/>}
+        {page === "pos" && <PosPage items={items.filter((item) => item.active)} storageKey={scopedKey("pending-invoices")} activeInvoice={activeInvoice} setActiveInvoice={setActiveInvoice} onCheckout={(sale) => setTransactions(current => [sale, ...current])} toast={setToast}/>}
       </div>
       <footer className="cw-footer"><span>RINNA Cafe Workspace</span><span>نسخه آزمایشی · داده‌ها در همین مرورگر ذخیره می‌شوند</span></footer>
     </main>
@@ -470,13 +470,14 @@ function SettingsPage({cafeName,setCafeName,brandColor,setBrandColor,showColorPi
   </section>;
 }
 
-function PosPage({items,activeInvoice,setActiveInvoice,onCheckout,toast}:{items:CafeMenuItem[];activeInvoice:number;setActiveInvoice:(v:number)=>void;onCheckout:(sale:CafeSale)=>void;toast:(v:string)=>void}) {
+function PosPage({items,storageKey,activeInvoice,setActiveInvoice,onCheckout,toast}:{items:CafeMenuItem[];storageKey:string;activeInvoice:number;setActiveInvoice:(v:number)=>void;onCheckout:(sale:CafeSale)=>void;toast:(v:string)=>void}) {
  const [query,setQuery]=useState(""),[category,setCategory]=useState("all");
  const [editing,setEditing]=useState(false);
  const [draft,setDraft]=useState<{number:number;items:{id:string;name:string;price:number;qty:number}[];orderType:string;table:string;customer:string;discount:string}|null>(null);
- const [pending,setPending]=useState<CafeSale[]>([]),[selectedPendingId,setSelectedPendingId]=useState<string|null>(null);
+ const [pending,setPending]=useState<CafeSale[]>(()=>{try{return JSON.parse(localStorage.getItem(storageKey)||"[]") as CafeSale[];}catch{return [];}}),[selectedPendingId,setSelectedPendingId]=useState<string|null>(null);
  const [addonFor,setAddonFor]=useState<string|null>(null);
  const [addonOpen,setAddonOpen]=useState(false);
+ useEffect(()=>{localStorage.setItem(storageKey,JSON.stringify(pending));},[pending,storageKey]);
  const subtotal=draft?.items.reduce((sum,item)=>sum+item.price*item.qty,0)??0;
  const discountValue=Math.min(subtotal,Math.max(0,Number(draft?.discount||0)||0));
  const total=subtotal-discountValue;
