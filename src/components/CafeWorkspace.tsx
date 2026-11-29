@@ -474,7 +474,7 @@ function PosPage({items,activeInvoice,setActiveInvoice,onCheckout,toast}:{items:
  const [query,setQuery]=useState(""),[category,setCategory]=useState("all");
  const [editing,setEditing]=useState(false);
  const [draft,setDraft]=useState<{number:number;items:{id:string;name:string;price:number;qty:number}[];orderType:string;table:string;customer:string;discount:string}|null>(null);
- const [pending,setPending]=useState<CafeSale[]>([]);
+ const [pending,setPending]=useState<CafeSale[]>([]),[selectedPendingId,setSelectedPendingId]=useState<string|null>(null);
  const [addonFor,setAddonFor]=useState<string|null>(null);
  const [addonOpen,setAddonOpen]=useState(false);
  const subtotal=draft?.items.reduce((sum,item)=>sum+item.price*item.qty,0)??0;
@@ -487,7 +487,7 @@ function PosPage({items,activeInvoice,setActiveInvoice,onCheckout,toast}:{items:
  const add=(item:CafeMenuItem,qty=1)=>setDraft(current=>{if(!current)return current;const found=current.items.find(entry=>entry.id===item.id);return {...current,items:found?current.items.map(entry=>entry.id===item.id?{...entry,qty:entry.qty+qty}:entry):[...current.items,{id:item.id,name:item.name,price:item.price,qty} ]};});
  const addAddon=(item:CafeMenuItem,addon:CafeAddon)=>setDraft(current=>{if(!current)return current;const id=item.id+"::"+addon.id;const found=current.items.find(entry=>entry.id===id);return {...current,items:found?current.items.map(entry=>entry.id===id?{...entry,qty:entry.qty+1}:entry):[...current.items,{id,name:item.name+" · "+addon.name,price:addon.price,qty:1}]};});
  const changeQty=(id:string,delta:number)=>setDraft(current=>current?{...current,items:current.items.map(item=>item.id===id?{...item,qty:item.qty+delta}:item).filter(item=>item.qty>0)}:current);
- const createPending=()=>{if(!draft?.items.length){toast("برای ایجاد فاکتور حداقل یک محصول انتخاب کنید.");return;}const sale:CafeSale={id:"RN-"+String(draft.number).padStart(4,"0"),createdAt:new Date().toISOString(),items:draft.items.map(item=>({...item})),subtotal,discount:discountValue,total, payment:"pending",orderType:draft.orderType,table:draft.orderType==="میز"?draft.table:"",customer:draft.customer.trim()};setPending(current=>[sale,...current]);setDraft(null);setEditing(false);setAddonOpen(false);toast("فاکتور در انتظار پرداخت ایجاد شد.");};
+ const createPending=()=>{if(!draft?.items.length){toast("برای ایجاد فاکتور حداقل یک محصول انتخاب کنید.");return;}const sale:CafeSale={id:"RN-"+String(draft.number).padStart(4,"0"),createdAt:new Date().toISOString(),items:draft.items.map(item=>({...item})),subtotal,discount:discountValue,total, payment:"pending",orderType:draft.orderType,table:draft.orderType==="میز"?draft.table:"",customer:draft.customer.trim()};setPending(current=>[sale,...current]);setSelectedPendingId(sale.id);setDraft(null);setEditing(false);setAddonOpen(false);toast("فاکتور در انتظار پرداخت ایجاد شد.");};
  const confirmPayment=(sale:CafeSale,method:string)=>{const paid={...sale,payment:method,createdAt:new Date().toISOString()};onCheckout(paid);setPending(current=>current.filter(item=>item.id!==sale.id));toast("فاکتور "+sale.id+" با روش "+paymentLabel(method)+" ثبت شد.");};
  const openInvoice=(sale:CafeSale)=>{setDraft({number:Number(sale.id.replace(/\D/g,""))||activeInvoice,items:sale.items.map(item=>({...item})),orderType:sale.orderType,table:sale.table||"میز ۱",customer:sale.customer,discount:String(sale.discount)});setPending(current=>current.filter(item=>item.id!==sale.id));setEditing(true);setCategory("all");};
  return <section className="cw-page cw-pos-page">
@@ -495,7 +495,7 @@ function PosPage({items,activeInvoice,setActiveInvoice,onCheckout,toast}:{items:
   <div className="cw-demo-banner"><Wallet size={16}/> انتخاب روش پرداخت، فاکتور را در دفتر آزمایشی همین مرورگر ثبت می‌کند؛ پرداخت واقعی هنوز متصل نیست.</div>
   <div className="cw-pos-tabs" aria-label="فاکتورهای در انتظار پرداخت">
    {editing ? <div className="cw-pos-category-tabs"><button className={category==="all"?"active":""} onClick={()=>setCategory("all")}>همه</button>{cafeCategories.map(cat=><button key={cat.id} className={category===cat.name?"active":""} onClick={()=>setCategory(cat.name)}>{cat.name}</button>)}</div> :
-    <><div className="cw-pos-tab-caption">فاکتورهای در انتظار پرداخت</div><span className="cw-pos-pending-count">{number(pending.length)}</span><button className="cw-pos-new-tab" onClick={startInvoice}><Plus size={17}/> فاکتور جدید</button></>}
+    <><div className="cw-pos-tab-caption">فاکتورهای در انتظار پرداخت</div><div className="cw-pos-open-tabs">{pending.map(sale=><button key={sale.id} className={selectedPendingId===sale.id?"active":""} onClick={()=>{setSelectedPendingId(sale.id);document.getElementById("cw-"+sale.id)?.scrollIntoView({behavior:"smooth",block:"nearest"});}}>{sale.id}</button>)}</div><span className="cw-pos-pending-count">{number(pending.length)}</span><button className="cw-pos-new-tab" onClick={startInvoice}><Plus size={17}/> فاکتور جدید</button></>}
   </div>
   {editing&&draft&&<>
    <div className="cw-pos-edit-heading"><div><b>در حال ایجاد فاکتور RN-{String(draft.number).padStart(4,"0")}</b><small>{number(draft.items.reduce((sum,item)=>sum+item.qty,0))} عدد محصول انتخاب شده</small></div><button className="cw-button cw-button-ghost" onClick={()=>{setDraft(null);setEditing(false);setAddonOpen(false);}}>لغو فاکتور</button></div>
@@ -518,7 +518,7 @@ function PosPage({items,activeInvoice,setActiveInvoice,onCheckout,toast}:{items:
     </div>
    </div>
   </>}
-  {!editing&&<div className="cw-pos-pending-list">{pending.length?pending.map(sale=><article className="cw-pos-invoice-card" key={sale.id}>
+  {!editing&&<div className="cw-pos-pending-list">{pending.length?pending.map(sale=><article className="cw-pos-invoice-card" id={"cw-"+sale.id} key={sale.id} onMouseEnter={()=>setSelectedPendingId(sale.id)}>
    <div className="cw-pos-invoice-head"><div><span>فاکتور</span><b>{sale.id}</b></div><span className="cw-pos-waiting">در انتظار پرداخت</span></div>
    <div className="cw-pos-invoice-items">{sale.items.map(item=><div key={item.id}><span>{item.name}</span><b>× {number(item.qty)}</b></div>)}</div>
    <div className="cw-pos-invoice-footer"><div><small>مبلغ قابل پرداخت</small><strong>{money(sale.total)}</strong></div>
