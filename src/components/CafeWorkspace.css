@@ -524,3 +524,36 @@
 @media(max-width:640px){.cw-addon-create{grid-template-columns:1fr}.cw-addon-library-grid{grid-template-columns:1fr}.cw-addon-library-card{grid-template-columns:minmax(0,1fr) minmax(110px,.7fr) 32px}}
 
 .cw-tenant-actions{display:grid;gap:6px;margin:10px 12px 14px;padding-top:10px;border-top:1px solid var(--cw-line,#e7ece8)}.cw-tenant-actions .cw-nav-item{width:100%;border:0;background:transparent;text-align:right;cursor:pointer;font:inherit;color:inherit;padding:11px 12px;border-radius:10px;display:flex;align-items:center;gap:12px}.cw-tenant-actions .cw-nav-item:hover{background:rgba(84,122,104,.1)}
+
+/* Consistent native-control fallback and responsive interaction polish */
+.cafe-workspace input[type="number"]::-webkit-inner-spin-button,
+.cafe-workspace input[type="number"]::-webkit-outer-spin-button{
+  -webkit-appearance:none;appearance:none;margin:0
+}
+.cafe-workspace input[type="number"]{-moz-appearance:textfield;appearance:textfield}
+.cafe-workspace select{
+  appearance:none;-webkit-appearance:none;
+  padding-left:38px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2389938d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:left 12px center
+}
+.cafe-workspace input:focus-visible,.cafe-workspace textarea:focus-visible,
+.cafe-workspace select:focus-visible,.cafe-workspace button:focus-visible{
+  outline:3px solid color-mix(in srgb,var(--cw-accent) 28%,transparent);outline-offset:2px
+}
+.cw-select{z-index:6}
+.cw-select-menu{overscroll-behavior:contain}
+.cw-select-option{min-height:38px}
+.cw-modal{overscroll-behavior:contain;scrollbar-gutter:stable}
+.cw-input,.cw-textarea{transition:border-color .18s,box-shadow .18s,background .18s}
+.cw-input:focus,.cw-textarea:focus{box-shadow:0 0 0 3px color-mix(in srgb,var(--cw-accent) 12%,transparent)}
+.cw-button:focus-visible,.cw-icon-button:focus-visible{outline-offset:3px}
+.cw-table-wrap{min-width:0}
+.cw-page-heading,.cw-panel-heading{min-width:0}
+.cw-page-heading>*{min-width:0}
+@media(max-width:600px){
+  .cw-modal-backdrop{overflow-y:auto}
+  .cw-modal{width:100%;box-sizing:border-box}
+  .cw-modal-actions .cw-button{min-height:40px}
+  .cw-select-menu{max-width:min(82vw,320px)}
+}
