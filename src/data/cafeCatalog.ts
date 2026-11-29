@@ -1,5 +1,5 @@
 export type CafeIngredient = { name: string; amount: number; unit: string; unitCost: number };
-export type CafeAddon = { id: string; name: string; price: number; ingredients: CafeIngredient[] };
+export type CafeAddon = { id: string; name: string; price: number; ingredients: CafeIngredient[]; active?: boolean };
 export type CafeMenuItem = {
   id: string; name: string; category: string; price: number; cost: number;
   description: string; active: boolean; ingredients: CafeIngredient[]; addons: CafeAddon[];
@@ -16,7 +16,8 @@ const categorySeeds = [
   { name: "کیک و دسر", items: ["چیزکیک", "براونی", "ردولوت", "کیک هویج", "کیک شکلاتی", "تیرامیسو", "کیک روز", "پاناکوتا", "کرم بروله", "سن‌سباستین"] },
   { name: "کوکی و شیرینی", items: ["کوکی شکلاتی", "کوکی دبل چاکلت", "کوکی ردولوت", "کوکی جو دوسر", "کوکی کره‌ای", "ماکارون", "کروسان ساده", "کروسان شکلاتی", "دونات", "رول دارچین"] },
   { name: "صبحانه و برانچ", items: ["املت", "نیمرو", "صبحانه انگلیسی", "پنکیک", "وافل", "تست آووکادو", "فرنچ تست", "گرانولا", "ساندویچ تخم‌مرغ", "تست پنیر"] },
-  { name: "غذا و میان‌وعده", items: ["پنینی مرغ", "پنینی بوقلمون", "کلاب ساندویچ", "سیب‌زمینی", "سالاد سزار", "سالاد یونانی", "پاستا آلفردو", "پاستا پستو", "سوپ روز", "نان سیر"] }
+  { name: "غذا و میان‌وعده", items: ["پنینی مرغ", "پنینی بوقلمون", "کلاب ساندویچ", "سیب‌زمینی", "سالاد سزار", "سالاد یونانی", "پاستا آلفردو", "پاستا پستو", "سوپ روز", "نان سیر"] },
+  { name: "افزودنی", items: ["سرویس ظرف کیک", "حق رزرو", "کوکی", "مویز", "شکلات", "سس اضافه", "خامه اضافه", "بسته‌بندی بیرون‌بر", "شمع تولد", "قاشق و چنگال"] }
 ];
 
 const recipeBases: Record<string, CafeIngredient[]> = {
@@ -39,7 +40,7 @@ export const cafeCategories = categorySeeds.map((category, index) => ({
 }));
 
 export const cafeAddonLibrary: CafeAddon[] = [
-  { id: "addon-cookie", name: "کوکی", price: 35000, ingredients: [] },
+  { id: "addon-cookie", name: "کوکی", price: 35000, ingredients: [], active: true },
   { id: "addon-truffle", name: "ترافل", price: 28000, ingredients: [] },
   { id: "addon-chocolate", name: "شکلات اضافه", price: 18000, ingredients: [] },
   { id: "addon-caramel", name: "سیروپ کارامل", price: 15000, ingredients: [] },
