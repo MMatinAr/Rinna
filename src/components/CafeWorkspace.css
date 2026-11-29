@@ -262,3 +262,34 @@
 @media(max-width:1050px){.cw-pos-workspace{grid-template-columns:minmax(0,1fr) minmax(290px,.85fr)}.cw-pos-fast-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.cw-pos-workspace{grid-template-columns:1fr}.cw-pos-pending-list{grid-template-columns:1fr}.cw-pos-fast-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.cw-pos-cart{position:static}}
 @media(max-width:680px){.cw-sidebar{overflow-y:auto}.cw-nav{overflow:visible}.cw-pos-tabs{align-items:flex-start;flex-wrap:wrap;padding:8px}.cw-pos-category-tabs{width:100%;flex-basis:100%}.cw-pos-tab-caption{padding:6px}.cw-pos-new-tab{margin-right:auto}.cw-pos-edit-heading{align-items:flex-start}.cw-pos-invoice-footer{flex-wrap:wrap}.cw-pos-invoice-footer>div:first-child{flex-basis:100%}.cw-pos-invoice-footer strong{font-size:20px}}
+
+
+/* Add-on recipes, staff editing and live digital menu preview */
+.cw-addon-recipe-card{display:flex;flex-direction:column;gap:12px}
+.cw-addon-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.cw-addon-card-top>div{display:grid;gap:5px}.cw-addon-card-top small{font-size:10px;color:var(--cw-muted)}
+.cw-addon-recipe-preview{display:grid;gap:4px;min-height:30px;color:var(--cw-muted);font-size:10px}
+.cw-addon-card-actions{display:flex;align-items:center;gap:8px;margin-top:auto}
+.cw-addon-card-actions .cw-button{display:inline-flex;align-items:center;gap:7px}
+.cw-addon-recipe-modal{width:min(760px,100%);max-height:90dvh;overflow:auto}
+.cw-addon-recipe-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:15px 0}
+.cw-addon-recipe-fields label{display:grid;gap:7px;font-size:12px;color:var(--cw-muted)}
+.cw-addon-recipe-fields .cw-toggle-row{display:flex;align-items:center;justify-content:space-between}
+.cw-addon-recipe-rows{display:grid;gap:8px;max-height:300px;overflow:auto}
+.cw-staff-edit-modal{width:min(500px,100%)}
+.cw-digital-color-options button{display:flex;align-items:center;gap:8px}
+.cw-digital-color-options button>span{width:22px;height:22px;border-radius:7px;display:block;border:2px solid #fff;box-shadow:0 0 0 1px var(--cw-border)}
+.cw-digital-color-options button small{font-size:10px;color:var(--cw-muted)}
+.cw-digital-status{display:grid;gap:5px;padding:13px;border-radius:11px;background:var(--cw-surface-2);font-size:12px}
+.cw-digital-status small{color:var(--cw-muted)}
+.cw-digital-live-panel{padding:14px;min-width:0}
+.cw-digital-live-head{display:flex;align-items:center;justify-content:space-between;padding:2px 3px 12px;color:var(--cw-muted);font-size:10px;font-weight:800;letter-spacing:1px}
+.cw-digital-live{max-height:650px;overflow:auto;border-radius:14px;padding:20px;background:var(--digital-bg);color:var(--digital-text);border:1px solid var(--cw-border)}
+.cw-digital-live>header{text-align:center;padding:12px 0 22px}
+.cw-digital-brand-mark{width:48px;height:48px;margin:0 auto 10px;display:grid;place-items:center;border-radius:15px;color:white;font-size:22px;font-weight:900}
+.cw-digital-live>header h2{margin:0;font-size:20px}.cw-digital-live>header p{margin:5px 0;color:var(--cw-muted);font-size:11px}
+.cw-digital-live>section{margin:14px 0}.cw-digital-live>section h3{margin:0 0 8px;padding-bottom:7px;border-bottom:2px solid var(--digital-accent);font-size:13px}
+.cw-digital-live>section article{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--cw-border)}
+.cw-digital-live>section article>div{display:grid;gap:4px}.cw-digital-live>section article b{font-size:12px}.cw-digital-live>section article small{font-size:10px;color:var(--cw-muted);line-height:1.6}.cw-digital-live>section article strong{white-space:nowrap;font-size:11px;color:var(--digital-accent)}
+.cw-digital-live>footer{text-align:center;padding:14px;color:var(--cw-muted);font-size:9px;letter-spacing:1px}
+@media(max-width:620px){.cw-addon-recipe-fields{grid-template-columns:1fr}.cw-digital-live{padding:14px}.cw-addon-recipe-modal{max-height:94dvh}}
