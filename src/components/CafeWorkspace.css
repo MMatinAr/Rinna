@@ -326,3 +326,10 @@
 .cw-pos-direct-pay>.cw-payment-trigger{width:100%;justify-content:center}
 .cw-pos-direct-pay .cw-payment-menu{right:0;left:0;bottom:calc(100% + 5px);width:auto}
 @media(max-width:760px){.cw-pos-recent-section{padding:12px}.cw-pos-discount-row{grid-template-columns:1fr}}
+
+.cw-bulk-modal{width:min(560px,100%);padding:26px;border-radius:20px}
+.cw-bulk-modal .cw-modal-head{padding-bottom:15px;border-bottom:1px solid var(--cw-border);margin-bottom:18px}
+.cw-bulk-modal .cw-field-label{display:block;margin:13px 0 7px;font-size:12px;font-weight:800}
+.cw-bulk-modal .cw-select,.cw-bulk-modal .cw-input{width:100%}
+.cw-bulk-modal .cw-modal-actions{padding-top:17px;margin-top:18px;border-top:1px solid var(--cw-border)}
+.cw-pos-addon-menu{max-width:260px}
