@@ -255,7 +255,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
         {availableNav.map((item) => {
           const Icon = item.icon;
           return <button key={item.id} className={`cw-nav-item ${page === item.id ? "active" : ""}`} onClick={() => changePage(item.id)} title={collapsed ? item.label : undefined}>
-            <Icon size={19}/>{!collapsed && <span>{item.label}</span>}{item.id === "orders" && !collapsed && <i>۲</i>}
+            <Icon size={19}/>{!collapsed && <span>{item.label}</span>}
           </button>;
         })}
       </nav>
@@ -270,13 +270,13 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
       <header className="cw-topbar">
         <div className="cw-topbar-start">
           <button className="cw-icon-button cw-mobile-menu" onClick={() => setMobileNav(true)} aria-label="باز کردن منو"><MenuIcon size={21}/></button>
-          <div className="cw-breadcrumb"><span>کافه</span><ChevronLeft size={14}/><b>{availableNav.find((item) => item.id === page)?.label || "خانه"}</b></div>
+          <div className="cw-breadcrumb"><span>{cafeName}</span><ChevronLeft size={14}/><b>{availableNav.find((item) => item.id === page)?.label || "خانه"}</b></div>
         </div>
         <div className="cw-topbar-actions">
-          {!tenantMode && <div className="cw-role-switch"><ShieldCheck size={15}/><CustomSelect value={role} options={[{label:"صاحب کافه",value:"owner"},{label:"حسابدار",value:"accountant"},{label:"صندوق‌دار",value:"cashier"}]} onChange={(value) => { setRole(value as Role); setPage(value === "cashier" ? "pos" : value === "accountant" ? "accounting" : "home"); }}/></div>}{tenantMode && <button className="cw-icon-button" onClick={onLogout} title="خروج"><LogOut size={18}/></button>}
+          {!tenantMode && <div className="cw-role-switch"><ShieldCheck size={15}/><CustomSelect value={role} options={[{label:"صاحب کافه",value:"owner"},{label:"حسابدار",value:"accountant"},{label:"صندوق‌دار",value:"cashier"}]} onChange={(value) => { setRole(value as Role); setPage(value === "cashier" ? "pos" : value === "accountant" ? "accounting" : "home"); }}/></div>}{tenantMode && <button className="cw-icon-button cw-logout-button" onClick={onLogout} title="خروج از حساب" aria-label="خروج از حساب"><LogOut size={18}/></button>}
           <button className="cw-icon-button" onClick={() => setDark(!dark)} aria-label="تغییر حالت رنگ">{dark ? <Sun size={18}/> : <Moon size={18}/>}</button>
           <button className="cw-icon-button cw-notification" onClick={() => setToast("اعلان جدیدی ندارید.")} aria-label="اعلان‌ها"><Bell size={18}/><i/></button>
-          <span className="cw-topbar-date">شنبه، ۲ آذر ۱۴۰۵</span>
+          <span className="cw-topbar-date">{new Intl.DateTimeFormat("fa-IR", { weekday: "long", day: "numeric", month: "long" }).format(new Date())}</span>
         </div>
       </header>
 
