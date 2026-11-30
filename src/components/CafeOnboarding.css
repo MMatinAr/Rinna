@@ -60,3 +60,20 @@
   .co-work-sidebar nav{grid-template-columns:1fr}.co-work-sidebar nav button{justify-content:flex-start;font-size:13px;padding:11px}
   .co-account-row{display:grid;grid-template-columns:minmax(0,1fr);gap:9px}.co-account-row code{white-space:normal}
 }
+
+/* Keep owner staff/credential pages visually aligned with the cafe workspace theme. */
+.co-workspace{--co-accent:#416b55;--co-bg:#f4f6f3;--co-surface:#fff;--co-text:#223128;--co-muted:#718077;--co-border:#e4ebe5;background:var(--co-bg);color:var(--co-text)}
+.co-workspace .co-work-sidebar,.co-workspace .co-panel,.co-workspace .co-account-row,.co-workspace .co-created,.co-workspace .co-empty-work{background:var(--co-surface);border-color:var(--co-border);color:var(--co-text)}
+.co-workspace .co-login-brand>span,.co-workspace .co-button.co-primary{background:var(--co-accent);border-color:var(--co-accent)}
+.co-workspace .co-work-sidebar nav button.active{background:color-mix(in srgb,var(--co-accent) 11%,var(--co-surface));border-color:color-mix(in srgb,var(--co-accent) 28%,var(--co-border));color:var(--co-accent)}
+.co-workspace .co-work-sidebar nav button:hover,.co-workspace .co-logout:hover{background:color-mix(in srgb,var(--co-accent) 7%,var(--co-surface));color:var(--co-accent)}
+.co-workspace .co-work-header small,.co-workspace .co-empty-work p,.co-workspace .co-panel p{color:var(--co-muted)}
+.co-workspace.co-dark{--co-bg:#151b17;--co-surface:#202923;--co-text:#e5eee7;--co-muted:#a1afa5;--co-border:#344238}
+.co-workspace.co-dark .co-work-sidebar{background:#1b241e;border-color:var(--co-border)}
+.co-workspace.co-dark .co-welcome{background:linear-gradient(115deg,color-mix(in srgb,var(--co-accent) 70%,#172019),#293c30)}
+.co-workspace.co-dark .co-work-sidebar nav button,.co-workspace.co-dark .co-logout{color:var(--co-muted)}
+.co-workspace.co-dark .co-panel input,.co-workspace.co-dark .co-login-card input{background:#17201a;color:var(--co-text);border-color:var(--co-border)}
+.co-workspace.co-dark .co-button.co-light{background:#26332a;color:var(--co-text);border-color:var(--co-border)}
+.co-workspace.co-dark .co-message{background:#26372b;color:#b9d8c0}
+.co-workspace .co-work-header h1,.co-workspace .co-panel h2,.co-workspace .co-account-row b{color:var(--co-text)}
+.co-workspace .co-panel input{background:color-mix(in srgb,var(--co-surface) 92%,var(--co-bg));color:var(--co-text);border-color:var(--co-border)}
