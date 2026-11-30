@@ -548,7 +548,7 @@ function PosPage({items,addonCatalog,tables,shifts,staffName,storageKey,transact
   const [splitItems,setSplitItems]=useState(false),[customerFocused,setCustomerFocused]=useState(false);
   const currentShift=shifts.find(shift=>shift.status==="open");
  
- const currentShift=shifts.find(shift=>shift.status==="open");
+ 
  useEffect(()=>{localStorage.setItem(storageKey,JSON.stringify(pending));window.dispatchEvent(new CustomEvent("rinna-pending-invoices-updated",{detail:{key:storageKey,invoices:pending}}));},[pending,storageKey]);
  const subtotal=draft?.items.reduce((sum,item)=>sum+(item.price+item.addons.reduce((n,addon)=>n+addon.price*addon.qty,0))*item.qty,0)??0;
  const discountInput=Math.max(0,Number(draft?.discount||0)||0);
