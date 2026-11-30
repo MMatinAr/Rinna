@@ -333,3 +333,67 @@
 .cw-bulk-modal .cw-select,.cw-bulk-modal .cw-input{width:100%}
 .cw-bulk-modal .cw-modal-actions{padding-top:17px;margin-top:18px;border-top:1px solid var(--cw-border)}
 .cw-pos-addon-menu{max-width:260px}
+
+
+/* Rinna workspace follow-up: stronger POS hierarchy, addon editor and tables */
+.cw-bulk-modal{width:min(640px,100%);max-height:90dvh;overflow-y:auto;padding:28px;background:var(--cw-surface);border:1px solid var(--cw-border);box-shadow:0 30px 90px rgba(0,0,0,.28)}
+.cw-bulk-modal .cw-modal-head{position:sticky;top:-28px;z-index:3;margin:-2px -2px 20px;padding:4px 2px 17px;background:var(--cw-surface)}
+.cw-bulk-modal .cw-modal-actions{position:sticky;bottom:-28px;background:var(--cw-surface);padding:17px 0 2px}
+.cw-bulk-modal .cw-select-trigger,.cw-bulk-modal .cw-input{min-height:49px;border-radius:12px}
+.cw-bulk-modal .cw-field-label{margin:17px 0 8px}
+.cw-addon-library-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.cw-addon-recipe-card{display:flex;flex-direction:column;align-items:stretch;gap:13px;padding:17px;border-radius:16px;background:var(--cw-surface);box-shadow:0 5px 18px rgba(25,45,32,.035)}
+.cw-addon-card-top{align-items:center;padding-bottom:10px;border-bottom:1px solid var(--cw-border)}
+.cw-addon-card-top>div{gap:7px}.cw-addon-card-top b{font-size:14px}.cw-addon-card-top small{font-size:11px}
+.cw-addon-recipe-card>label{display:grid;grid-template-columns:1fr;gap:7px;color:var(--cw-muted);font-size:11px}
+.cw-addon-recipe-card>label .cw-input{font-size:13px;font-weight:700}
+.cw-addon-recipe-preview{min-height:55px;gap:6px;padding:10px 12px;border-radius:11px;background:var(--cw-surface-2);font-size:11px}
+.cw-addon-card-actions{margin-top:auto;padding-top:5px}.cw-addon-card-actions .cw-button{flex:1;justify-content:center;min-height:40px}
+.cw-addon-recipe-modal{width:min(780px,100%);max-height:92dvh;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:5px;padding:25px}
+.cw-addon-recipe-modal .cw-modal-head{position:sticky;top:-25px;z-index:5;margin:-2px -2px 12px;padding:4px 2px 15px;background:var(--cw-surface)}
+.cw-addon-recipe-fields{flex:0 0 auto;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.cw-addon-recipe-rows{display:grid;gap:9px;max-height:none;overflow:visible;padding:2px 1px}
+.cw-addon-recipe-modal .cw-ingredient-editor{grid-template-columns:minmax(110px,1.5fr) minmax(65px,.6fr) minmax(85px,.7fr) minmax(100px,.8fr) 34px;gap:8px;padding:9px;border:1px solid var(--cw-border);border-radius:12px;background:var(--cw-surface-2)}
+.cw-addon-recipe-modal .cw-modal-actions{position:sticky;bottom:-25px;z-index:5;margin-top:12px;padding:16px 0 2px;background:var(--cw-surface)}
+.cw-pos-tabs{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:12px;border:1px solid var(--cw-border);border-radius:15px;background:var(--cw-surface);box-shadow:var(--cw-shadow)}
+.cw-pos-tab-caption{font-size:12px;font-weight:800;color:var(--cw-text);white-space:nowrap}
+.cw-pos-open-tabs{display:flex;gap:7px;overflow-x:auto;min-width:0;padding:2px;scrollbar-width:thin}
+.cw-pos-open-tabs button{flex:0 0 auto;min-width:88px;padding:10px 14px;border:1px solid var(--cw-border);border-bottom:3px solid transparent;border-radius:10px 10px 7px 7px;background:var(--cw-surface-2);color:var(--cw-muted);font:inherit;font-size:11px;font-weight:700;white-space:nowrap}
+.cw-pos-open-tabs button.active{border-color:color-mix(in srgb,var(--cw-accent) 30%,var(--cw-border));border-bottom-color:var(--cw-accent);background:color-mix(in srgb,var(--cw-accent) 9%,var(--cw-surface));color:var(--cw-accent)}
+.cw-pos-pending-count{display:grid;place-items:center;min-width:28px;height:28px;padding:0 7px;border-radius:9px;background:var(--cw-surface-2);color:var(--cw-text);font-size:11px;font-weight:800}
+.cw-pos-new-tab{display:flex;align-items:center;gap:7px;padding:10px 13px;border:1px solid var(--cw-accent);border-radius:10px;background:var(--cw-accent);color:white;font:inherit;font-size:11px;font-weight:800;white-space:nowrap}
+.cw-pos-pending-section{order:-1;padding:17px;border:1px solid color-mix(in srgb,var(--cw-accent) 28%,var(--cw-border));border-radius:16px;background:color-mix(in srgb,var(--cw-accent) 4%,var(--cw-surface))}
+.cw-pos-cart{position:sticky;top:88px;z-index:25;isolation:isolate}
+.cw-pos-extra{position:relative;z-index:60}.cw-pos-extra .cw-select{position:relative;z-index:70}.cw-pos-extra .cw-select.is-open{z-index:90}.cw-pos-extra .cw-select-menu{z-index:150;max-height:260px;overflow-y:auto}
+.cw-pos-global-addons{display:grid;gap:7px;margin:12px 0 4px;padding:13px 15px;border:1px solid var(--cw-border);border-radius:13px;background:var(--cw-surface-2)}
+.cw-pos-global-addons label{display:flex;align-items:center;gap:9px;font-size:12px;font-weight:800;color:var(--cw-text)}
+.cw-pos-global-addons input{width:17px;height:17px;accent-color:var(--cw-accent)}
+.cw-pos-global-addons>span{font-size:11px;color:var(--cw-accent);font-weight:700}.cw-pos-global-addons>small{font-size:10px;color:var(--cw-muted)}
+.cw-pos-addon-trigger.is-selected{background:#e2f5e8!important;border-color:#48a86a!important;color:#21834a!important}
+.cw-pos-addon-menu button.selected{background:color-mix(in srgb,var(--cw-accent) 12%,var(--cw-surface-2));color:var(--cw-accent)}
+.cw-line-note{min-height:36px!important;margin-top:8px;padding:7px 9px!important;font-size:10px!important}
+.cw-cart-note{display:block;color:var(--cw-accent)!important;margin-top:4px}
+.cw-line-addon-actions{position:relative;margin-top:7px}.cw-line-addon-actions>.cw-button{min-height:30px;padding:6px 9px;font-size:10px}
+.cw-line-addon-menu{position:absolute;z-index:160;right:0;top:calc(100% + 5px);width:min(230px,75vw);max-height:210px;overflow:auto;padding:6px;border:1px solid var(--cw-border);border-radius:11px;background:var(--cw-surface);box-shadow:0 14px 35px rgba(0,0,0,.16)}
+.cw-line-addon-menu button{display:flex;justify-content:space-between;align-items:center;width:100%;padding:9px;border:0;border-radius:7px;background:transparent;color:var(--cw-text);font:inherit;font-size:11px;text-align:right}.cw-line-addon-menu button:hover{background:var(--cw-surface-2)}
+.cw-shift-control{display:flex;align-items:center;justify-content:space-between;gap:18px;border:1px solid color-mix(in srgb,var(--cw-accent) 28%,var(--cw-border));background:color-mix(in srgb,var(--cw-accent) 5%,var(--cw-surface))}
+.cw-shift-control h2{margin:5px 0;font-size:16px}.cw-shift-control p{margin:0;color:var(--cw-muted);font-size:11px}
+.cw-shift-control-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.cw-shift-report-row{display:grid;grid-template-columns:minmax(150px,1fr) minmax(250px,2fr) auto;align-items:center;gap:15px;padding:14px 0;border-bottom:1px solid var(--cw-border)}.cw-shift-report-row>div:first-child{display:grid;gap:5px}.cw-shift-report-row small{color:var(--cw-muted);font-size:10px}.cw-shift-methods{display:flex;flex-wrap:wrap;gap:7px}.cw-shift-methods span{padding:5px 8px;border-radius:7px;background:var(--cw-surface-2);color:var(--cw-muted);font-size:10px}.cw-shift-report-row>strong{white-space:nowrap;font-size:12px}
+.cw-table-create{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px;margin:15px 0}.cw-table-chip-list{display:flex;flex-wrap:wrap;gap:8px}.cw-table-chip-list>span{display:flex;align-items:center;gap:9px;padding:8px 11px;border:1px solid var(--cw-border);border-radius:10px;background:var(--cw-surface-2);font-size:11px}.cw-table-chip-list button{display:grid;place-items:center;width:22px;height:22px;border:0;border-radius:7px;background:var(--cw-surface);color:var(--cw-muted)}
+@media(max-width:900px){.cw-addon-library-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.cw-pos-tabs{grid-template-columns:1fr auto}.cw-pos-tab-caption{grid-column:1/-1}.cw-pos-open-tabs{grid-column:1/-1;grid-row:2}.cw-pos-pending-count{grid-column:1;grid-row:3}.cw-pos-new-tab{grid-column:2;grid-row:3}}
+@media(max-width:620px){.cw-addon-library-grid{grid-template-columns:1fr}.cw-addon-recipe-modal{max-height:94dvh;padding:17px}.cw-addon-recipe-modal .cw-ingredient-editor{grid-template-columns:1fr 1fr;}.cw-addon-recipe-modal .cw-ingredient-editor input:first-child{grid-column:1/-1}.cw-pos-shift-control{display:block}.cw-shift-control{align-items:flex-start;flex-direction:column}.cw-shift-report-row{grid-template-columns:1fr}.cw-table-create{grid-template-columns:1fr}.cw-pos-tabs{gap:8px;padding:9px}}
+
+/* The cafe staff and credential views inherit the workspace brand and night mode. */
+.co-workspace{--co-accent:#416b55;--co-bg:#f4f6f3;--co-surface:#fff;--co-text:#223128;--co-muted:#718077;--co-border:#e4ebe5;background:var(--co-bg);color:var(--co-text)}
+.co-workspace .co-work-sidebar,.co-workspace .co-panel,.co-workspace .co-account-row,.co-workspace .co-created,.co-workspace .co-empty-work{background:var(--co-surface);border-color:var(--co-border);color:var(--co-text)}
+.co-workspace .co-login-brand>span,.co-workspace .co-button.co-primary{background:var(--co-accent);border-color:var(--co-accent)}
+.co-workspace .co-work-sidebar nav button.active{background:color-mix(in srgb,var(--co-accent) 11%,var(--co-surface));border-color:color-mix(in srgb,var(--co-accent) 28%,var(--co-border));color:var(--co-accent)}
+.co-workspace .co-work-sidebar nav button:hover,.co-workspace .co-logout:hover{background:color-mix(in srgb,var(--co-accent) 7%,var(--co-surface));color:var(--co-accent)}
+.co-workspace .co-work-header small,.co-workspace .co-empty-work p,.co-workspace .co-panel p{color:var(--co-muted)}
+.co-workspace.co-dark{--co-bg:#151b17;--co-surface:#202923;--co-text:#e5eee7;--co-muted:#a1afa5;--co-border:#344238}
+.co-workspace.co-dark .co-work-sidebar{background:#1b241e;border-color:var(--co-border)}
+.co-workspace.co-dark .co-welcome{background:linear-gradient(115deg,color-mix(in srgb,var(--co-accent) 70%,#172019),#293c30)}
+.co-workspace.co-dark .co-work-sidebar nav button,.co-workspace.co-dark .co-logout{color:var(--co-muted)}
+.co-workspace.co-dark .co-panel input,.co-workspace.co-dark .co-login-card input{background:#17201a;color:var(--co-text);border-color:var(--co-border)}
+.co-workspace.co-dark .co-button.co-light{background:#26332a;color:var(--co-text);border-color:var(--co-border)}
+.co-workspace.co-dark .co-message{background:#26372b;color:#b9d8c0}
