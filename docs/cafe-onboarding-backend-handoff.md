@@ -130,3 +130,30 @@ All endpoints must derive cafeId from the authenticated membership and enforce t
 - Store payment method, payment status, paidAt, cashier identity and immutable invoice-line snapshots so later menu-price edits cannot rewrite historical invoices.
 
 The current frontend remains a localStorage preview. These contracts are implementation requirements for the backend handoff, not claims that server endpoints already exist.
+
+
+## Table management and cashier shift closeout
+
+The frontend preview now supports owner-defined cafe tables and cashier shift summaries. These are local browser records only and must be replaced with transactional backend persistence before production.
+
+### Cafe tables
+- `GET /api/v1/cafes/:cafeId/tables`
+- `POST /api/v1/cafes/:cafeId/tables` with `{ number, name }`; enforce unique table numbers per cafe.
+- `PATCH /api/v1/cafes/:cafeId/tables/:tableId` for name/number changes.
+- `DELETE /api/v1/cafes/:cafeId/tables/:tableId` should reject deletion when open invoices reference the table, or archive it while preserving invoice snapshots.
+- POS table options must come from the cafe's configured table list; never fabricate a fixed set of tables.
+
+### Cashier shifts
+- `POST /api/v1/cafes/:cafeId/shifts` opens a shift and records cashier identity, server start timestamp, opening cash float, and device/register identifier.
+- `GET /api/v1/cafes/:cafeId/shifts?from=&to=&status=` returns shifts and their invoice/payment aggregates for authorized owners/accountants.
+- `POST /api/v1/cafes/:cafeId/shifts/:shiftId/close` closes the active cashier shift. Request should include counted cash, card-terminal batch totals/reference, transfer totals, notes, and the cashier's declaration. Server computes expected totals from payments actually posted during the shift and stores variance; it must not trust client-calculated totals.
+- Each successful invoice payment must be atomically assigned to exactly one open shift and record cashier, payment method, paid timestamp, invoice ID, amount, and idempotency key. A pending invoice created on one shift but paid on another belongs to the shift in which payment is accepted.
+- A closed shift is immutable. Corrections require a separate audited adjustment record; do not reopen or overwrite the original closeout.
+- `POST /api/v1/cafes/:cafeId/cash-register/final-close` creates the daily final register close only after all shifts for the business date are closed. It aggregates shift totals, invoice counts, cash/card/transfer/online payment totals, counted cash, variance, refunds, discounts, and adjustment entries.
+- `GET /api/v1/cafes/:cafeId/cash-register/closeouts?from=&to=` exposes daily final closeouts to owners and permitted accountants. Dashboard and reports must show both individual shift summaries and the daily final total without double-counting final-close records as sales.
+- Shift boundaries use the cafe's configured timezone. Use server timestamps, atomic transactions, tenant isolation, role checks, audit logs, and idempotency. Client localStorage data is never authoritative for financial closeout.
+
+### Recommended closeout fields
+- Shift: `id, cafeId, cashierId, startedAt, endedAt, status, invoiceCount, grossSales, discounts, refunds, netSales, paymentTotals, openingCash, expectedCash, countedCash, cashVariance, notes`.
+- Daily close: `businessDate, shiftIds, invoiceCount, netSales, paymentTotals, openingCashTotal, expectedCash, countedCash, cashVariance, refunds, discounts, adjustments, closedBy, closedAt`.
+- Include per-method amounts for cash, POS terminal, card-to-card transfer, and delivery/online providers. Distinguish gross sales, discounts, refunds, and net receipts.
