@@ -85,3 +85,27 @@
 .co-workspace.co-dark .co-account-row code{color:#c4d5c8}
 .co-workspace .co-work-sidebar .co-login-brand b{color:var(--co-text)}
 .co-workspace .co-account-row small,.co-workspace .co-work-header small{color:var(--co-muted)}
+
+
+/* Staff and login settings are overlays on the existing CafeWorkspace, not a second portal shell. */
+.co-integrated-modal-backdrop{z-index:1400;background:rgba(13,25,17,.62);backdrop-filter:blur(5px);padding:clamp(10px,3vw,30px)}
+.co-staff-integrated-modal{width:min(1020px,100%);max-height:min(92dvh,1000px);padding:clamp(18px,2.4vw,30px);border-radius:22px}
+.co-credentials-integrated-modal{width:min(560px,100%);padding:30px;border-radius:22px}
+.co-integrated-staff-create,.co-integrated-staff-list,.co-integrated-edit{padding:17px;margin:12px 0;border:1px solid #e4ebe5;border-radius:15px;background:#f8faf8}
+.co-integrated-staff-create h3,.co-integrated-section-head h3{margin:0;font-size:15px}
+.co-integrated-staff-create .co-form-grid{margin-top:7px}.co-integrated-staff-create .co-actions{margin-top:8px}
+.co-integrated-section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+.co-integrated-section-head>span{padding:5px 9px;border-radius:8px;background:#eaf2eb;color:#4d7658;font-size:11px;font-weight:800}
+.co-integrated-staff-list .co-account-row{background:transparent;border-top:1px solid #e5ece6}
+.co-integrated-staff-list .co-account-row code{max-width:230px}
+.co-integrated-edit{background:#f4f8f4;border-color:#d6e5d9}
+.co-integrated-active{display:flex!important;align-items:center;gap:9px!important}.co-integrated-active input{width:17px!important;min-height:17px!important}
+.co-integrated-modal-backdrop .co-button.co-primary{background:var(--co-accent,#416b55);border-color:var(--co-accent,#416b55)}
+.co-integrated-modal-backdrop.co-dark .co-modal{background:#202923;color:#e5eee7;border-color:#344238}
+.co-integrated-modal-backdrop.co-dark .co-modal label{color:#a1afa5}
+.co-integrated-modal-backdrop.co-dark .co-modal input{background:#17201a;color:#e5eee7;border-color:#344238}
+.co-integrated-modal-backdrop.co-dark .co-integrated-staff-create,.co-integrated-modal-backdrop.co-dark .co-integrated-staff-list,.co-integrated-modal-backdrop.co-dark .co-integrated-edit{background:#1b241e;border-color:#344238}
+.co-integrated-modal-backdrop.co-dark .co-integrated-staff-list .co-account-row{border-color:#344238}
+.co-integrated-modal-backdrop.co-dark .co-integrated-section-head>span{background:#26372b;color:#b9d8c0}
+.co-integrated-modal-backdrop.co-dark .co-icon{background:#26332a;color:#e5eee7;border-color:#344238}
+@media(max-width:640px){.co-integrated-modal-backdrop{padding:8px}.co-staff-integrated-modal,.co-credentials-integrated-modal{max-height:96dvh;padding:15px}.co-integrated-staff-create,.co-integrated-staff-list,.co-integrated-edit{padding:12px}.co-integrated-staff-list .co-account-row{align-items:flex-start}.co-integrated-staff-list .co-account-row code{max-width:100%}}
