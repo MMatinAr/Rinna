@@ -77,7 +77,7 @@ function CustomSelect({ value, options, onChange, placeholder = "انتخاب ک
 }
 
 const navItems: { id: Page; label: string; icon: typeof Home; roles: Role[] }[] = [
-  { id: "home", label: "خانه", icon: Home, roles: ["owner", "cashier"] },
+  { id: "home", label: "خانه", icon: Home, roles: ["owner", "accountant", "cashier"] },
   { id: "reports", label: "گزارشات", icon: BarChart3, roles: ["owner"] },
   { id: "accounting", label: "حسابداری", icon: CircleDollarSign, roles: ["accountant"] },
   { id: "menu", label: "مدیریت منو", icon: Utensils, roles: ["owner"] },
@@ -105,7 +105,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   const routeParts = window.location.pathname.split("/").filter(Boolean);
   const routeRole: Role = tenantMode ? (staffMember?.role || "owner") : routeParts.includes("accountant") ? "accountant" : routeParts.includes("cashier") ? "cashier" : "owner";
   const [role, setRole] = useState<Role>(routeRole);
-  const [page, setPage] = useState<Page>(routeRole === "accountant" ? "accounting" : routeRole === "cashier" ? "pos" : "home");
+  const [page, setPage] = useState<Page>(routeRole === "cashier" ? "pos" : "home");
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const [dark, setDark] = useState(() => readScoped("rinna-cafe-theme") === "dark");
@@ -291,7 +291,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
           <div className="cw-breadcrumb"><span>{cafeName}</span><ChevronLeft size={14}/><b>{availableNav.find((item) => item.id === page)?.label || "خانه"}</b></div>
         </div>
         <div className="cw-topbar-actions">
-          {!tenantMode && <div className="cw-role-switch"><ShieldCheck size={15}/><CustomSelect value={role} options={[{label:"صاحب کافه",value:"owner"},{label:"حسابدار",value:"accountant"},{label:"صندوق‌دار",value:"cashier"}]} onChange={(value) => { setRole(value as Role); setPage(value === "cashier" ? "pos" : value === "accountant" ? "accounting" : "home"); }}/></div>}{tenantMode && <button className="cw-icon-button cw-logout-button" onClick={onLogout} title="خروج از حساب" aria-label="خروج از حساب"><LogOut size={18}/></button>}
+          {!tenantMode && <div className="cw-role-switch"><ShieldCheck size={15}/><CustomSelect value={role} options={[{label:"صاحب کافه",value:"owner"},{label:"حسابدار",value:"accountant"},{label:"صندوق‌دار",value:"cashier"}]} onChange={(value) => { setRole(value as Role); setPage(value === "cashier" ? "pos" : "home"); }}/></div>}{tenantMode && <button className="cw-icon-button cw-logout-button" onClick={onLogout} title="خروج از حساب" aria-label="خروج از حساب"><LogOut size={18}/></button>}
           <button className="cw-icon-button" onClick={() => setDark(!dark)} aria-label="تغییر حالت رنگ">{dark ? <Sun size={18}/> : <Moon size={18}/>}</button>
           <button className="cw-icon-button cw-notification" onClick={() => setToast("اعلان جدیدی ندارید.")} aria-label="اعلان‌ها"><Bell size={18}/><i/></button>
           <span className="cw-topbar-date">{new Intl.DateTimeFormat("fa-IR", { weekday: "long", day: "numeric", month: "long" }).format(new Date())}</span>
@@ -299,7 +299,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
       </header>
 
       <div className="cw-content">
-        {page === "home" && <HomePage cafeName={cafeName} onNavigate={changePage} toast={setToast} sales={transactions} pendingSales={pendingInvoiceSnapshot} expenses={expenses} inventory={inventorySnapshot} shifts={shifts} role={role}/>}
+        {page === "home" && (role === "accountant" ? <AccountantHomePage cafeName={cafeName} onNavigate={changePage} sales={transactions} expenses={expenses} inventory={inventorySnapshot}/> : <HomePage cafeName={cafeName} onNavigate={changePage} toast={setToast} sales={transactions} pendingSales={pendingInvoiceSnapshot} expenses={expenses} inventory={inventorySnapshot} shifts={shifts} role={role}/>)}
         {page === "reports" && <ReportsPage toast={setToast} sales={transactions} expenses={expenses} shifts={shifts}/>}
         {page === "accounting" && <AccountingPage sales={transactions} expenses={expenses} setExpenses={setExpenses} toast={setToast}/> }
         {page === "addons" && <AddonsPage addons={addonCatalog} setAddons={setAddonCatalog} toast={setToast} onRecipeSave={recipe=>registerRecipeMaterials(recipe)}/>}
@@ -335,6 +335,21 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   </div>;
 }
 
+function AccountantHomePage({cafeName,onNavigate,sales,expenses,inventory}:{cafeName:string;onNavigate:(page:Page)=>void;sales:CafeSale[];expenses:CafeExpense[];inventory:{name:string;unit:string;qty:number;min:number}[]}) {
+ const today=new Date(),isToday=(value:string)=>new Date(value).toDateString()===today.toDateString();
+ const todaySales=sales.filter(sale=>isToday(sale.createdAt)),todayExpenses=expenses.filter(expense=>isToday(expense.date));
+ const revenue=todaySales.reduce((sum,sale)=>sum+sale.total,0),expenseTotal=todayExpenses.reduce((sum,expense)=>sum+expense.amount,0);
+ const methods=[{id:"cash",label:"نقدی"},{id:"pos",label:"کارت‌خوان"},{id:"transfer",label:"کارت‌به‌کارت"},{id:"snapp",label:"اسنپ‌فود"}].map(method=>({...method,amount:todaySales.filter(sale=>sale.payment===method.id).reduce((sum,sale)=>sum+sale.total,0)}));
+ const lowStock=inventory.filter(item=>item.qty<=item.min);
+ return <section className="cw-page cw-accountant-home"><div className="cw-page-heading"><div><span className="cw-eyebrow">ACCOUNTANT OVERVIEW</span><h1>مرکز مالی کافه</h1><p>سلامت مالی {cafeName}؛ درآمد، هزینه‌ها و وضعیت مواد اولیه در یک نگاه.</p></div><button className="cw-button cw-button-primary" onClick={()=>onNavigate("accounting")}><CircleDollarSign size={16}/> ورود به حسابداری</button></div>
+ <div className="cw-overview-grid"><MetricCard label="درآمد امروز" value={number(revenue)} suffix="تومان" hint={number(todaySales.length)+" فاکتور پرداخت‌شده"} icon={<Wallet/>} tone="green" onClick={()=>onNavigate("accounting")}/><MetricCard label="هزینه امروز" value={number(expenseTotal)} suffix="تومان" hint={number(todayExpenses.length)+" هزینه ثبت‌شده"} icon={<ArrowDownLeft/>} tone="orange" onClick={()=>onNavigate("accounting")}/><MetricCard label="مانده امروز" value={number(revenue-expenseTotal)} suffix="تومان" hint="درآمد منهای هزینه ثبت‌شده" icon={<TrendingUp/>} tone="blue" onClick={()=>onNavigate("accounting")}/><MetricCard label="فاکتورهای امروز" value={number(todaySales.length)} hint="فاکتورهای پرداخت‌شده" icon={<Receipt/>} tone="violet" onClick={()=>onNavigate("accounting")}/></div>
+ <div className="cw-home-grid cw-accountant-grid"><div className="cw-panel"><div className="cw-panel-heading"><div><h2>ترکیب روش‌های پرداخت</h2><p>مبالغ دریافتی امروز به تفکیک روش</p></div><span className="cw-panel-tag">امروز</span></div>{methods.map(method=><div className="cw-account-method" key={method.id}><span>{method.label}</span><b>{money(method.amount)}</b></div>)}{!todaySales.length&&<div className="cw-empty cw-empty-compact">هنوز پرداختی امروز ثبت نشده است.</div>}</div>
+ <div className="cw-panel"><div className="cw-panel-heading"><div><h2>آخرین تراکنش‌ها</h2><p>فاکتورهای ثبت‌شده در صندوق</p></div><button className="cw-text-button" onClick={()=>onNavigate("accounting")}>دفتر فاکتورها <ChevronLeft size={14}/></button></div>{sales.slice().sort((a,b)=>+new Date(b.createdAt)-+new Date(a.createdAt)).slice(0,6).map(sale=><div className="cw-account-method" key={sale.id}><span><b>{sale.id}</b><small>{sale.customer||sale.orderType} · {new Date(sale.createdAt).toLocaleString("fa-IR")}</small></span><b>{money(sale.total)}</b></div>)}{!sales.length&&<div className="cw-empty cw-empty-compact">تراکنشی برای نمایش وجود ندارد.</div>}</div></div>
+ <div className="cw-home-grid cw-home-grid-bottom"><div className="cw-panel"><div className="cw-panel-heading"><div><h2>وضعیت مواد اولیه</h2><p>مواردی که به حداقل موجودی رسیده‌اند</p></div><button className="cw-text-button" onClick={()=>onNavigate("inventory")}>مشاهده انبار <ChevronLeft size={14}/></button></div>{lowStock.length?lowStock.map(item=><div className="cw-account-method" key={item.name}><span><b>{item.name}</b><small>{number(item.qty)} {item.unit} · حداقل {number(item.min)} {item.unit}</small></span><span className="cw-status inactive">نیازمند تأمین</span></div>):<div className="cw-empty cw-empty-compact"><CheckCircle2 size={20}/><b>موجودی بحرانی ثبت نشده است</b></div>}</div>
+ <div className="cw-panel"><div className="cw-panel-heading"><div><h2>دسترسی سریع</h2><p>عملیات پرتکرار حسابداری</p></div></div><div className="cw-accountant-actions"><button className="cw-button cw-button-soft" onClick={()=>onNavigate("accounting")}><Receipt size={16}/> دفتر فاکتورها و فروش</button><button className="cw-button cw-button-soft" onClick={()=>onNavigate("accounting")}><ArrowDownLeft size={16}/> ثبت و بررسی هزینه‌ها</button><button className="cw-button cw-button-soft" onClick={()=>onNavigate("orders")}><Package size={16}/> سفارش‌های تأمین</button></div></div></div>
+ </section>;
+}
+
 function HomePage({cafeName,onNavigate,toast,sales,pendingSales,expenses,inventory,shifts,role}:{cafeName:string;onNavigate:(page:Page)=>void;toast:(message:string)=>void;sales:CafeSale[];pendingSales:CafeSale[];expenses:CafeExpense[];inventory:{name:string;unit:string;qty:number;min:number}[];shifts:CafeShift[];role:Role}) {
  const today=new Date(),isToday=(value:string)=>new Date(value).toDateString()===today.toDateString();
  const todaysSales=sales.filter(s=>isToday(s.createdAt)),todaysPending=pendingSales.filter(s=>isToday(s.createdAt)),todaysExpenses=expenses.filter(e=>isToday(e.date));
@@ -348,7 +363,7 @@ function HomePage({cafeName,onNavigate,toast,sales,pendingSales,expenses,invento
   <div className="cw-overview-grid">
    <MetricCard label="فروش امروز" value={number(revenue)} suffix="تومان" hint={number(todaysSales.length)+" فاکتور پرداخت‌شده"} icon={<Wallet/>} tone="green" onClick={()=>onNavigate(role==="owner"?"reports":"pos")}/>
    <MetricCard label="فاکتورهای امروز" value={number(todaysSales.length+todaysPending.length)} hint={number(todaysSales.length)+" پرداخت‌شده · "+number(todaysPending.length)+" در انتظار پرداخت"} icon={<Receipt/>} tone="violet" onClick={()=>onNavigate("pos")}/>
-   {role==="owner"?<><MetricCard label="هزینه‌های امروز" value={number(expenseTotal)} suffix="تومان" hint={number(todaysExpenses.length)+" هزینه ثبت‌شده"} icon={<ArrowDownLeft/>} tone="orange" onClick={()=>onNavigate("accounting")}/><MetricCard label="مواد اولیه نیازمند تأمین" value={number(lowStock.length)} hint="بر اساس حداقل موجودی تعریف‌شده" icon={<Package/>} tone="blue" onClick={()=>onNavigate("inventory")}/></>:<><MetricCard label="فروش شیفت جاری" value={number(activeShift?.total||0)} suffix="تومان" hint={number(activeShift?.invoiceCount||0)+" فاکتور پرداخت‌شده"} icon={<CircleDollarSign/>} tone="orange" onClick={()=>onNavigate("pos")}/><MetricCard label="وضعیت شیفت" value={activeShift?"فعال":"بسته"} hint={activeShift?"از "+new Date(activeShift.startedAt).toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit"}):"برای شروع وارد صندوق شوید"} icon={<Clock3/>} tone="blue" onClick={()=>onNavigate("pos")}/></>}
+   {role==="owner"?<><MetricCard label="هزینه‌های امروز" value={number(expenseTotal)} suffix="تومان" hint={number(todaysExpenses.length)+" هزینه ثبت‌شده"} icon={<ArrowDownLeft/>} tone="orange" onClick={()=>onNavigate("reports")}/><MetricCard label="مواد اولیه نیازمند تأمین" value={number(lowStock.length)} hint="بر اساس حداقل موجودی تعریف‌شده" icon={<Package/>} tone="blue" onClick={()=>onNavigate("inventory")}/></>:<><MetricCard label="فروش شیفت جاری" value={number(activeShift?.total||0)} suffix="تومان" hint={number(activeShift?.invoiceCount||0)+" فاکتور پرداخت‌شده"} icon={<CircleDollarSign/>} tone="orange" onClick={()=>onNavigate("pos")}/><MetricCard label="وضعیت شیفت" value={activeShift?"فعال":"بسته"} hint={activeShift?"از "+new Date(activeShift.startedAt).toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit"}):"برای شروع وارد صندوق شوید"} icon={<Clock3/>} tone="blue" onClick={()=>onNavigate("pos")}/></>}
   </div>
   <div className="cw-home-grid">
    <div className="cw-panel cw-sales-panel"><div className="cw-panel-heading"><div><h2>فروش امروز</h2><p>تفکیک فاکتورهای پرداخت‌شده بر اساس روش پرداخت</p></div><span className="cw-panel-tag">امروز</span></div><div className="cw-sales-total"><b>{number(revenue)}</b><small>تومان</small></div><div className="cw-sales-bar">{methods.map(method=><span key={method.id} style={{width:(revenue?method.amount/revenue*100:0)+"%"}}/>)}</div><div className="cw-sales-list">{methods.map(method=><div key={method.id}><span><i/>{method.label}</span><b>{money(method.amount)}</b></div>)}</div>{!todaysSales.length&&<p className="cw-muted">هنوز فاکتور پرداخت‌شده‌ای برای امروز ثبت نشده است.</p>}</div>
