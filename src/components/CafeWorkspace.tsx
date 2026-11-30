@@ -527,7 +527,7 @@ function PosPage({items,addonCatalog,tables,shifts,setShifts,staffName,storageKe
  const [splitItems,setSplitItems]=useState(false),[customerFocused,setCustomerFocused]=useState(false),[countedCash,setCountedCash]=useState("");
  const shiftInit=useRef(false);
  const currentShift=shifts.find(shift=>shift.status==="open");
- useEffect(()=>{if(shiftInit.current)return;shiftInit.current=true;if(!shifts.some(shift=>shift.status==="open"))setShifts(current=>[...current,{id:"SH-"+Date.now(),cashierName:staffName,startedAt:new Date().toISOString(),status:"open",invoiceCount:0,total:0,paymentTotals:{},invoiceIds:[]}]);},[]);
+ useEffect(()=>{if(shiftInit.current)return;shiftInit.current=true;const today=new Date().toDateString();const hasShiftToday=shifts.some(shift=>!shift.finalClose&&new Date(shift.startedAt).toDateString()===today);if(!shifts.some(shift=>shift.status==="open")&&!hasShiftToday)setShifts(current=>[...current,{id:"SH-"+Date.now(),cashierName:staffName,startedAt:new Date().toISOString(),status:"open",invoiceCount:0,total:0,paymentTotals:{},invoiceIds:[]}]);},[]);
  const addonMenuRef=useRef<HTMLDivElement|null>(null);
  useEffect(()=>{localStorage.setItem(storageKey,JSON.stringify(pending));window.dispatchEvent(new CustomEvent("rinna-pending-invoices-updated",{detail:{key:storageKey,invoices:pending}}));},[pending,storageKey]);
  useEffect(()=>{const close=(event:MouseEvent)=>{if(addonMenuRef.current&&!addonMenuRef.current.contains(event.target as Node))setAddonFor(null);};document.addEventListener("mousedown",close);return()=>document.removeEventListener("mousedown",close);},[]);
