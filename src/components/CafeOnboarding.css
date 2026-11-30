@@ -109,3 +109,10 @@
 .co-integrated-modal-backdrop.co-dark .co-integrated-section-head>span{background:#26372b;color:#b9d8c0}
 .co-integrated-modal-backdrop.co-dark .co-icon{background:#26332a;color:#e5eee7;border-color:#344238}
 @media(max-width:640px){.co-integrated-modal-backdrop{padding:8px}.co-staff-integrated-modal,.co-credentials-integrated-modal{max-height:96dvh;padding:15px}.co-integrated-staff-create,.co-integrated-staff-list,.co-integrated-edit{padding:12px}.co-integrated-staff-list .co-account-row{align-items:flex-start}.co-integrated-staff-list .co-account-row code{max-width:100%}}
+
+.co-integrated-modal-backdrop.co-dark .co-select-trigger{background:#17201a;color:#e5eee7;border-color:#344238}
+.co-integrated-modal-backdrop.co-dark .co-select-trigger svg{color:#a1afa5}
+.co-integrated-modal-backdrop.co-dark .co-select-menu{background:#202923;border-color:#344238}
+.co-integrated-modal-backdrop.co-dark .co-select-option{color:#d7e2da}
+.co-integrated-modal-backdrop.co-dark .co-select-option:hover,.co-integrated-modal-backdrop.co-dark .co-select-option.selected{background:#26372b;color:#b9d8c0}
+.co-integrated-modal-backdrop.co-dark .co-select-option svg{color:#b9d8c0}
