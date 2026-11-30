@@ -17,7 +17,9 @@ import type { CafeAccount, CafeStaffAccount } from "../data/cafeOnboarding";
 
 type Role = "owner" | "accountant" | "cashier";
 type Page = "home" | "reports" | "accounting" | "menu" | "addons" | "inventory" | "users" | "digital" | "orders" | "settings" | "pos";
-type CafeSale = { id:string; title?:string; createdAt:string; items:{id:string;name:string;price:number;qty:number;addons?:{id:string;name:string;price:number;qty:number}[]}[]; subtotal:number; discount:number; discountType?:"amount"|"percent"; total:number; payment:string; orderType:string; table:string; customer:string };
+type CafeSale = { id:string; title?:string; createdAt:string; items:{id:string;productId?:string;name:string;price:number;qty:number;note?:string;addons?:{id:string;name:string;price:number;qty:number}[]}[]; subtotal:number; discount:number; discountType?:"amount"|"percent"; total:number; payment:string; orderType:string; table:string; customer:string; shiftId?:string; cashierName?:string };
+type CafeTable = { id:string; name:string };
+type CafeShift = { id:string; cashierName:string; startedAt:string; endedAt?:string; status:"open"|"closed"; invoiceCount:number; total:number; paymentTotals:Record<string,number>; invoiceIds:string[]; finalClose?:boolean };
 type CafeExpense = { id:string; title:string; category:string; amount:number; date:string; note:string };
 type CafeStaff = { id:string; name:string; email:string; role:"accountant"|"cashier"; active:boolean };
 type MenuOption = { label: string; value: string; description?: string };
@@ -75,7 +77,7 @@ function CustomSelect({ value, options, onChange, placeholder = "انتخاب ک
 }
 
 const navItems: { id: Page; label: string; icon: typeof Home; roles: Role[] }[] = [
-  { id: "home", label: "خانه", icon: Home, roles: ["owner"] },
+  { id: "home", label: "خانه", icon: Home, roles: ["owner", "cashier"] },
   { id: "reports", label: "گزارشات", icon: BarChart3, roles: ["owner"] },
   { id: "accounting", label: "حسابداری", icon: CircleDollarSign, roles: ["accountant"] },
   { id: "menu", label: "مدیریت منو", icon: Utensils, roles: ["owner"] },
@@ -133,6 +135,8 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   const [activeInvoice, setActiveInvoice] = useState(4);
   const [transactions, setTransactions] = useState<CafeSale[]>(() => { try { return JSON.parse(readScoped("rinna-cafe-sales", "[]") || "[]") as CafeSale[]; } catch { return []; } });
   const [expenses, setExpenses] = useState<CafeExpense[]>(() => { try { return JSON.parse(readScoped("rinna-cafe-expenses", "[]") || "[]") as CafeExpense[]; } catch { return []; } });
+  const [tables,setTables] = useState<CafeTable[]>(()=>{try{return JSON.parse(readScoped("rinna-cafe-tables","[]")||"[]") as CafeTable[];}catch{return [];}});
+  const [shifts,setShifts] = useState<CafeShift[]>(()=>{try{return JSON.parse(readScoped("rinna-cafe-shifts","[]")||"[]") as CafeShift[];}catch{return [];}});
   const [inventorySnapshot,setInventorySnapshot] = useState<{name:string;unit:string;qty:number;min:number}[]>(()=>{try{const saved=readScoped("inventory");return saved?JSON.parse(saved):tenantMode?[]:[{name:"دانه قهوه اسپرسو",unit:"کیلوگرم",qty:0.8,min:2},{name:"شیر پرچرب",unit:"لیتر",qty:3,min:8},{name:"سیروپ وانیل",unit:"بطری",qty:0.45,min:1}];}catch{return [];}});
   useEffect(()=>{const sync=(event:Event)=>{const detail=(event as CustomEvent).detail;if(detail?.key===scopedKey("inventory"))setInventorySnapshot(detail.stock||[]);};window.addEventListener("rinna-inventory-updated",sync);return()=>window.removeEventListener("rinna-inventory-updated",sync);},[]);
   const [invoiceItems, setInvoiceItems] = useState<{ id: string; name: string; price: number; qty: number }[]>([]);
@@ -150,6 +154,8 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-name"), cafeName); }, [cafeName]);
   useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-sales"), JSON.stringify(transactions)); }, [transactions]);
   useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-expenses"), JSON.stringify(expenses)); }, [expenses]);
+  useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-tables"), JSON.stringify(tables)); }, [tables]);
+  useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-shifts"), JSON.stringify(shifts)); }, [shifts]);
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(""), 2600);
@@ -291,8 +297,8 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
       </header>
 
       <div className="cw-content">
-        {page === "home" && (tenantMode ? <section className="cw-page"><div className="cw-page-heading"><div><span className="cw-eyebrow">CAFE WORKSPACE</span><h1>خوش آمدید، {staffMember?.name || cafeAccount?.ownerName}</h1><p>فضای کاری {cafeName} آماده ثبت اطلاعات واقعی است.</p></div></div><div className="cw-empty"><Store size={28}/><b>هنوز اطلاعاتی ثبت نشده است</b><span>برای شروع، منو و مواد اولیه کافه را ثبت کنید؛ هیچ سفارش یا فاکتور نمونه‌ای در این حساب وجود ندارد.</span><div className="cw-inline-actions"><button className="cw-button cw-button-primary" onClick={()=>changePage("menu")}>مدیریت منو</button><button className="cw-button cw-button-soft" onClick={()=>changePage("inventory")}>ثبت موجودی</button></div></div></section> : <HomePage cafeName={cafeName} onNavigate={changePage} toast={setToast} sales={transactions} expenses={expenses} inventory={inventorySnapshot}/>)}
-        {page === "reports" && (tenantMode ? <section className="cw-page"><div className="cw-page-heading"><div><span className="cw-eyebrow">BUSINESS INSIGHTS</span><h1>گزارشات</h1><p>گزارش‌ها بر اساس فروش و هزینه‌هایی که در این کافه ثبت می‌کنید ساخته می‌شوند.</p></div></div><div className="cw-empty"><BarChart3 size={26}/><b>داده کافی برای گزارش وجود ندارد</b><span>{number(transactions.length)} فاکتور و {number(expenses.length)} هزینه ثبت شده است. پس از ثبت فعالیت، گزارش‌های واقعی در این بخش نمایش داده می‌شوند.</span></div></section> : <ReportsPage toast={setToast} sales={transactions} expenses={expenses}/>)}
+        {page === "home" && <HomePage cafeName={cafeName} onNavigate={changePage} toast={setToast} sales={transactions} expenses={expenses} inventory={inventorySnapshot} shifts={shifts} role={role}/>}
+        {page === "reports" && <ReportsPage toast={setToast} sales={transactions} expenses={expenses} shifts={shifts}/>}
         {page === "accounting" && <AccountingPage sales={transactions} expenses={expenses} setExpenses={setExpenses} toast={setToast}/> }
         {page === "addons" && <AddonsPage addons={addonCatalog} setAddons={setAddonCatalog} toast={setToast} onRecipeSave={recipe=>registerRecipeMaterials(recipe)}/>}
         {page === "menu" && <section className="cw-page">
@@ -312,7 +318,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
         {page === "users" && <UsersPage staff={staff} setStaff={setStaff} cafeName={cafeName} toast={setToast}/>}
         {page === "digital" && <DigitalMenuPage brandColor={brandColor} cafeName={cafeName} items={items} toast={setToast}/>}
         {page === "orders" && <OrdersPage canUpdate={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={tenantMode ? scopedKey("orders") : undefined}/>}
-        {page === "settings" && <SettingsPage cafeName={cafeName} setCafeName={setCafeName} brandColor={brandColor} setBrandColor={setBrandColor} showColorPicker={showColorPicker} setShowColorPicker={setShowColorPicker} dark={dark} setDark={setDark} toast={setToast}/>}
+        {page === "settings" && <SettingsPage cafeName={cafeName} setCafeName={setCafeName} brandColor={brandColor} setBrandColor={setBrandColor} showColorPicker={showColorPicker} setShowColorPicker={setShowColorPicker} dark={dark} setDark={setDark} toast={setToast} tables={tables} setTables={setTables}/>}
         {page === "pos" && <PosPage items={items.filter((item) => item.active)} addonCatalog={addonCatalog} storageKey={scopedKey("pending-invoices")} transactions={transactions} activeInvoice={activeInvoice} setActiveInvoice={setActiveInvoice} onCheckout={(sale) => setTransactions(current => [sale, ...current])} toast={setToast}/>}
       </div>
       <footer className="cw-footer"><span>RINNA Cafe Workspace</span><span>نسخه آزمایشی · داده‌ها در همین مرورگر ذخیره می‌شوند</span></footer>
@@ -326,7 +332,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   </div>;
 }
 
-function HomePage({cafeName,onNavigate,toast,sales,expenses,inventory}:{cafeName:string;onNavigate:(page:Page)=>void;toast:(message:string)=>void;sales:CafeSale[];expenses:CafeExpense[];inventory:{name:string;unit:string;qty:number;min:number}[]}) {
+function HomePage({cafeName,onNavigate,toast,sales,expenses,inventory,shifts,role}:{cafeName:string;onNavigate:(page:Page)=>void;toast:(message:string)=>void;sales:CafeSale[];expenses:CafeExpense[];inventory:{name:string;unit:string;qty:number;min:number}[];shifts:CafeShift[];role:Role}) {
  const today=new Date(),isToday=(value:string)=>new Date(value).toDateString()===today.toDateString();
  const todaysSales=sales.filter(s=>isToday(s.createdAt)),todaysExpenses=expenses.filter(e=>isToday(e.date));
  const revenue=todaysSales.reduce((sum,s)=>sum+s.total,0),expenseTotal=todaysExpenses.reduce((sum,e)=>sum+e.amount,0);
@@ -357,7 +363,7 @@ function MetricCard({label,value,suffix,hint,icon,tone,onClick,live,trend}: {lab
 }
 function MiniStat({icon,label,value,hint}: {icon:ReactNode;label:string;value:string;hint:string}) { return <div className="cw-mini-stat"><i>{icon}</i><div><small>{label}</small><b>{value}</b><span>{hint}</span></div></div>; }
 
-function ReportsPage({toast,sales,expenses}:{toast:(message:string)=>void;sales:CafeSale[];expenses:CafeExpense[]}) {
+function ReportsPage({toast,sales,expenses,shifts}:{toast:(message:string)=>void;sales:CafeSale[];expenses:CafeExpense[];shifts:CafeShift[]}) {
  const [period,setPeriod]=useState("month"),[detail,setDetail]=useState("");
  const now=new Date(),start=new Date(now);
  if(period==="week")start.setDate(now.getDate()-7);else if(period==="month")start.setMonth(now.getMonth()-1);else start.setFullYear(now.getFullYear()-1);
@@ -456,14 +462,11 @@ function UsersPage({staff,setStaff,cafeName,toast}:{staff:CafeStaff[];setStaff:D
  </section>;
 }
 
-function DigitalMenuPage({brandColor,cafeName,items,toast}:{brandColor:string;cafeName:string;items:CafeMenuItem[];toast:(message:string)=>void}) {
- const [theme,setTheme]=useState<"brand"|"black">("brand"),[showPrices,setShowPrices]=useState(true),[showUnavailable,setShowUnavailable]=useState(false);
- const visible=items.filter(item=>showUnavailable||item.active),color=theme==="black"?"#171717":brandColor,groups=[...new Set(visible.map(item=>item.category))];
- return <section className="cw-page"><div className="cw-page-heading"><div><span className="cw-eyebrow">DIGITAL MENU</span><h1>منوی دیجیتال</h1><p>پیش‌نمایش زنده منو با محصولات و تنظیمات فعلی کافه.</p></div><button className="cw-button cw-button-primary" onClick={()=>toast("نمایش عمومی و QR پس از پیاده‌سازی API عمومی منو فعال می‌شود.")}><QrCode size={17}/> انتشار و ساخت QR</button></div><div className="cw-demo-banner"><Sparkles size={16}/> پیش‌نمایش از منوی فعلی خوانده می‌شود؛ برای انتشار عمومی، API و لینک عمومی باید در بک‌اند پیاده‌سازی شود.</div>
- <div className="cw-digital-grid"><div className="cw-panel cw-digital-settings"><h2>شخصی‌سازی منو</h2><p>رنگ سازمانی یا حالت مشکی را انتخاب کنید.</p><div className="cw-theme-options cw-digital-color-options"><button className={theme==="brand"?"selected":""} onClick={()=>setTheme("brand")}><span style={{background:brandColor}}/><b>رنگ سازمانی</b><small>رنگ تنظیم‌شده کافه</small></button><button className={theme==="black"?"selected":""} onClick={()=>setTheme("black")}><span style={{background:"#171717"}}/><b>مشکی</b><small>تم تیره و مینیمال</small></button></div><label className="cw-setting-row"><span>نمایش قیمت‌ها</span><input type="checkbox" checked={showPrices} onChange={e=>setShowPrices(e.target.checked)}/></label><label className="cw-setting-row"><span>نمایش محصولات غیرفعال</span><input type="checkbox" checked={showUnavailable} onChange={e=>setShowUnavailable(e.target.checked)}/></label><div className="cw-digital-status"><b>{number(visible.length)} محصول در پیش‌نمایش</b><small>{number(groups.length)} دسته‌بندی · تغییرات با منو همگام هستند</small></div></div>
- <div className="cw-panel cw-digital-live-panel"><div className="cw-digital-live-head"><span>LIVE PREVIEW</span><small>نمای مشتری</small></div><div className="cw-digital-live" style={{"--digital-accent":color,"--digital-text":theme==="black"?"#f6f6f6":"#25352b","--digital-bg":theme==="black"?"#202020":"#fbfcfa"} as CSSProperties}><header><div className="cw-digital-brand-mark" style={{background:color}}>{cafeName.slice(0,1)}</div><h2>{cafeName}</h2><p>منوی کافه</p></header>{groups.length?groups.map(group=><section key={group}><h3>{group}</h3>{visible.filter(item=>item.category===group).map(item=><article key={item.id}><div><b>{item.name}</b>{item.description&&<small>{item.description}</small>}</div>{showPrices&&<strong>{money(item.price)}</strong>}</article>)}</section>):<div className="cw-empty cw-empty-compact"><Utensils size={22}/><b>هنوز محصولی برای نمایش وجود ندارد</b><span>محصولات را از مدیریت منو اضافه و فعال کنید.</span></div>}<footer>Powered by RINNA</footer></div></div></div></section>;
+function DigitalMenuPage({brandColor,toast}:{brandColor:string;toast:(message:string)=>void}) {
+ const [theme,setTheme]=useState("minimal"),[showPrices,setShowPrices]=useState(true),[showUnavailable,setShowUnavailable]=useState(false);
+ const [showQrSettings,setShowQrSettings]=useState(false),[qrColor,setQrColor]=useState<"brand"|"black">("brand");
+ return <section className="cw-page"><div className="cw-page-heading"><div><span className="cw-eyebrow">DIGITAL MENU</span><h1>منوی دیجیتال</h1><p>یک منوی آنلاین ساده و همیشه به‌روز برای مشتریان شما.</p></div><button className="cw-button cw-button-primary" onClick={()=>setShowQrSettings(true)}><QrCode size={17}/> ساخت QR اختصاصی</button></div><div className="cw-demo-banner"><Sparkles size={16}/> پیش‌نمایش و تنظیمات منو در همین صفحه؛ رنگ QR فقط هنگام ساخت QR انتخاب می‌شود.</div><div className="cw-digital-grid"><div className="cw-panel cw-qr-panel"><div className="cw-qr-placeholder" style={{color:brandColor}}><QrCode size={142} strokeWidth={1.2}/></div><h2>QR اختصاصی کافه شما</h2><p>پس از ایجاد لینک عمومی منو، QR با رنگ انتخابی شما تولید و قابل دانلود خواهد بود.</p><div className="cw-inline-actions"><button className="cw-button cw-button-soft" onClick={()=>toast("خروجی PNG پس از تولید QR واقعی فعال می‌شود.")}><Download size={15}/> PNG</button><button className="cw-button cw-button-soft" onClick={()=>toast("خروجی JPG پس از تولید QR واقعی فعال می‌شود.")}><Download size={15}/> JPG</button></div></div><div className="cw-panel cw-digital-settings"><h2>شخصی‌سازی منو</h2><p>ظاهر منوی دیجیتال را مطابق هویت کافه تنظیم کنید.</p><div className="cw-setting-row"><span>قالب نمایش</span><CustomSelect value={theme} options={[{label:"مینیمال",value:"minimal"},{label:"کلاسیک",value:"classic"},{label:"مدرن",value:"modern"}]} onChange={setTheme}/></div><div className="cw-setting-row"><span>رنگ اصلی</span><span className="cw-color-dot" style={{background:brandColor}}/></div><label className="cw-setting-row"><span>نمایش قیمت‌ها</span><input type="checkbox" checked={showPrices} onChange={event=>setShowPrices(event.target.checked)}/></label><label className="cw-setting-row"><span>نمایش محصولات ناموجود</span><input type="checkbox" checked={showUnavailable} onChange={event=>setShowUnavailable(event.target.checked)}/></label><div className="cw-digital-preview" data-theme={theme}><b>پیش‌نمایش تنظیمات</b><span style={{color:brandColor}}>کافه شما</span><small>{showPrices?"قیمت محصولات نمایش داده می‌شود":"قیمت محصولات مخفی است"} · {showUnavailable?"محصولات ناموجود نمایش داده می‌شوند":"محصولات ناموجود مخفی هستند"}</small></div></div></div>{showQrSettings&&<div className="cw-modal-backdrop" onMouseDown={()=>setShowQrSettings(false)}><div className="cw-modal cw-small-modal" onMouseDown={e=>e.stopPropagation()}><div className="cw-modal-head"><div><span className="cw-eyebrow">QR COLOR</span><h2>رنگ QR اختصاصی</h2><p>فقط رنگ خروجی QR را انتخاب کنید؛ ظاهر منو تغییر نمی‌کند.</p></div><button className="cw-icon-button" onClick={()=>setShowQrSettings(false)}><X size={18}/></button></div><div className="cw-theme-options"><button className={qrColor==="brand"?"selected":""} onClick={()=>setQrColor("brand")}><span className="cw-color-dot" style={{background:brandColor}}/><b>رنگ سازمانی</b></button><button className={qrColor==="black"?"selected":""} onClick={()=>setQrColor("black")}><span className="cw-color-dot" style={{background:"#171717"}}/><b>مشکی</b></button></div><div className="cw-modal-actions"><button className="cw-button cw-button-soft" onClick={()=>setShowQrSettings(false)}>انصراف</button><button className="cw-button cw-button-primary" onClick={()=>{setShowQrSettings(false);toast("انتخاب رنگ "+(qrColor==="black"?"مشکی":"سازمانی")+" برای QR ذخیره شد؛ تولید QR واقعی پس از اتصال بک‌اند فعال می‌شود.");}}>تأیید رنگ QR</button></div></div></div>}</section>;
 }
-
 export default CafeWorkspace;
 
 type CafeOrder = { id:string; supplier:string; date:string; items:string; total:number; status:"در انتظار تأیید"|"در حال آماده‌سازی"|"ارسال شده"|"تحویل شده" };
@@ -489,10 +492,11 @@ function OrdersPage({canUpdate,toast,emptyInitial=false,storageKey}:{canUpdate:b
   </section>;
 }
 
-function SettingsPage({cafeName,setCafeName,brandColor,setBrandColor,showColorPicker,setShowColorPicker,dark,setDark,toast}:{cafeName:string;setCafeName:(v:string)=>void;brandColor:string;setBrandColor:(v:string)=>void;showColorPicker:boolean;setShowColorPicker:(v:boolean)=>void;dark:boolean;setDark:(v:boolean)=>void;toast:(v:string)=>void}) {
+function SettingsPage({cafeName,setCafeName,brandColor,setBrandColor,showColorPicker,setShowColorPicker,dark,setDark,toast,tables,setTables}:{cafeName:string;setCafeName:(v:string)=>void;brandColor:string;setBrandColor:(v:string)=>void;showColorPicker:boolean;setShowColorPicker:(v:boolean)=>void;dark:boolean;setDark:(v:boolean)=>void;toast:(v:string)=>void;tables:CafeTable[];setTables:Dispatch<SetStateAction<CafeTable[]>>}) {
   const [draftName,setDraftName] = useState(cafeName);
   const [hex,setHex] = useState(brandColor);
   const [hue,setHue] = useState(hexToHue(brandColor));
+  const [newTableName,setNewTableName] = useState("");
   const presets=["#547a68","#5476a5","#8b6a9d","#b87963","#a58b4e","#3f777d","#b05d72","#454c55","#777f56","#a66e45"];
   const applyHex=(value:string)=>{if(/^#[0-9a-fA-F]{6}$/.test(value)){setHex(value);setBrandColor(value);setHue(hexToHue(value));}};
   return <section className="cw-page">
@@ -501,6 +505,7 @@ function SettingsPage({cafeName,setCafeName,brandColor,setBrandColor,showColorPi
       <div className="cw-panel cw-settings-card"><h2>اطلاعات کافه</h2><p>نامی که در فضای کاری نمایش داده می‌شود.</p><label className="cw-field-label">نام کافه</label><input className="cw-input" value={draftName} onChange={event=>setDraftName(event.target.value)} placeholder="مثلاً کافه رُستا"/><div className="cw-color-preview"><span className="cw-color-big" style={{background:brandColor}}/><span><b>{draftName||"نام کافه"}</b><small>پیش‌نمایش هویت کافه</small></span></div></div>
       <div className="cw-panel cw-settings-card"><h2>رنگ سازمانی</h2><p>رنگ اصلی پنل و عناصر کلیدی را انتخاب کنید.</p><button className="cw-upload-placeholder" onClick={()=>setShowColorPicker(!showColorPicker)}><Palette size={18}/> {showColorPicker?"بستن انتخابگر رنگ":"انتخاب رنگ سازمانی"}</button>{showColorPicker&&<div className="cw-color-picker"><div className="cw-color-picker-head"><b>رنگ‌های پیشنهادی</b><span>{hex}</span></div><div className="cw-color-swatches">{presets.map(color=><button type="button" key={color} className={hex.toLowerCase()===color?"chosen":""} style={{background:color}} onClick={()=>applyHex(color)} aria-label={color}>{hex.toLowerCase()===color?<Check size={13}/>:null}</button>)}</div><label className="cw-field-label">تنظیم طیف رنگ</label><div className="cw-hue-row"><span className="cw-hue-swatch" style={{background:hueToHex(hue)}}/><input type="range" min="0" max="359" value={hue} onChange={event=>{const next=Number(event.target.value);setHue(next);applyHex(hueToHex(next));}}/></div><label className="cw-field-label">کد HEX</label><input className="cw-input" value={hex} onChange={event=>setHex(event.target.value)} onBlur={()=>applyHex(hex)} dir="ltr" /></div>}<div className="cw-brand-preview"><span>نمونه دکمه</span><button style={{background:brandColor}}>ثبت سفارش</button></div></div>
       <div className="cw-panel cw-settings-card"><h2>حالت نمایش</h2><p>ظاهر روشن یا تیره را برای محیط کار انتخاب کنید.</p><div className="cw-theme-options"><button className={!dark?"selected":""} onClick={()=>setDark(false)}><Sun size={20}/><b>روشن</b><small>پس‌زمینه روشن و ملایم</small></button><button className={dark?"selected":""} onClick={()=>setDark(true)}><Moon size={20}/><b>تیره</b><small>مناسب محیط کم‌نور</small></button></div></div>
+      <div className="cw-panel cw-settings-card cw-tables-settings"><h2>مدیریت میزهای کافه</h2><p>میزهای واقعی کافه را تعریف کنید تا صندوق‌دار فقط از همین فهرست استفاده کند.</p><div className="cw-table-create"><input className="cw-input" value={newTableName} onChange={e=>setNewTableName(e.target.value)} placeholder="مثلاً تراس ۱ یا میز VIP"/><button className="cw-button cw-button-primary" onClick={()=>{const name=newTableName.trim();if(!name){toast("نام میز را وارد کنید.");return;}if(tables.some(table=>table.name.toLowerCase()===name.toLowerCase())){toast("این نام میز قبلاً ثبت شده است.");return;}setTables(current=>[...current,{id:"T-"+Date.now(),name}]);setNewTableName("");toast("میز جدید اضافه شد.");}}><Plus size={15}/> افزودن میز</button></div><div className="cw-table-chip-list">{tables.map(table=><span key={table.id}>{table.name}<button type="button" aria-label={"حذف "+table.name} onClick={()=>setTables(current=>current.filter(item=>item.id!==table.id))}><X size={13}/></button></span>)}</div>{!tables.length&&<p className="cw-muted">هنوز میزی تعریف نشده است.</p>}</div>
       <div className="cw-panel cw-settings-card"><h2>وضعیت قابلیت‌ها</h2><p>مرز امکانات نسخه نمایشی</p><div className="cw-setting-row"><span>ذخیره نام و رنگ</span><span className="cw-status active">فعال در مرورگر</span></div><div className="cw-setting-row"><span>اتصال حساب و کاربران</span><span className="cw-status inactive">نیازمند بک‌اند</span></div><div className="cw-setting-row"><span>همگام‌سازی چند دستگاه</span><span className="cw-status inactive">نیازمند بک‌اند</span></div></div>
     </div>
   </section>;
