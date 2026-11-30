@@ -160,3 +160,13 @@ The frontend preview now supports owner-defined cafe tables and cashier shift su
 
 
 Frontend preview storage for the latest cashier workflow is namespaced under `rinna-cafe:<slug>:` and currently includes `rinna-cafe-tables`, `rinna-cafe-shifts`, and `pending-invoices`. These keys are temporary UI state only; the backend must be authoritative and should not import or trust these browser records as financial data.
+
+## Role workspace UX revision (2026-11-30)
+- The accountant role now lands on a dedicated financial overview with today's revenue, expenses, net balance, payment-method breakdown, recent invoices, and low-stock alerts. The accounting ledger remains a separate destination.
+- The cashier role has a separate shift-management destination. Shift start, handover, and daily final close are no longer rendered inside the POS screen.
+- POS requires an explicitly open shift before starting a new invoice or confirming payment. The cashier can navigate to shift management from the POS header.
+- Shift handover derives expected cash from invoices paid with the `cash` payment method. There is no manual "cash sales" input; payment-method totals are aggregated from paid invoices.
+- POS add-ons are item-scoped. The global "apply to all/future items" behavior has been removed. The item add-on picker is a larger searchable modal and changes only the selected cart line.
+- Pending invoices now follow the POS page heading and preview notice; they are not promoted above the page header.
+- The sidebar itself scrolls as one surface so the navigation and account controls remain reachable.
+- All of the above remains frontend/localStorage preview behavior. The backend must own shift lifecycle, invoice/payment records, authorization, cash reconciliation, and tenant scoping in production.
