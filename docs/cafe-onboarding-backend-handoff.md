@@ -157,3 +157,6 @@ The frontend preview now supports owner-defined cafe tables and cashier shift su
 - Shift: `id, cafeId, cashierId, startedAt, endedAt, status, invoiceCount, grossSales, discounts, refunds, netSales, paymentTotals, openingCash, expectedCash, countedCash, cashVariance, notes`.
 - Daily close: `businessDate, shiftIds, invoiceCount, netSales, paymentTotals, openingCashTotal, expectedCash, countedCash, cashVariance, refunds, discounts, adjustments, closedBy, closedAt`.
 - Include per-method amounts for cash, POS terminal, card-to-card transfer, and delivery/online providers. Distinguish gross sales, discounts, refunds, and net receipts.
+
+
+Frontend preview storage for the latest cashier workflow is namespaced under `rinna-cafe:<slug>:` and currently includes `rinna-cafe-tables`, `rinna-cafe-shifts`, and `pending-invoices`. These keys are temporary UI state only; the backend must be authoritative and should not import or trust these browser records as financial data.
