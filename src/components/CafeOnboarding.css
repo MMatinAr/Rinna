@@ -77,3 +77,11 @@
 .co-workspace.co-dark .co-message{background:#26372b;color:#b9d8c0}
 .co-workspace .co-work-header h1,.co-workspace .co-panel h2,.co-workspace .co-account-row b{color:var(--co-text)}
 .co-workspace .co-panel input{background:color-mix(in srgb,var(--co-surface) 92%,var(--co-bg));color:var(--co-text);border-color:var(--co-border)}
+
+.co-workspace.co-dark .co-modal{background:var(--co-surface);color:var(--co-text);border-color:var(--co-border)}
+.co-workspace.co-dark .co-modal label{color:var(--co-muted)}
+.co-workspace.co-dark .co-modal input{background:#17201a;color:var(--co-text);border-color:var(--co-border)}
+.co-workspace.co-dark .co-modal-head{border-color:var(--co-border)}
+.co-workspace.co-dark .co-account-row code{color:#c4d5c8}
+.co-workspace .co-work-sidebar .co-login-brand b{color:var(--co-text)}
+.co-workspace .co-account-row small,.co-workspace .co-work-header small{color:var(--co-muted)}
