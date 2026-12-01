@@ -1,10 +1,10 @@
 import { ArrowLeft, BarChart3, ClipboardList, Boxes, ReceiptText } from "lucide-react";
 
 const items = [
-  { icon: Boxes, title: "تأمین و سفارش‌گیری", text: "دسترسی به کالا و پیگیری سفارش‌ها در یک مسیر." },
-  { icon: ClipboardList, title: "مدیریت کالا و مواد اولیه", text: "اطلاعات، قیمت و موجودی منظم و قابل پیگیری." },
-  { icon: ReceiptText, title: "کنترل هزینه‌ها", text: "دید دقیق‌تر از هزینه مواد اولیه و عملیات." },
-  { icon: BarChart3, title: "گزارش‌های کاربردی", text: "تصمیم‌گیری بهتر با اطلاعات متمرکز." },
+  { icon: Boxes, title: "موجودی و مواد اولیه", text: "موجودی مواد و هشدار کمبود را یک‌جا دنبال کن." },
+  { icon: ClipboardList, title: "منو و محصولات", text: "محصولات، دسته‌بندی‌ها، رسپی و افزودنی‌ها را مدیریت کن." },
+  { icon: ReceiptText, title: "صندوق و فاکتور", text: "ثبت سفارش و پیگیری پرداخت‌ها با گردش کاری ساده." },
+  { icon: BarChart3, title: "حسابداری و گزارش", text: "فروش، هزینه و عملکرد کافه را شفاف‌تر ببین." },
 ];
 
 export default function Management() {
@@ -12,9 +12,9 @@ export default function Management() {
     <section className="section management" id="management">
       <div className="container management-grid">
         <div className="management-copy">
-          <span className="eyebrow">برای کسب‌وکارهای خریدار</span>
-          <h2>از تأمین روزانه<br />تا مدیریت دقیق‌تر.</h2>
-          <p>چه کافه داشته باشی، چه رستوران، نانوایی، قنادی یا فروشگاه؛ مواد اولیه و سفارش‌هایت را با دید روشن‌تری مدیریت کن.</p>
+          <span className="eyebrow">فضای کاری اختصاصی کافه</span>
+          <h2>از سفارش تا فروش؛<br />همه‌چیز منظم‌تر.</h2>
+          <p>برای مدیریت روزمره کافه، ابزارهای فروش، منو، انبار، حسابداری و گزارش‌ها را در یک فضای کاری یکپارچه در اختیار داشته باش.</p>
           <a href="/#management" className="btn">آشنایی با امکانات <ArrowLeft size={16} /></a>
         </div>
         <div className="management-visual">
