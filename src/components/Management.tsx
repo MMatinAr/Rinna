@@ -15,7 +15,7 @@ export default function Management() {
           <span className="eyebrow">فضای کاری اختصاصی کافه</span>
           <h2>از سفارش تا فروش؛<br />همه‌چیز منظم‌تر.</h2>
           <p>برای مدیریت روزمره کافه، ابزارهای فروش، منو، انبار، حسابداری و گزارش‌ها را در یک فضای کاری یکپارچه در اختیار داشته باش.</p>
-          <a href="/#management" className="btn">آشنایی با امکانات <ArrowLeft size={16} /></a>
+          <a href="/#contact" className="btn">درخواست دسترسی به پنل <ArrowLeft size={16} /></a>
         </div>
         <div className="management-visual">
           <div className="dashboard-window">
