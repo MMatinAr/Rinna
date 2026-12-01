@@ -1,10 +1,10 @@
 import { Search, ShoppingCart, PackageCheck, MapPin } from "lucide-react";
 
 const steps = [
-  { icon: MapPin, n: "۰۱", title: "شهر را مشخص کن", text: "محدوده فعالیتت را انتخاب کن تا گزینه‌های مرتبط را بررسی کنی." },
-  { icon: Search, n: "۰۲", title: "محصول و تأمین‌کننده را پیدا کن", text: "کالاها و شرایط فروش تأمین‌کنندگان را کنار هم ببین." },
-  { icon: ShoppingCart, n: "۰۳", title: "سفارش را ثبت کن", text: "محصولات موردنیازت را انتخاب و جزئیات سفارش را بررسی کن." },
-  { icon: PackageCheck, n: "۰۴", title: "تحویل را پیگیری کن", text: "بسته به نوع فروشنده، سفارش از شبکه پخش یا مستقیماً از فروشنده تأمین می‌شود." },
+  { icon: MapPin, n: "۰۱", title: "درخواست همکاری", text: "اطلاعات کافه و راه ارتباطی‌ات را در فرم ثبت کن." },
+  { icon: Search, n: "۰۲", title: "بررسی و هماهنگی", text: "تیم RINNA درخواست را بررسی می‌کند و برای ادامه مسیر تماس می‌گیرد." },
+  { icon: ShoppingCart, n: "۰۳", title: "دریافت دسترسی", text: "پس از تأیید و تکمیل مراحل هویتی، دسترسی فضای کاری صادر می‌شود." },
+  { icon: PackageCheck, n: "۰۴", title: "شروع مدیریت کافه", text: "منو، موجودی، فروش و کارکنان را در پنل اختصاصی مدیریت کن." },
 ];
 
 export default function HowItWorks() {
@@ -12,9 +12,9 @@ export default function HowItWorks() {
     <section className="section how-section" id="how-it-works">
       <div className="container">
         <div className="section-heading centered">
-          <span className="eyebrow">مسیر خرید در RINNA</span>
-          <h2>از پیدا کردن کالا تا دریافت سفارش.</h2>
-          <p>فرآیند تأمین را مرحله‌به‌مرحله و با دید روشن‌تری دنبال کن.</p>
+          <span className="eyebrow">شروع کار با RINNA</span>
+          <h2>از درخواست همکاری تا مدیریت کافه.</h2>
+          <p>مسیر شروع همکاری و راه‌اندازی فضای کاری کافه ساده و مرحله‌به‌مرحله است.</p>
         </div>
         <div className="steps-grid">
           {steps.map(({ icon: Icon, n, title, text }) => (
