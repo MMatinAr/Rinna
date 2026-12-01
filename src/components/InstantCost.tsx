@@ -5,9 +5,9 @@ export default function InstantCost() {
     <section className="section instant-section" id="instant-cost">
       <div className="container instant-grid">
         <div className="instant-copy">
-          <span className="eyebrow">مزیت کلیدی پلتفرم</span>
-          <h2>خرید جدید ثبت شد؛<br /><em>هزینه‌ها به‌روز شدند.</em></h2>
-          <p>در چشم‌انداز RINNA، ثبت خرید مواد اولیه می‌تواند مبنای محاسبه دوباره بهای تمام‌شده رسپی‌ها باشد؛ مدیر مجموعه تغییرات را بررسی می‌کند و درباره قیمت فروش تصمیم می‌گیرد.</p>
+          <span className="eyebrow">کنترل هوشمند بهای تمام‌شده</span>
+          <h2>تغییر قیمت ثبت شد؛<br /><em>هزینه‌ها به‌روز شدند.</em></h2>
+          <p>با به‌روزرسانی قیمت مواد اولیه، بهای تمام‌شده رسپی‌ها و محصولات قابل محاسبه مجدد است. مدیر کافه تغییرات را می‌بیند و پیش از هر اصلاحی، خودش درباره قیمت فروش تصمیم می‌گیرد.</p>
           <a className="text-link" href="#management">بیشتر درباره ابزارهای مدیریت <ArrowLeft size={16} /></a>
           <div className="instant-points">
             <span><Check size={15} /> ثبت قیمت خرید مواد اولیه</span>
@@ -28,7 +28,7 @@ export default function InstantCost() {
             <div className="price-change"><div><small>قبل از خرید</small><strong>۴۲٬۰۰۰</strong></div><ArrowLeft size={19} /><div><small>بعد از خرید</small><strong className="new-price">۴۵٬۵۰۰ <TrendingUp size={15} /></strong></div></div>
             <div className="result-foot"><span>افزایش هزینه: ۸٫۳٪</span><span>قیمت فروش بدون تأیید تغییر نمی‌کند</span></div>
           </div>
-          <div className="manager-approval"><span className="approval-icon"><Check size={16} /></span><div><b>تصمیم نهایی با مدیر مجموعه است</b><small>قیمت فروش فقط پس از تأیید مدیر تغییر می‌کند.</small></div><a className="manager-approval-link" href="/login?role=cafe">بررسی پیشنهاد</a></div>
+          <div className="manager-approval"><span className="approval-icon"><Check size={16} /></span><div><b>تصمیم نهایی با مدیر مجموعه است</b><small>قیمت فروش فقط پس از تأیید مدیر تغییر می‌کند.</small></div><a className="manager-approval-link" href="/login?role=cafe">مشاهده ابزارهای مدیریت</a></div>
         </div>
       </div>
     </section>
