@@ -5,11 +5,11 @@ import { setMobileMenuOpen } from "../store/uiSlice";
 import LocationExperience from "./LocationExperience";
 
 const links = [
-  ["بازار تأمین", "marketplace"],
-  ["راهکارهای کسب‌وکارها", "management"],
-  ["برای تأمین‌کنندگان", "suppliers"],
-  ["نحوه کار", "how-it-works"],
-  ["سؤالات متداول", "faq"],
+  ["ویترین محصولات", "marketplace"],
+  ["مدیریت کافه", "management"],
+  ["شبکه تأمین", "suppliers"],
+  ["مسیر استفاده", "how-it-works"],
+  ["پرسش‌ها", "faq"],
 ] as const;
 
 const sectionHref = (id: string) => window.location.pathname === "/" ? `#${id}` : `/#${id}`;
@@ -41,7 +41,7 @@ export default function Navbar() {
         <div className="nav-location"><LocationExperience/></div>
         <div className="nav-actions">
           <a className="login-link" href="/login">ورود</a>
-          <a className="btn btn-small" href={sectionHref("contact")}>درخواست همکاری</a>
+          <a className="btn btn-small" href={sectionHref("contact")}>همکاری با RINNA</a>
         </div>
         <button className="icon-button menu-toggle" onClick={() => dispatch(setMobileMenuOpen(!open))} aria-label={open ? "بستن منو" : "باز کردن منو"}>
           {open ? <X /> : <Menu />}
