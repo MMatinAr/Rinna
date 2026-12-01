@@ -15,15 +15,15 @@ export default function Suppliers() {
           <img src="https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=1100&q=85" alt="فضای انبار و آماده‌سازی سفارش‌های تأمین" loading="lazy" />
         </div>
         <div className="supplier-copy">
-          <span className="eyebrow">برای سمت عرضه بازار</span>
-          <h2>مشتریان تجاری تازه پیدا کن؛<br /><em>با تکیه بر شبکه فعلی‌ات.</em></h2>
-          <p>RINNA یک کانال دیجیتال برای معرفی محصولات و دریافت تقاضای کسب‌وکارهاست؛ با هدف کمک به توسعه فروش، بدون اینکه از ابتدا مجبور باشی شبکه توزیع تازه‌ای بسازی.</p>
+          <span className="eyebrow">شبکه تأمین RINNA</span>
+          <h2>تأمین‌کنندگان و کافه‌ها؛<br /><em>در یک شبکه متصل.</em></h2>
+          <p>RINNA مسیر ارتباط کسب‌وکارهای خریدار با تولیدکنندگان، پخش‌کنندگان و تأمین‌کنندگان محلی را ساده‌تر می‌کند؛ تا محصولات و شرایط تأمین شفاف‌تر در دسترس باشند.</p>
           <ul>{benefits.map(item => <li key={item}><CheckCircle2 size={17} />{item}</li>)}</ul>
           <div className="supplier-types">
             <span><Factory size={16} /> تولیدکننده با شبکه پخش</span>
             <span><Truck size={16} /> پخش‌کننده و تأمین‌کننده محلی</span>
           </div>
-          <a href="/?role=supplier#contact" className="btn">درخواست همکاری تأمین‌کنندگان <ArrowLeft size={16} /></a>
+          <a href="/about" className="btn btn-outline">آشنایی با مدل شبکه تأمین <ArrowLeft size={16} /></a>
         </div>
       </div>
     </section>
