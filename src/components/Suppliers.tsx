@@ -22,7 +22,7 @@ export default function Suppliers() {
         frame = 0;
         const bounds = section.getBoundingClientRect();
         const progress = (window.innerHeight - bounds.top) / (window.innerHeight + bounds.height);
-        const offset = (progress - 0.5) * -92;
+        const offset = (progress - 0.5) * -260;
         section.style.setProperty("--supplier-parallax-y", `${offset.toFixed(1)}px`);
       });
     };
