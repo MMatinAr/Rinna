@@ -2087,3 +2087,33 @@ select:focus-visible{outline:0;border-color:#b58a66;box-shadow:0 0 0 3px rgba(16
 @media (max-width: 760px) {
   .hero.hero-flow { min-height: max(700px,calc(100svh - 72px)); }
 }
+
+
+/* True glassmorphism for the sticky homepage header. */
+.navbar {
+  background: linear-gradient(110deg,rgba(28,55,43,.48),rgba(17,39,29,.34));
+  border-bottom: 1px solid rgba(238,226,207,.2);
+  backdrop-filter: blur(26px) saturate(165%);
+  -webkit-backdrop-filter: blur(26px) saturate(165%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 10px 32px rgba(4,16,10,.12);
+}
+.navbar-scrolled {
+  background: linear-gradient(110deg,rgba(20,43,32,.72),rgba(12,30,22,.64));
+  border-bottom-color: rgba(238,226,207,.16);
+  backdrop-filter: blur(30px) saturate(175%);
+  -webkit-backdrop-filter: blur(30px) saturate(175%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 12px 36px rgba(4,16,10,.2);
+}
+@media (max-width: 760px) {
+  .navbar {
+    background: rgba(17,39,29,.66);
+    backdrop-filter: blur(24px) saturate(160%);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+  }
+  .navbar-scrolled { background: rgba(12,30,22,.82); }
+  .nav-links {
+    background: rgba(13,31,23,.94);
+    backdrop-filter: blur(28px) saturate(170%);
+    -webkit-backdrop-filter: blur(28px) saturate(170%);
+  }
+}
