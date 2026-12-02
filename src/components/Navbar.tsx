@@ -1,15 +1,14 @@
 import { useEffect, useState } from "react";
-import { Menu, X } from "lucide-react";
+import { ArrowLeft, Menu, X } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { setMobileMenuOpen } from "../store/uiSlice";
-import LocationExperience from "./LocationExperience";
 
 const links = [
-  ["ویترین محصولات", "marketplace"],
-  ["مدیریت کافه", "management"],
+  ["بازار تأمین", "marketplace"],
+  ["مدیریت کسب‌وکار", "management"],
   ["شبکه تأمین", "suppliers"],
-  ["مسیر استفاده", "how-it-works"],
-  ["پرسش‌ها", "faq"],
+  ["نحوه همکاری", "how-it-works"],
+  ["سؤالات متداول", "faq"],
 ] as const;
 
 const sectionHref = (id: string) => window.location.pathname === "/" ? `#${id}` : `/#${id}`;
@@ -20,30 +19,35 @@ export default function Navbar() {
   const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 20);
+    const onScroll = () => setScrolled(window.scrollY > 24);
     window.addEventListener("scroll", onScroll, { passive: true });
     onScroll();
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
+  const closeMenu = () => dispatch(setMobileMenuOpen(false));
+
   return (
     <header className={`navbar ${scrolled ? "navbar-scrolled" : ""}`}>
       <div className="container nav-inner">
-        <a className="brand" href="/" aria-label="صفحه اصلی RINNA">
+        <a className="brand" href="/" aria-label="صفحه اصلی RINNA" onClick={closeMenu}>
           <img className="brand-logo" src="/logo.png" alt="RINNA" />
         </a>
-        <nav className={`nav-links ${open ? "nav-open" : ""}`}>
+
+        <nav className={`nav-links ${open ? "nav-open" : ""}`} aria-label="ناوبری اصلی">
           {links.map(([label, id]) => (
-            <a key={id} href={sectionHref(id)} onClick={() => dispatch(setMobileMenuOpen(false))}>{label}</a>
+            <a key={id} href={sectionHref(id)} onClick={closeMenu}>{label}</a>
           ))}
-          <a className="mobile-only" href={sectionHref("contact")} onClick={() => dispatch(setMobileMenuOpen(false))}>شروع همکاری</a>
+          <a className="mobile-only nav-mobile-login" href="/login" onClick={closeMenu}>ورود به حساب کاربری</a>
+          <a className="mobile-only nav-mobile-cta" href={sectionHref("contact")} onClick={closeMenu}>شروع همکاری <ArrowLeft size={15}/></a>
         </nav>
-        <div className="nav-location"><LocationExperience/></div>
+
         <div className="nav-actions">
           <a className="login-link" href="/login">ورود</a>
-          <a className="btn btn-small" href={sectionHref("contact")}>همکاری با RINNA</a>
+          <a className="btn btn-small nav-primary-cta" href={sectionHref("contact")}>شروع همکاری <ArrowLeft size={15}/></a>
         </div>
-        <button className="icon-button menu-toggle" onClick={() => dispatch(setMobileMenuOpen(!open))} aria-label={open ? "بستن منو" : "باز کردن منو"}>
+
+        <button className="icon-button menu-toggle" type="button" onClick={() => dispatch(setMobileMenuOpen(!open))} aria-label={open ? "بستن منو" : "باز کردن منو"} aria-expanded={open}>
           {open ? <X /> : <Menu />}
         </button>
       </div>
