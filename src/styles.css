@@ -1696,7 +1696,7 @@ select:focus-visible{outline:0;border-color:#b58a66;box-shadow:0 0 0 3px rgba(16
 .supplier-parallax-media {
   position: absolute;
   z-index: -2;
-  inset: -9% 0;
+  inset: -18% 0;
   overflow: hidden;
   pointer-events: none;
 }
@@ -1705,7 +1705,7 @@ select:focus-visible{outline:0;border-color:#b58a66;box-shadow:0 0 0 3px rgba(16
   height: 100%;
   object-fit: cover;
   object-position: center 48%;
-  transform: translate3d(0,var(--supplier-parallax-y,0px),0) scale(1.13);
+  transform: translate3d(0,var(--supplier-parallax-y,0px),0) scale(1.25);
   will-change: transform;
   filter: saturate(.72);
 }
