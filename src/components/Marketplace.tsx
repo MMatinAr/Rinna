@@ -4,6 +4,7 @@ import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { setActiveCategory, setSearch } from "../store/uiSlice";
 import { useGetProductsQuery } from "../services/cafeApi";
 import { demoProducts } from "../data/demo";
+import LocationExperience from "./LocationExperience";
 import { readDemoNetwork, type DemoNetwork } from "../data/demoNetwork";
 
 type SortMode = "recommended" | "price-asc" | "price-desc" | "name";
@@ -191,6 +192,7 @@ export default function Marketplace({ fullPage = false }: { fullPage?: boolean }
             <h2>نیاز کسب‌وکارت را<br />هوشمندانه تأمین کن.</h2>
           </div>
           <div className="heading-side">
+            <div className="market-location-row"><span className="market-location-label">بازار نزدیک به شما</span><LocationExperience /></div>
             <p>محصولات و تأمین‌کنندگان را بررسی کن، قیمت‌ها را مقایسه کن و متناسب با نیاز مجموعه‌ات سفارش بده.</p>
             <a className="text-link" href={fullPage ? "/" : "/marketplace"}>{fullPage ? "بازگشت به صفحه اصلی" : "مشاهده همه محصولات"} <ArrowLeft size={16} /></a>
           </div>
