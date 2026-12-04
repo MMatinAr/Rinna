@@ -265,14 +265,24 @@ export default function Marketplace({ fullPage = false }: { fullPage?: boolean }
           </div>
         </div>}
 
+        <div className="market-products-heading">
+          <div><span>منتخب بازار</span><h3>{fullPage ? "محصولات قابل تأمین" : "برای تأمین بعدی کسب‌وکارت"}</h3><p>قیمت و مشخصات بسته‌بندی را ببین و برای بررسی جزئیات وارد صفحه محصول شو.</p></div>
+          <div className="market-products-meta"><strong>{products.length.toLocaleString("fa-IR")}</strong><span>محصول</span></div>
+        </div>
         <div className="product-carousel" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd} aria-roledescription="اسلایدر محصولات">
           {products.length > 0 ? (
             <div className="product-grid" aria-live="polite">
               {visibleProducts.map(product => (
-                <a className="product-card" key={product.id} href={"/products/"+("slug" in product && product.slug ? product.slug : product.id)} aria-label={"مشاهده محصول "+product.name}>
-                  <div className="product-image">{product.image_url ? <img src={product.image_url} alt={product.name} loading="lazy" /> : <div className="product-image-placeholder" aria-hidden="true"><ShoppingCart size={28} /></div>}<span className="product-category">{product.category}</span></div>
-                  <div className="product-info"><div><h3>{product.name}</h3><small><Store size={12} /> {product.supplier_name}</small></div><span className="availability"><i /> آماده سفارش</span></div>
-                  <div className="product-bottom"><div><strong>{product.price.toLocaleString("fa-IR")}</strong><small>تومان / {product.unit}</small></div><span className="product-card-action">مشاهده <ArrowLeft size={14} /></span></div>
+                <a className="product-card market-product-card" key={product.id} href={"/products/"+("slug" in product && product.slug ? product.slug : product.id)} aria-label={"مشاهده جزئیات و شرایط تأمین "+product.name}>
+                  <div className="product-image market-product-image">{product.image_url ? <img src={product.image_url} alt={product.name} loading="lazy" /> : <div className="product-image-placeholder" aria-hidden="true"><Package size={28} /></div>}<span className="product-category">{product.category}</span><span className="market-wholesale-flag">بازار عمده</span></div>
+                  <div className="product-info market-product-info">
+                    <div className="market-product-title"><h3>{product.name}</h3><small><Store size={12} /> {product.supplier_name}</small></div>
+                    <span className="availability"><i /> آماده سفارش</span>
+                  </div>
+                  <div className="market-product-purchase">
+                    <div className="market-product-price"><small>قیمت پایه</small><strong>{product.price.toLocaleString("fa-IR")}</strong><span>تومان / {product.unit}</span></div>
+                    <span className="market-product-details">مشاهده مشخصات و شرایط خرید <ArrowLeft size={15} /></span>
+                  </div>
                 </a>
               ))}
             </div>
@@ -292,7 +302,7 @@ export default function Marketplace({ fullPage = false }: { fullPage?: boolean }
           <div className="market-sellers-heading"><div><span>شبکه تأمین RINNA</span><h3>تأمین‌کنندگان فعال</h3><p>محصولات را از کسب‌وکارهایی پیدا کن که در شبکه ریننا فعالیت می‌کنند.</p></div><a href="/marketplace">مشاهده بازار <ArrowLeft size={15} /></a></div>
           <div className="market-seller-list">{featuredSellers.map(seller => <article className="market-seller-card" key={seller.id}><span className="market-seller-avatar"><Building2 size={21} /></span><div className="market-seller-copy"><strong>{seller.name}</strong><small><MapPin size={12} /> {seller.city} <span>·</span> {seller.type === "corporate" ? "تولیدکننده و توزیع‌کننده" : "تأمین‌کننده محلی"}</small><p>{seller.description || "تأمین‌کننده عضو شبکه RINNA"}</p></div><span className="market-seller-arrow"><ArrowLeft size={16} /></span></article>)}</div>
         </section>}
-        <div className="market-results-note"><span>{products.length.toLocaleString("fa-IR")} محصول در ویترین</span>{hasFilters && <span>نتایج بر اساس گزینه‌های انتخاب‌شده</span>}<span>محصولات و قیمت‌های این ویترین نمونه نمایشی‌اند و برای نمایش مدل کارکرد پلتفرم استفاده شده‌اند.</span></div>
+        <div className="market-results-note"><span>{products.length.toLocaleString("fa-IR")} محصول در بازار</span>{hasFilters && <span>نتایج بر اساس گزینه‌های انتخاب‌شده</span>}<span>جزئیات موجودی، قیمت نهایی و شرایط ارسال در صفحه هر محصول قابل بررسی است.</span></div>
       </div>
     </section>
   );
