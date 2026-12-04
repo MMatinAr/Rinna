@@ -211,17 +211,17 @@ export default function Marketplace({ fullPage = false }: { fullPage?: boolean }
         </div>
 
         {!fullPage && <div className="market-discovery">
-          <label className="market-home-search">
+          <div className="market-home-search" role="search">
             <Search size={20} aria-hidden="true" />
             <input type="search" value={search} onChange={event => dispatch(setSearch(event.target.value))} placeholder="نام محصول، برند یا تأمین‌کننده را جست‌وجو کن..." aria-label="جست‌وجو در بازار تأمین" />
             {search && <button type="button" onClick={() => dispatch(setSearch(""))} aria-label="پاک کردن جست‌وجو">×</button>}
             <a href="/marketplace">جست‌وجوی بازار <ArrowLeft size={16} /></a>
-          </label>
+          </div>
           <div className="market-category-heading"><div><span>شروع سریع</span><strong>دسته‌بندی‌های بازار</strong></div><a href="/marketplace">همه دسته‌ها <ArrowLeft size={15} /></a></div>
           <div className="market-category-tiles">
-            {categories.filter(category => category !== "همه").slice(0, 7).map(category => {
-              const CategoryIcon = categoryIconFor(category);
-              const count = allProducts.filter(product => product.category === category).length;
+            {["همه", ...categories.filter(category => category !== "همه").slice(0, 7)].map(category => {
+              const CategoryIcon = category === "همه" ? ShoppingCart : categoryIconFor(category);
+              const count = category === "همه" ? allProducts.length : allProducts.filter(product => product.category === category).length;
               return <button type="button" key={category} className={activeCategory === category ? "market-category-tile active" : "market-category-tile"} onClick={() => dispatch(setActiveCategory(category))} aria-pressed={activeCategory === category}><span className="market-category-icon"><CategoryIcon size={22} /></span><strong>{category}</strong><small>{count.toLocaleString("fa-IR")} محصول</small></button>;
             })}
           </div>
