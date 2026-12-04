@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ShoppingCart, RotateCcw, Search } from "lucide-react";
+import { ArrowLeft, ArrowRight, ShoppingCart, RotateCcw, Search, Coffee, Milk, Beef, Croissant, Package, UtensilsCrossed, Wheat, Building2, MapPin, Store } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { setActiveCategory, setSearch } from "../store/uiSlice";
@@ -49,6 +49,18 @@ export default function Marketplace({ fullPage = false }: { fullPage?: boolean }
   const { activeCategory, search } = useAppSelector((s) => s.ui);
   const [catalog, setCatalog] = useState<DemoNetwork>(readDemoNetwork);
   const [sortMode, setSortMode] = useState<SortMode>("recommended");
+  const featuredSellers = useMemo(() => catalog.sellers.filter(seller => seller.active).slice(0, 4), [catalog.sellers]);
+  const categoryIcons = [Coffee, Milk, Beef, Croissant, Package, UtensilsCrossed, Wheat];
+  const categoryIconFor = (category: string) => {
+    const normalized = category.toLocaleLowerCase("fa");
+    if (normalized.includes("قهوه")) return Coffee;
+    if (normalized.includes("لبنی")) return Milk;
+    if (normalized.includes("پروتئ")) return Beef;
+    if (normalized.includes("نان") || normalized.includes("شیرین")) return Croissant;
+    if (normalized.includes("بسته")) return Package;
+    if (normalized.includes("تجهیز")) return UtensilsCrossed;
+    return categoryIcons[Math.abs(category.split("").reduce((sum, char) => sum + char.charCodeAt(0), 0)) % categoryIcons.length];
+  };
 
   useEffect(() => {
     const sync = (event?: Event) => setCatalog((event as CustomEvent<DemoNetwork> | undefined)?.detail || readDemoNetwork());
@@ -198,6 +210,23 @@ export default function Marketplace({ fullPage = false }: { fullPage?: boolean }
           </div>
         </div>
 
+        {!fullPage && <div className="market-discovery">
+          <label className="market-home-search">
+            <Search size={20} aria-hidden="true" />
+            <input type="search" value={search} onChange={event => dispatch(setSearch(event.target.value))} placeholder="نام محصول، برند یا تأمین‌کننده را جست‌وجو کن..." aria-label="جست‌وجو در بازار تأمین" />
+            {search && <button type="button" onClick={() => dispatch(setSearch(""))} aria-label="پاک کردن جست‌وجو">×</button>}
+            <a href="/marketplace">جست‌وجوی بازار <ArrowLeft size={16} /></a>
+          </label>
+          <div className="market-category-heading"><div><span>شروع سریع</span><strong>دسته‌بندی‌های بازار</strong></div><a href="/marketplace">همه دسته‌ها <ArrowLeft size={15} /></a></div>
+          <div className="market-category-tiles">
+            {categories.filter(category => category !== "همه").slice(0, 7).map(category => {
+              const CategoryIcon = categoryIconFor(category);
+              const count = allProducts.filter(product => product.category === category).length;
+              return <button type="button" key={category} className={activeCategory === category ? "market-category-tile active" : "market-category-tile"} onClick={() => dispatch(setActiveCategory(category))} aria-pressed={activeCategory === category}><span className="market-category-icon"><CategoryIcon size={22} /></span><strong>{category}</strong><small>{count.toLocaleString("fa-IR")} محصول</small></button>;
+            })}
+          </div>
+        </div>}
+
         {fullPage && <div className="market-filter-panel" aria-label="فیلتر محصولات">
           <div className="market-filter-top">
             <label className="market-search-control">
@@ -242,8 +271,8 @@ export default function Marketplace({ fullPage = false }: { fullPage?: boolean }
               {visibleProducts.map(product => (
                 <a className="product-card" key={product.id} href={"/products/"+("slug" in product && product.slug ? product.slug : product.id)} aria-label={"مشاهده محصول "+product.name}>
                   <div className="product-image">{product.image_url ? <img src={product.image_url} alt={product.name} loading="lazy" /> : <div className="product-image-placeholder" aria-hidden="true"><ShoppingCart size={28} /></div>}<span className="product-category">{product.category}</span></div>
-                  <div className="product-info"><div><h3>{product.name}</h3><small>{product.supplier_name}</small></div><span className="availability"><i /> در کاتالوگ</span></div>
-                  <div className="product-bottom"><div><strong>{product.price.toLocaleString("fa-IR")}</strong><small>تومان / {product.unit}</small></div><span className="cart-button" aria-hidden="true"><ShoppingCart size={17} /></span></div>
+                  <div className="product-info"><div><h3>{product.name}</h3><small><Store size={12} /> {product.supplier_name}</small></div><span className="availability"><i /> آماده سفارش</span></div>
+                  <div className="product-bottom"><div><strong>{product.price.toLocaleString("fa-IR")}</strong><small>تومان / {product.unit}</small></div><span className="product-card-action">مشاهده <ArrowLeft size={14} /></span></div>
                 </a>
               ))}
             </div>
@@ -259,6 +288,10 @@ export default function Marketplace({ fullPage = false }: { fullPage?: boolean }
             </div>
           )}
         </div>
+        {featuredSellers.length > 0 && <section className="market-sellers" aria-label="تأمین‌کنندگان بازار">
+          <div className="market-sellers-heading"><div><span>شبکه تأمین RINNA</span><h3>تأمین‌کنندگان فعال</h3><p>محصولات را از کسب‌وکارهایی پیدا کن که در شبکه ریننا فعالیت می‌کنند.</p></div><a href="/marketplace">مشاهده بازار <ArrowLeft size={15} /></a></div>
+          <div className="market-seller-list">{featuredSellers.map(seller => <article className="market-seller-card" key={seller.id}><span className="market-seller-avatar"><Building2 size={21} /></span><div className="market-seller-copy"><strong>{seller.name}</strong><small><MapPin size={12} /> {seller.city} <span>·</span> {seller.type === "corporate" ? "تولیدکننده و توزیع‌کننده" : "تأمین‌کننده محلی"}</small><p>{seller.description || "تأمین‌کننده عضو شبکه RINNA"}</p></div><span className="market-seller-arrow"><ArrowLeft size={16} /></span></article>)}</div>
+        </section>}
         <div className="market-results-note"><span>{products.length.toLocaleString("fa-IR")} محصول در ویترین</span>{hasFilters && <span>نتایج بر اساس گزینه‌های انتخاب‌شده</span>}<span>محصولات و قیمت‌های این ویترین نمونه نمایشی‌اند و برای نمایش مدل کارکرد پلتفرم استفاده شده‌اند.</span></div>
       </div>
     </section>
