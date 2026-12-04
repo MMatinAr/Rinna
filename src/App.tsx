@@ -9,11 +9,40 @@ import FAQ from "./components/FAQ";
 import ContactCTA from "./components/ContactCTA";
 import Footer from "./components/Footer";
 import ManufacturerDashboard from "./components/ManufacturerDashboard";
+import DistributorDashboard from "./components/DistributorDashboard";
+import AdminDashboard from "./components/AdminDashboard";
+import BusinessDashboard from "./components/BusinessDashboard";
+import CafeWorkspace from "./components/CafeWorkspace";
+import CafePortal from "./components/CafePortal";
+import InvitationLanding from "./components/InvitationLanding";
+import ProductDetail from "./components/ProductDetail";
+import WholesaleMarketplace from "./components/WholesaleMarketplace";
+import SellerStore from "./components/SellerStore";
+import { AccountPage, ContactPage, InfoPage, MarketplacePage, NotFoundPage } from "./components/SitePages";
 
 export default function App() {
-  if (window.location.pathname.startsWith("/manufacturer")) {
-    return <ManufacturerDashboard />;
-  }
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+
+  if (path === "/admin" || path.startsWith("/admin/")) return <AdminDashboard />;
+  if (path === "/cafe" || path.startsWith("/cafe/")) return <CafeWorkspace />;
+  if (path.startsWith("/invite/")) return <InvitationLanding />;
+  if (path.startsWith("/business/")) return <BusinessDashboard />;
+  if (path === "/manufacturer" || path.startsWith("/manufacturer/")) return <ManufacturerDashboard />;
+  if (path === "/distributor" || path.startsWith("/distributor/")) return <DistributorDashboard />;
+  if (path.startsWith("/products/")) return <ProductDetail />;
+  if (path.startsWith("/sellers/")) return <SellerStore />;
+  const pathSegments = path.split("/").filter(Boolean);
+  const reservedCafeRouteRoots = ["admin","cafe","invite","business","manufacturer","distributor","products","sellers","marketplace","cart","checkout","orders","login","register","contact","about","privacy","terms","support"];
+  if (pathSegments.length === 2 && !reservedCafeRouteRoots.includes(pathSegments[0])) return <CafePortal />;
+  if (["/marketplace", "/cart", "/checkout", "/orders"].includes(path) || path.startsWith("/orders/")) return <WholesaleMarketplace />;
+  if (path === "/login") return <AccountPage mode="login" />;
+  if (path === "/register") return <AccountPage mode="register" />;
+  if (path === "/contact") return <ContactPage />;
+  if (path === "/about") return <InfoPage page="about" />;
+  if (path === "/privacy") return <InfoPage page="privacy" />;
+  if (path === "/terms") return <InfoPage page="terms" />;
+  if (path === "/support") return <InfoPage page="support" />;
+  if (path !== "/") return <NotFoundPage />;
 
   return <>
     <Navbar />

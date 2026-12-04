@@ -5,14 +5,14 @@ export default function InstantCost() {
     <section className="section instant-section" id="instant-cost">
       <div className="container instant-grid">
         <div className="instant-copy">
-          <span className="eyebrow">مزیت کلیدی پلتفرم</span>
-          <h2>خرید جدید ثبت شد؛<br /><em>بهای تمام‌شده به‌روز شد.</em></h2>
-          <p>هر بار که خرید مواد اولیه را ثبت می‌کنی، سیستم هزینه رسپی‌های مرتبط را با قیمت خرید جدید دوباره محاسبه می‌کند؛ تا همیشه تصویر دقیق‌تری از هزینه و سود منو داشته باشی.</p>
-          <a className="text-link" href="#management">بیشتر درباره مدیریت هزینه‌ها <ArrowLeft size={16} /></a>
+          <span className="eyebrow">کنترل هوشمند بهای تمام‌شده</span>
+          <h2>تغییر قیمت ثبت شد؛<br /><em>هزینه‌ها به‌روز شدند.</em></h2>
+          <p>با به‌روزرسانی قیمت مواد اولیه، بهای تمام‌شده رسپی‌ها و محصولات قابل محاسبه مجدد است. مدیر کافه تغییرات را می‌بیند و پیش از هر اصلاحی، خودش درباره قیمت فروش تصمیم می‌گیرد.</p>
+          <a className="text-link" href="#management">بیشتر درباره ابزارهای مدیریت <ArrowLeft size={16} /></a>
           <div className="instant-points">
-            <span><Check size={15} /> ثبت خرید با قیمت واقعی</span>
-            <span><Check size={15} /> محاسبه مجدد رسپی‌های مرتبط</span>
-            <span><Check size={15} /> پیشنهاد قیمت با تأیید مدیر</span>
+            <span><Check size={15} /> ثبت قیمت خرید مواد اولیه</span>
+            <span><Check size={15} /> مشاهده اثر تغییر قیمت بر بهای تمام‌شده</span>
+            <span><Check size={15} /> تصمیم‌گیری نهایی با مدیر مجموعه</span>
           </div>
         </div>
         <div className="cost-demo">
@@ -22,13 +22,13 @@ export default function InstantCost() {
             <div><small>خرید جدید ثبت شد</small><b>دانه قهوه عربیکا · ۵ کیلوگرم</b><small>قیمت خرید جدید: ۸۹۰٬۰۰۰ تومان / کیلو</small></div>
             <span className="event-check"><Check size={16} /></span>
           </div>
-          <div className="flow-line"><span /><small>محاسبه مجدد رسپی‌های وابسته</small></div>
+          <div className="flow-line"><span /><small>محاسبه مجدد رسپی‌ها و محصولات وابسته</small></div>
           <div className="cost-result">
-            <div className="result-title"><span>بهای تمام‌شده لاته</span><span className="updated-tag"><RefreshCw size={12} /> به‌روز شد</span></div>
+            <div className="result-title"><span>بهای تمام‌شده یک محصول</span><span className="updated-tag"><RefreshCw size={12} /> به‌روز شد</span></div>
             <div className="price-change"><div><small>قبل از خرید</small><strong>۴۲٬۰۰۰</strong></div><ArrowLeft size={19} /><div><small>بعد از خرید</small><strong className="new-price">۴۵٬۵۰۰ <TrendingUp size={15} /></strong></div></div>
-            <div className="result-foot"><span>افزایش هزینه: ۸٫۳٪</span><span>قیمت فروش تغییری نکرده</span></div>
+            <div className="result-foot"><span>افزایش هزینه: ۸٫۳٪</span><span>قیمت فروش بدون تأیید تغییر نمی‌کند</span></div>
           </div>
-          <div className="manager-approval"><span className="approval-icon"><Check size={16} /></span><div><b>تصمیم نهایی با مدیر کافه است</b><small>قیمت فروش فقط پس از تأیید شما تغییر می‌کند.</small></div><button>بررسی پیشنهاد</button></div>
+          <div className="manager-approval"><span className="approval-icon"><Check size={16} /></span><div><b>تصمیم نهایی با مدیر مجموعه است</b><small>قیمت فروش فقط پس از تأیید مدیر تغییر می‌کند.</small></div><a className="manager-approval-link" href="#management">مشاهده ابزارهای مدیریت</a></div>
         </div>
       </div>
     </section>
