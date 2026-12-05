@@ -20,7 +20,7 @@ export type CoffeeOrder = {
   paymentMethod: "cash-on-delivery" | "online";
 };
 const CART_KEY = "rinna-coffee-cart-v1";
-const ORDERS_KEY = "rinna-coffee-orders-v1";
+const ORDERS_KEY = "rinna-coffee-orders-v1";\nconst WISHLIST_KEY = "rinna-coffee-wishlist-v1";
 const emit = () => window.dispatchEvent(new CustomEvent("rinna:coffee-cart-updated"));
 function read<T>(key: string, fallback: T): T {
   try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) as T : fallback; }
@@ -49,4 +49,20 @@ export function saveCoffeeOrder(order: CoffeeOrder) {
   orders.unshift(order);
   localStorage.setItem(ORDERS_KEY, JSON.stringify(orders));
   clearCoffeeCart();
+}
+
+export type CoffeeWishlistItem = Omit<CoffeeCartItem,"quantity">;
+export function getCoffeeWishlist():CoffeeWishlistItem[]{return read(WISHLIST_KEY,[] as CoffeeWishlistItem[]);}
+export function isCoffeeWishlisted(productId:string){return getCoffeeWishlist().some(item=>item.productId===productId);}
+export function toggleCoffeeWishlist(item:CoffeeWishlistItem){
+  const current=getCoffeeWishlist();
+  const exists=current.some(row=>row.productId===item.productId);
+  const next=exists?current.filter(row=>row.productId!==item.productId):[item,...current];
+  localStorage.setItem(WISHLIST_KEY,JSON.stringify(next));
+  window.dispatchEvent(new CustomEvent("rinna:coffee-wishlist-updated"));
+  return !exists;
+}
+export function removeCoffeeWishlistItem(productId:string){
+  localStorage.setItem(WISHLIST_KEY,JSON.stringify(getCoffeeWishlist().filter(item=>item.productId!==productId)));
+  window.dispatchEvent(new CustomEvent("rinna:coffee-wishlist-updated"));
 }
