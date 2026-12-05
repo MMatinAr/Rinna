@@ -38,11 +38,13 @@ export default function Navbar() {
           {links.map(([label, id]) => (
             <a key={id} href={sectionHref(id)} onClick={closeMenu}>{label}</a>
           ))}
+          <a href="/roastery/login" onClick={closeMenu}>همکاری رستری‌ها</a>
           <a className="mobile-only nav-mobile-login" href="/login" onClick={closeMenu}>ورود به حساب کاربری</a>
           <a className="mobile-only nav-mobile-cta" href={sectionHref("contact")} onClick={closeMenu}>شروع همکاری <ArrowLeft size={15}/></a>
         </nav>
 
         <div className="nav-actions">
+          <a className="login-link" href="/roastery/login">همکاری رستری‌ها</a>
           <a className="login-link" href="/login">ورود</a>
           <a className="btn btn-small nav-primary-cta" href={sectionHref("contact")}>شروع همکاری <ArrowLeft size={15}/></a>
         </div>
