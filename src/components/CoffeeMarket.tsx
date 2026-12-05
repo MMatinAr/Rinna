@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, Coffee, Heart, MapPin, Search, ShoppingBag, SlidersHorizontal, Star, Store } from "lucide-react";
 import { addCoffeeToCart, getCoffeeCart, getCoffeeWishlist, isCoffeeWishlisted, removeCoffeeWishlistItem, toggleCoffeeWishlist } from "../services/coffeeMarketCart";
 import { CoffeeAccountPage, CoffeeCartPage, CoffeeCheckoutPage, CoffeeOrderPage, CoffeeOrdersPage } from "./CoffeeMarketCommerce";
+import { getCoffeeAuthSession } from "../services/coffeeMarketIdentity";
 import Navbar from "./Navbar";
 import Footer from "./Footer";
 import "./CoffeeMarket.css";
@@ -79,9 +80,10 @@ function Seo({title,description,type="website",json}: {title:string;description:
   return null;
 }
 function Header({active="shop"}:{active?:string}) {
+  const session=getCoffeeAuthSession();
   const [wishlistCount,setWishlistCount]=useState(getCoffeeWishlist().length);
   useEffect(()=>{const update=()=>setWishlistCount(getCoffeeWishlist().length);window.addEventListener("rinna:coffee-wishlist-updated",update);return()=>window.removeEventListener("rinna:coffee-wishlist-updated",update);},[]);
-  return <header className="cm-header"><a className="cm-brand" href="/coffeeMarket"><span className="cm-brand-mark"><Coffee size={22}/></span><span><b>RINNA</b><small>COFFEE MARKET</small></span></a><nav><a className={active==="shop"?"active":""} href="/coffeeMarket">خرید قهوه</a><a className={active==="roasteries"?"active":""} href="/coffeeMarket/roasteries">رُستری‌ها</a><a className={active==="articles"?"active":""} href="/coffeeMarket/articles">مجله قهوه</a></nav><div className="cm-header-actions"><a className="cm-orders-header-link" href="/coffeeMarket/orders">سفارش‌ها</a><a className="cm-wishlist-header-link" href="/coffeeMarket/wishlist"><Heart size={16}/> علاقه‌مندی‌ها <b>{wishlistCount.toLocaleString("fa-IR")}</b></a><a className="cm-header-home" href="/">وب‌سایت RINNA <ArrowLeft size={15}/></a></div></header>;
+  return <header className="cm-header"><a className="cm-brand" href="/coffeeMarket"><span className="cm-brand-mark"><Coffee size={22}/></span><span><b>RINNA</b><small>COFFEE MARKET</small></span></a><nav><a className={active==="shop"?"active":""} href="/coffeeMarket">خرید قهوه</a><a className={active==="roasteries"?"active":""} href="/coffeeMarket/roasteries">رُستری‌ها</a><a className={active==="articles"?"active":""} href="/coffeeMarket/articles">مجله قهوه</a></nav><div className="cm-header-actions"><a className="cm-orders-header-link" href="/coffeeMarket/orders">سفارش‌ها</a><a className="cm-wishlist-header-link" href="/coffeeMarket/wishlist"><Heart size={16}/> علاقه‌مندی‌ها <b>{wishlistCount.toLocaleString("fa-IR")}</b></a><a className="cm-account-header-link" href={session?"/coffeeMarket/orders":"/coffeeMarket/account"}>{session?session.fullName:"ورود / ثبت‌نام"}</a><a className="cm-header-home" href="/">وب‌سایت RINNA <ArrowLeft size={15}/></a></div></header>;
 }
 function WishlistButton({item}:{item:CoffeeProduct}) {
   const [saved,setSaved]=useState(()=>isCoffeeWishlisted(item.id));
