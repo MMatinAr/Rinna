@@ -88,6 +88,17 @@ export interface CoffeeOrderDto {
   createdAt: string;
 }
 
+
+export interface CoffeeReviewDto { id:string; productId:string; author:{displayName:string; verifiedPurchase:boolean}; rating:number; title?:string; body:string; createdAt:string; status:"pending"|"published"|"rejected" }
+export interface CoffeeReviewCreateInput { rating:number; title?:string; body:string }
+export interface CoffeeRecommendationDto { product:CoffeeProductDto; reason:"similar-taste"|"same-origin"|"same-roastery"|"personalized"; score?:number }
+export interface WholesaleQuoteInput { items:Array<{productId:string;quantity:number}>; deliveryCity:string; note?:string }
+export interface WholesaleQuoteDto { id:string; status:"submitted"|"reviewing"|"quoted"|"accepted"|"expired"; items:Array<{productId:string;quantity:number;unitPrice:Money;discountPercent:number}>; subtotal:Money; discount:Money; shipping?:Money; total?:Money; validUntil?:string }
+export interface CoffeeSubscriptionInput { productId:string; quantity:number; interval:"monthly"|"biweekly"; deliveryAddressId?:string }
+export interface CoffeeSubscriptionDto { id:string; status:"draft"|"active"|"paused"|"cancelled"; product:Pick<CoffeeProductDto,"id"|"slug"|"name">; quantity:number; interval:"monthly"|"biweekly"; nextDeliveryAt?:string; nextChargeAt?:string }
+export interface RoasteryDashboardDto { roastery:RoasteryDto; metrics:{grossSales:Money;openOrders:number;activeProducts:number;ratingAverage?:number}; recentOrders:CoffeeOrderDto[] }
+export interface CoffeeLoyaltyDto { points:number; tier:{id:string;name:string;nextThreshold:number|null}; rewards:Array<{id:string;title:string;pointsCost:number;description:string}> }
+
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "/api/v1").replace(/\/+$/, "");
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(API_BASE + path, { ...init, headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...init.headers }, credentials: "include" });
@@ -131,5 +142,29 @@ export const coffeeMarketApi = {
   },
   listOrders(params: { cursor?: string; limit?: number } = {}) {
     return request<ApiList<CoffeeOrderDto>>("/marketplace/coffee/orders" + queryString({ ...params }));
+  },
+  listRecommendations(params: { limit?: number; context?: "home" | "product" } = {}) {
+    return request<{ data: CoffeeRecommendationDto[] }>("/marketplace/coffee/recommendations" + queryString({ ...params }));
+  },
+  listReviews(productId: string, params: { cursor?: string; limit?: number } = {}) {
+    return request<ApiList<CoffeeReviewDto>>("/marketplace/coffee/products/" + encodeURIComponent(productId) + "/reviews" + queryString({ ...params }));
+  },
+  createReview(productId: string, input: CoffeeReviewCreateInput) {
+    return request<{ data: CoffeeReviewDto }>("/marketplace/coffee/products/" + encodeURIComponent(productId) + "/reviews", { method: "POST", body: JSON.stringify(input) });
+  },
+  createWholesaleQuote(input: WholesaleQuoteInput) {
+    return request<{ data: WholesaleQuoteDto }>("/marketplace/coffee/wholesale/quotes", { method: "POST", body: JSON.stringify(input) });
+  },
+  createSubscription(input: CoffeeSubscriptionInput) {
+    return request<{ data: CoffeeSubscriptionDto }>("/marketplace/coffee/subscriptions", { method: "POST", body: JSON.stringify(input) });
+  },
+  listSubscriptions() {
+    return request<{ data: CoffeeSubscriptionDto[] }>("/marketplace/coffee/subscriptions");
+  },
+  getRoasteryDashboard() {
+    return request<{ data: RoasteryDashboardDto }>("/roastery/dashboard");
+  },
+  getLoyaltySummary() {
+    return request<{ data: CoffeeLoyaltyDto }>("/marketplace/coffee/loyalty");
   }
 };
