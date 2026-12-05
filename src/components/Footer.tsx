@@ -13,7 +13,7 @@ export default function Footer() {
         </div>
       </div>
       <div><b>راهکارها</b><a href="/marketplace">ویترین تأمین</a><a href="/#management">مدیریت کافه</a><a href="/#instant-cost">بهای تمام‌شده</a></div>
-      <div><b>همکاری</b><a href="/#contact">درخواست همکاری کافه</a><a href="/#suppliers">شبکه تأمین‌کنندگان</a><a href="/support">راهنما و پشتیبانی</a></div>
+      <div><b>همکاری</b><a href="/#contact">درخواست همکاری کافه</a><a href="/#suppliers">شبکه تأمین‌کنندگان</a><a href="/roastery/login">همکاری با ما؛ ویژه رستری‌ها</a><a href="/support">راهنما و پشتیبانی</a></div>
       <div><b>درباره RINNA</b><a href="/about">درباره ما</a><a href="/contact">تماس با ما</a><a href="/privacy">حریم خصوصی</a><a href="/terms">قوانین استفاده</a></div>
     </div>
     <div className="footer-bottom"><span>© تمامی حقوق محفوظ است.</span><span>RINNA؛ جریان یکپارچه تأمین و توزیع</span></div>
