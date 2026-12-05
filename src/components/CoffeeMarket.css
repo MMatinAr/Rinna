@@ -199,3 +199,14 @@
 .cm-logout-header:hover{color:#fff}
 .cm-cart-mobile-total{position:static;bottom:auto}
 @media(max-width:760px){.cm-cart-mobile-total{position:static;bottom:auto;margin-top:18px}}
+
+
+/* Floating cart shortcut: fixed to the bottom-left viewport corner */
+.cm-floating-cart{position:fixed;left:24px;bottom:24px;z-index:1000;width:62px;height:62px;display:flex;align-items:center;justify-content:center;border:1px solid #76513a;border-radius:50%;background:#2c211a;color:#f1d2b4;box-shadow:0 10px 28px #20150f40;text-decoration:none;transition:transform .2s,background .2s,box-shadow .2s}
+.cm-floating-cart:hover{transform:translateY(-4px);background:#493326;box-shadow:0 14px 32px #20150f55}
+.cm-floating-cart-count{position:absolute;top:-5px;right:-5px;min-width:23px;height:23px;padding:0 5px;display:grid;place-items:center;box-sizing:border-box;border:2px solid var(--cm-paper,#f8f4ed);border-radius:20px;background:#b87950;color:#fff;font-size:10px;font-weight:800;line-height:1}
+.cm-floating-cart-total{position:absolute;left:50%;bottom:calc(100% + 9px);transform:translateX(-50%);padding:5px 9px;border-radius:4px;background:#2c211a;color:#fff;font-size:9px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .18s}
+.cm-floating-cart:hover .cm-floating-cart-total,.cm-floating-cart:focus-visible .cm-floating-cart-total{opacity:1}
+.cm-floating-cart:focus-visible{outline:3px solid #d5a77d;outline-offset:4px}
+@media(max-width:600px){.cm-floating-cart{left:16px;bottom:16px;width:56px;height:56px}.cm-floating-cart-count{min-width:21px;height:21px;font-size:9px}}
+@media(prefers-reduced-motion:reduce){.cm-floating-cart{transition:none}}
