@@ -63,7 +63,10 @@ function Seo({title,description,type="website",json}: {title:string;description:
     canonical.href=window.location.origin+window.location.pathname;
     let script=document.getElementById("rinna-coffee-jsonld") as HTMLScriptElement|null;
     if(!script){script=document.createElement("script");script.id="rinna-coffee-jsonld";script.type="application/ld+json";document.head.appendChild(script);}
-    script.textContent=JSON.stringify(json||{"@context":"https://schema.org","@type":"WebPage","name":title,"description":description});
+    const segments=window.location.pathname.split("/").filter(Boolean);
+    const breadcrumb={"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"خانه","item":window.location.origin+"/"},...segments.map((segment,index)=>({"@type":"ListItem","position":index+2,"name":segment==="coffeeMarket"?"بازار قهوه":segment==="products"?"محصولات":segment==="roasteries"?"رُستری‌ها":segment==="articles"?"مجله قهوه":segment==="categories"?"دسته‌بندی":decodeURIComponent(segment).replace(/-/g," "),"item":window.location.origin+"/"+segments.slice(0,index+1).join("/")}))]};
+    const structured=json?{"@context":"https://schema.org","@graph":[json,breadcrumb]}:{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":title,"description":description},breadcrumb]};
+    script.textContent=JSON.stringify(structured);
     return () => { const node=document.getElementById("rinna-coffee-jsonld"); if(node) node.remove(); };
   },[title,description,type,json]);
   return null;
@@ -106,7 +109,7 @@ function ListingPage() {
     if(filters.sort==="rating")return result.sort((a,b)=>b.rating-a.rating);
     return result.sort((a,b)=>Number(!!b.featured)-Number(!!a.featured));
   },[filters]);
-  const clear=()=>update({q:"",kind:"all",arabicaTarget:null,sort:"featured"});
+  const clear=()=>{if(window.location.pathname.startsWith("/coffeeMarket/categories/"))window.history.replaceState({}, "", "/coffeeMarket");update({q:"",kind:"all",arabicaTarget:null,sort:"featured"});};
   return <><Seo title="خرید قهوه تازه‌برشت از رُستری‌های تخصصی | RINNA" description="خرید قهوه بلند و تک‌خاستگاه از رُستری‌های تخصصی؛ فیلتر بر اساس درصد عربیکا و روبوستا، خاستگاه، طعم و نوع قهوه." json={{"@context":"https://schema.org","@type":"CollectionPage","name":"بازار قهوه RINNA","description":"بازار تخصصی قهوه از رُستری‌ها","url":window.location.href}}/><Header/>
     <main className="cm-main" dir="rtl"><section className="cm-hero"><div className="cm-hero-copy"><span className="cm-kicker">THE ART OF BETTER COFFEE</span><h1>قهوه‌ات را<br/><em>دقیق‌تر</em> انتخاب کن.</h1><p>از بلندهای متعادل اسپرسو تا تک‌خاستگاه‌های فصل؛ مستقیماً از رُستری‌های تخصصی کشف و انتخاب کن.</p><div className="cm-hero-actions"><a href="#coffee-products" className="cm-primary">کشف قهوه‌ها <ArrowLeft size={17}/></a><a href="/coffeeMarket/roasteries" className="cm-secondary">آشنایی با رُستری‌ها</a></div><div className="cm-hero-proof"><span><Check size={14}/> فقط رُستری تخصصی</span><span><Check size={14}/> مشخصات ترکیب شفاف</span><span><Check size={14}/> انتخاب بر اساس سلیقه</span></div></div><div className="cm-hero-visual"><div className="cm-coffee-disc"><div className="cm-disc-inner"><Coffee size={74}/><span>FRESHLY<br/>ROASTED</span></div></div><span className="cm-floating-note note-a">ORIGIN / BLEND</span><span className="cm-floating-note note-b">TRACE YOUR TASTE</span><div className="cm-hero-caption">از دانه تا فنجان، انتخاب با توست.</div></div></section>
       <section className="cm-intro-strip"><div><span>01 / CURATED ROASTERIES</span><b>رُستری‌های منتخب</b></div><div><span>02 / TRANSPARENT BLENDS</span><b>ترکیب دقیق و قابل مقایسه</b></div><div><span>03 / COFFEE KNOWLEDGE</span><b>راهنمای انتخاب و دم‌آوری</b></div></section>
