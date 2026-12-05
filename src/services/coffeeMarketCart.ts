@@ -18,6 +18,9 @@ export type CoffeeOrder = {
   shipping: number;
   total: number;
   paymentMethod: "cash-on-delivery" | "online";
+  accountId?: string;
+  accountRole?: "buyer" | "cafe-owner";
+  cafeSlug?: string;
 };
 const CART_KEY = "rinna-coffee-cart-v1";
 const ORDERS_KEY = "rinna-coffee-orders-v1";
