@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, CheckCircle2, Coffee, Heart, KeyRound, Minus, Plus, ShoppingBag, Trash2, Truck, UserRound } from "lucide-react";
 import Footer from "./Footer";
-import { clearCoffeeCart, type CoffeeCartItem, type CoffeeOrder, getCoffeeCart, getCoffeeOrder, getCoffeeOrders, removeCoffeeCartItem, saveCoffeeOrder, updateCoffeeCartQuantity } from "../services/coffeeMarketCart";\nimport { getCoffeeAuthSession, loginCoffeeAccount, registerCoffeeBuyer, type CoffeeAccountRole, type CoffeeAuthSession } from "../services/coffeeMarketIdentity";\nimport { recordCoffeeMarketCafePurchase } from "../services/coffeeMarketCafeBridge";
+import { clearCoffeeCart, type CoffeeCartItem, type CoffeeOrder, getCoffeeCart, getCoffeeOrder, getCoffeeOrders, removeCoffeeCartItem, saveCoffeeOrder, updateCoffeeCartQuantity } from "../services/coffeeMarketCart";
+import { getCoffeeAuthSession, loginCoffeeAccount, registerCoffeeBuyer, type CoffeeAccountRole, type CoffeeAuthSession } from "../services/coffeeMarketIdentity";
+import { recordCoffeeMarketCafePurchase } from "../services/coffeeMarketCafeBridge";
 import "./CoffeeMarket.css";
 
 const money = (value:number) => new Intl.NumberFormat("fa-IR").format(value) + " تومان";
