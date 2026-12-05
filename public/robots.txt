@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /cafe
+Disallow: /business
+Disallow: /manufacturer
+Disallow: /distributor
+Sitemap: https://rinna.app/sitemap.xml
