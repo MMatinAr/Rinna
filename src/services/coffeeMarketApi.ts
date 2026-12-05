@@ -89,19 +89,19 @@ function queryString(values: Record<string, string | number | undefined>): strin
 }
 export const coffeeMarketApi = {
   listProducts(filters: CoffeeProductFilters = {}) {
-    return request<ApiList<CoffeeProductDto>>("/marketplace/coffee/products" + queryString(filters as Record<string, string | number | undefined>));
+    return request<ApiList<CoffeeProductDto>>("/marketplace/coffee/products" + queryString({ ...filters }));
   },
   getProduct(slug: string) {
     return request<{ data: CoffeeProductDto }>("/marketplace/coffee/products/" + encodeURIComponent(slug));
   },
   listRoasteries(params: { q?: string; city?: string; cursor?: string; limit?: number } = {}) {
-    return request<ApiList<RoasteryDto>>("/marketplace/coffee/roasteries" + queryString(params as Record<string, string | number | undefined>));
+    return request<ApiList<RoasteryDto>>("/marketplace/coffee/roasteries" + queryString({ ...params }));
   },
   getRoastery(slug: string) {
     return request<{ data: RoasteryDto }>("/marketplace/coffee/roasteries/" + encodeURIComponent(slug));
   },
   listArticles(params: { category?: string; q?: string; cursor?: string; limit?: number } = {}) {
-    return request<ApiList<CoffeeArticleDto>>("/content/coffee/articles" + queryString(params as Record<string, string | number | undefined>));
+    return request<ApiList<CoffeeArticleDto>>("/content/coffee/articles" + queryString({ ...params }));
   },
   getArticle(slug: string) {
     return request<{ data: CoffeeArticleDto }>("/content/coffee/articles/" + encodeURIComponent(slug));
