@@ -101,7 +101,7 @@ function CartBottomBar() {
   const [items,setItems]=useState(getCoffeeCart);
   useEffect(()=>{const update=()=>setItems(getCoffeeCart());window.addEventListener("rinna:coffee-cart-updated",update);return()=>window.removeEventListener("rinna:coffee-cart-updated",update);},[]);
   const count=items.reduce((sum,item)=>sum+item.quantity,0),total=items.reduce((sum,item)=>sum+item.price*item.quantity,0);
-  return <section className="cm-bottom-cart" dir="rtl"><div className="cm-bottom-cart-copy"><span className="cm-kicker">YOUR COFFEE BAG</span><b>{count?count.toLocaleString("fa-IR")+" بسته در سبد خرید":"سبد خریدت منتظر انتخاب توست"}</b><small>{count?money(total):"قهوه‌های موردعلاقه‌ات را به سبد اضافه کن."}</small></div><a className="cm-primary" href="/coffeeMarket/cart"><ShoppingBag size={17}/> مشاهده سبد خرید <ArrowLeft size={16}/></a></section>;
+  return <a className="cm-floating-cart" href="/coffeeMarket/cart" dir="rtl" aria-label={count?"مشاهده سبد خرید؛ "+count.toLocaleString("fa-IR")+" قلم، جمع "+money(total):"مشاهده سبد خرید خالی"} title="مشاهده سبد خرید"><ShoppingBag size={25}/><span className="cm-floating-cart-count">{count.toLocaleString("fa-IR")}</span><span className="cm-floating-cart-total">{money(total)}</span></a>;
 }
 function WishlistPage() {
   const [items,setItems]=useState(getCoffeeWishlist);
