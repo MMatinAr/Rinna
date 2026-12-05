@@ -55,7 +55,7 @@ export default function ContactCTA() {
         </div>
         <form className="lead-form" onSubmit={submit} noValidate>
           <label>{isCafeRequest?"نام کافه":role==="roastery"?"نام رستری":"نام مجموعه"}<input required value={cafeName} onChange={e=>setCafeName(e.target.value)} placeholder={isCafeRequest?"مثلاً کافه رُستا":role==="roastery"?"نام رستری":"نام کسب‌وکار یا مجموعه"} /></label>
-          <label>{isCafeRequest?"نام و نام خانوادگی صاحب کافه":"نام و نام خانوادگی مسئول"}<input required autoComplete="name" value={ownerName} onChange={e=>setOwnerName(e.target.value)} placeholder={isCafeRequest?"نام صاحب کافه":role==="roastery"?"نام و نام خانوادگی مدیر رستری":"نام مسئول مجموعه"} /></label>
+          <label>{isCafeRequest?"نام و نام خانوادگی صاحب کافه":role==="roastery"?"نام و نام خانوادگی مدیر رستری":"نام و نام خانوادگی مسئول"}<input required autoComplete="name" value={ownerName} onChange={e=>setOwnerName(e.target.value)} placeholder={isCafeRequest?"نام صاحب کافه":role==="roastery"?"نام و نام خانوادگی مدیر رستری":"نام مسئول مجموعه"} /></label>
           <label>شماره تماس<input required type="tel" inputMode="tel" autoComplete="tel" dir="ltr" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="0912 123 4567" /></label>
           <label>شهر<input required value={city} onChange={e=>setCity(e.target.value)} placeholder="مثلاً تهران" /></label>
           <button className="btn submit-btn" type="submit">ثبت درخواست {roleLabel} <ArrowLeft size={16} /></button>
