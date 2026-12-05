@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, Bean, BookOpen, Check, ChevronDown, Coffee, Filter, MapPin, Search, SlidersHorizontal, Star, Store } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, Coffee, MapPin, Search, SlidersHorizontal, Star, Store } from "lucide-react";
 import Navbar from "./Navbar";
 import Footer from "./Footer";
 import "./CoffeeMarket.css";
@@ -80,6 +80,12 @@ function ProductCard({item}:{item:CoffeeProduct}) {
 function ArticleCard({item}:{item:Article}) {
   return <article className="cm-article-card"><div className="cm-article-art"><BookOpen size={27}/><span>RINNA JOURNAL</span></div><div><small>{item.category} · {item.read}</small><h3><a href={"/coffeeMarket/articles/"+item.slug}>{item.title}</a></h3><p>{item.excerpt}</p><a className="cm-text-link" href={"/coffeeMarket/articles/"+item.slug}>ادامه مطلب <ArrowLeft size={15}/></a></div></article>;
 }
+function SortMenu({value,onChange}:{value:string;onChange:(value:string)=>void}) {
+  const [open,setOpen]=useState(false);
+  const options=[{value:"featured",label:"منتخب RINNA"},{value:"rating",label:"بالاترین امتیاز"},{value:"price-asc",label:"ارزان به گران"},{value:"price-desc",label:"گران به ارزان"}];
+  const selected=options.find(option=>option.value===value)||options[0];
+  return <div className="cm-sort-menu"><button type="button" className="cm-sort-trigger" aria-expanded={open} onClick={()=>setOpen(!open)}>{selected.label}<ChevronDown size={14}/></button>{open&&<div className="cm-sort-options" role="menu">{options.map(option=><button type="button" role="menuitem" className={option.value===value?"active":""} key={option.value} onClick={()=>{onChange(option.value);setOpen(false);}}>{option.label}</button>)}</div>}</div>;
+}
 function ListingPage() {
   const [filters,setFilters]=useState(readFilters);
   const [showFilters,setShowFilters]=useState(false);
@@ -107,7 +113,7 @@ function ListingPage() {
       <section className="cm-shop-section" id="coffee-products"><div className="cm-section-heading"><div><span className="cm-kicker">THE COFFEE SELECTION</span><h2>قهوه مناسب فنجان تو</h2><p>نوع قهوه و نسبت عربیکا را تنظیم کن تا انتخاب‌ها دقیق‌تر شوند.</p></div><button className="cm-filter-toggle" onClick={()=>setShowFilters(!showFilters)}><SlidersHorizontal size={17}/> فیلترها <ChevronDown size={15}/></button></div>
         <div className="cm-shop-layout"><aside className={showFilters?"cm-filters open":"cm-filters"}><div className="cm-filter-head"><b>فیلتر محصولات</b><button onClick={clear}>حذف فیلترها</button></div><label className="cm-search"><Search size={17}/><input value={filters.q} onChange={e=>update({q:e.target.value})} placeholder="نام قهوه، خاستگاه، رُستری..."/></label><div className="cm-filter-group"><b>نوع قهوه</b><label><input type="radio" checked={filters.kind==="all"} onChange={()=>update({kind:"all"})}/> همه قهوه‌ها</label><label><input type="radio" checked={filters.kind==="blend"} onChange={()=>update({kind:"blend"})}/> بلند (Blend)</label><label><input type="radio" checked={filters.kind==="single-origin"} onChange={()=>update({kind:"single-origin"})}/> تک‌خاستگاه (Single Origin)</label></div>
           <div className="cm-filter-group"><div className="cm-range-title"><b>ترکیب عربیکا / روبوستا</b><strong>{filters.arabicaTarget===null?"بدون محدودیت":filters.arabicaTarget+"٪ / "+(100-filters.arabicaTarget)+"٪"}</strong></div><input className="cm-range" type="range" min="0" max="100" step="5" value={filters.arabicaTarget===null?70:filters.arabicaTarget} onChange={e=>update({arabicaTarget:Number(e.target.value)})}/><div className="cm-range-labels"><span>۰٪ عربیکا</span><span>۱۰۰٪ عربیکا</span></div><div className="cm-composition-preview"><span>عربیکا <b>{filters.arabicaTarget===null?"همه":filters.arabicaTarget+"٪"}</b></span><span>روبوستا <b>{filters.arabicaTarget===null?"همه":(100-filters.arabicaTarget)+"٪"}</b></span></div><small>با جابه‌جایی نشانگر، نسبت روبوستا به‌صورت مکمل تنظیم می‌شود. نتایج با تلورانس ۱۰٪ بر اساس درصد واقعی ثبت‌شده هر محصول فیلتر می‌شوند.</small></div>
-          <div className="cm-filter-group"><b>مرتب‌سازی</b><select value={filters.sort} onChange={e=>update({sort:e.target.value})}><option value="featured">منتخب RINNA</option><option value="rating">بالاترین امتیاز</option><option value="price-asc">ارزان به گران</option><option value="price-desc">گران به ارزان</option></select></div></aside>
+          <div className="cm-filter-group"><b>مرتب‌سازی</b><SortMenu value={filters.sort} onChange={value=>update({sort:value})}/></div></aside>
           <div className="cm-products-area"><div className="cm-results-bar"><span>{filtered.length.toLocaleString("fa-IR")} محصول پیدا شد</span><span>نمایش محصولات فعال رُستری‌ها</span></div>{filtered.length?<div className="cm-products-grid">{filtered.map(p=><ProductCard key={p.id} item={p}/>)}</div>:<div className="cm-empty"><Coffee size={34}/><b>با این ترکیب قهوه‌ای پیدا نشد.</b><span>بازه عربیکا یا عبارت جست‌وجو را تغییر بده.</span><button onClick={clear}>پاک کردن فیلترها</button></div>}</div>
         </div>
       </section>
