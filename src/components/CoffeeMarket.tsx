@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, Coffee, Heart, MapPin, Search, ShoppingBag, SlidersHorizontal, Star, Store } from "lucide-react";
-import { addCoffeeToCart, getCoffeeCart, getCoffeeCartCount, getCoffeeWishlist, isCoffeeWishlisted, removeCoffeeWishlistItem, toggleCoffeeWishlist } from "../services/coffeeMarketCart";
+import { addCoffeeToCart, getCoffeeCart, getCoffeeWishlist, isCoffeeWishlisted, removeCoffeeWishlistItem, toggleCoffeeWishlist } from "../services/coffeeMarketCart";
 import { CoffeeAccountPage, CoffeeCartPage, CoffeeCheckoutPage, CoffeeOrderPage, CoffeeOrdersPage } from "./CoffeeMarketCommerce";
 import Navbar from "./Navbar";
 import Footer from "./Footer";
