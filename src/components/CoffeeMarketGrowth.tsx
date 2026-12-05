@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { ArrowLeft, Award, Bean, Check, Coffee, Crown, Gift, Plus, Scale, Settings2, ShieldCheck, Sparkles, Star, Store, Truck } from "lucide-react";
+import { ArrowLeft, Award, Bean, Check, Coffee, Crown, Gift, Plus, Scale, Settings2, ShieldCheck, ShoppingBag, Sparkles, Star, Store, Truck } from "lucide-react";
 
 export type GrowthCoffeeProduct = {
   id:string; slug:string; name:string; kind:"blend"|"single-origin"; arabica:number; robusta:number;
