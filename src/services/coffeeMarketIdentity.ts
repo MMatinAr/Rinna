@@ -53,8 +53,9 @@ export async function registerCoffeeBuyer(input:{username:string;password:string
 export async function loginCoffeeAccount(input:{role:CoffeeAccountRole;username:string;password:string}):Promise<CoffeeAuthSession>{
   const username=input.username.trim().toLowerCase();
   if(input.role==="cafe-owner"){
-    const account=readCafeAccounts().find(item=>item.username.toLowerCase()===username&&item.password===input.password&&item.active&&item.verified);
-    if(!account)throw new Error("اطلاعات ورود صاحب کافه معتبر نیست یا احراز هویت حساب هنوز تأیید نشده است.");
+    const account=readCafeAccounts().find(item=>item.username.toLowerCase()===username&&item.password===input.password&&item.active);
+    if(!account)throw new Error("نام کاربری یا رمز عبور صاحب کافه اشتباه است.");
+    if(!account.verified)throw new Error("حساب کافه پیدا شد، اما احراز هویت هنوز تأیید نشده است. ابتدا از مسیر اختصاصی کافه وارد شو: /"+account.slug+"/"+account.username);
     const session:CoffeeAuthSession={role:"cafe-owner",accountId:account.id,username:account.username,fullName:account.ownerName,phone:account.phone,cafeSlug:account.slug,cafeName:account.cafeName,signedInAt:new Date().toISOString()};
     saveCoffeeAuthSession(session);return session;
   }
