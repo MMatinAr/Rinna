@@ -44,7 +44,6 @@ export default function Navbar() {
         </nav>
 
         <div className="nav-actions">
-          <a className="login-link" href="/roastery/login">همکاری رستری‌ها</a>
           <a className="login-link" href="/login">ورود</a>
           <a className="btn btn-small nav-primary-cta" href={sectionHref("contact")}>شروع همکاری <ArrowLeft size={15}/></a>
         </div>
