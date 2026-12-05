@@ -2509,41 +2509,8 @@ input[type="number"] {
 }
 
 
-/* Original RINNA Wave logo: crop the whitespace inside the source PNG without redrawing the mark. */
-.brand-logo-crop {
-  position: relative;
-  display: block;
-  flex: 0 0 136px;
-  width: 136px;
-  height: 23px;
-  overflow: hidden;
-  isolation: isolate;
-}
-.brand-logo-crop .brand-logo {
-  position: absolute;
-  display: block;
-  width: 168%;
-  max-width: none;
-  height: auto;
-  left: 0;
-  top: 0;
-  transform: translate(-20.7%, -39%);
-  object-fit: initial;
-  filter: none !important;
-  mix-blend-mode: multiply;
-}
-.brand-logo-crop-light .brand-logo {
-  filter: invert(1) !important;
-  mix-blend-mode: screen;
-}
-.brand-logo-crop-light {
-  flex-basis: 136px;
-}
-@media (max-width: 760px) {
-  .brand-logo-crop,
-  .brand-logo-crop-light {
-    flex-basis: 112px;
-    width: 112px;
-    height: 19px;
-  }
-}
+/* Transparent vector logo sizing. Color variants are separate SVG assets. */
+.brand-logo-crop { display: contents; }
+.brand-logo { display:block; width:136px; height:36px; max-height:36px; object-fit:contain; filter:none!important; }
+.brand-light .brand-logo { filter:none!important; }
+@media(max-width:760px){.brand-logo{width:112px;height:30px;max-height:30px}}

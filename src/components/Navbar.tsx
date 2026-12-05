@@ -31,7 +31,7 @@ export default function Navbar() {
     <header className={`navbar ${scrolled ? "navbar-scrolled" : ""}`}>
       <div className="container nav-inner">
         <a className="brand" href="/" aria-label="صفحه اصلی RINNA" onClick={closeMenu}>
-          <span className="brand-logo-crop"><img className="brand-logo" src="/Minimalist%20RINNA%20Wave%20Logo.png" alt="RINNA" /></span>
+          <img className="brand-logo" src="/rinna-logo-primary.svg" alt="RINNA" />
         </a>
 
         <nav className={`nav-links ${open ? "nav-open" : ""}`} aria-label="ناوبری اصلی">
