@@ -37,7 +37,16 @@ export function getAuthVerificationChallenge(): AuthVerificationChallenge | null
   }
 }
 
-export function clearCafePortalAccess(slug: string, username: string) {\n  try {\n    const access = JSON.parse(localStorage.getItem(CAFE_ACCESS_KEY) || "null") as { slug?: string; username?: string } | null;\n    if (access && access.slug === slug && access.username === username) localStorage.removeItem(CAFE_ACCESS_KEY);\n  } catch {\n    localStorage.removeItem(CAFE_ACCESS_KEY);\n  }\n}\n\nexport function hasCafePortalAccess(slug: string, username: string) {
+export function clearCafePortalAccess(slug: string, username: string) {
+  try {
+    const access = JSON.parse(localStorage.getItem(CAFE_ACCESS_KEY) || "null") as { slug?: string; username?: string } | null;
+    if (access && access.slug === slug && access.username === username) localStorage.removeItem(CAFE_ACCESS_KEY);
+  } catch {
+    localStorage.removeItem(CAFE_ACCESS_KEY);
+  }
+}
+
+export function hasCafePortalAccess(slug: string, username: string) {
   try {
     const access = JSON.parse(localStorage.getItem(CAFE_ACCESS_KEY) || "null") as { slug?: string; username?: string } | null;
     return Boolean(access && access.slug === slug && access.username === username);
@@ -64,6 +73,19 @@ export function completeAuthVerification(inputCode: string): { success: boolean;
   return { success: true, returnTo: challenge.returnTo };
 }
 
-export function hasRoasteryAccess() {\n  try {\n    const access = JSON.parse(localStorage.getItem(ROASTERY_ACCESS_KEY) || "null") as { username?: string } | null;\n    return Boolean(access?.username);\n  } catch {\n    return false;\n  }\n}\n\nexport function clearRoasteryAccess() {\n  localStorage.removeItem(ROASTERY_ACCESS_KEY);\n}\n\nexport function clearAuthVerificationChallenge() {
+export function hasRoasteryAccess() {
+  try {
+    const access = JSON.parse(localStorage.getItem(ROASTERY_ACCESS_KEY) || "null") as { username?: string } | null;
+    return Boolean(access?.username);
+  } catch {
+    return false;
+  }
+}
+
+export function clearRoasteryAccess() {
+  localStorage.removeItem(ROASTERY_ACCESS_KEY);
+}
+
+export function clearAuthVerificationChallenge() {
   sessionStorage.removeItem(CHALLENGE_KEY);
 }
