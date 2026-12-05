@@ -20,7 +20,8 @@ export type CoffeeOrder = {
   paymentMethod: "cash-on-delivery" | "online";
 };
 const CART_KEY = "rinna-coffee-cart-v1";
-const ORDERS_KEY = "rinna-coffee-orders-v1";\nconst WISHLIST_KEY = "rinna-coffee-wishlist-v1";
+const ORDERS_KEY = "rinna-coffee-orders-v1";
+const WISHLIST_KEY = "rinna-coffee-wishlist-v1";
 const emit = () => window.dispatchEvent(new CustomEvent("rinna:coffee-cart-updated"));
 function read<T>(key: string, fallback: T): T {
   try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) as T : fallback; }
