@@ -187,7 +187,9 @@ function ArticleDetail({slug}:{slug:string}){
 function NotFound(){return <><Header/><main className="cm-not-found" dir="rtl"><Coffee size={42}/><h1>این صفحه پیدا نشد.</h1><p>ممکن است نشانی تغییر کرده باشد.</p><a className="cm-primary" href="/coffeeMarket">بازگشت به بازار قهوه <ArrowLeft size={16}/></a></main><Footer/></>;}
 export default function CoffeeMarket(){
  const path=decodeURIComponent(window.location.pathname.replace(/\/+$/,"")||"/coffeeMarket");
- if(path==="/coffeeMarket/account")return <CoffeeAccountPage next={new URLSearchParams(window.location.search).get("next")||"/coffeeMarket/checkout"}/>;\n if(path==="/coffeeMarket/cart")return <CoffeeCartPage/>;\n if(path==="/coffeeMarket/wishlist")return <WishlistPage/>;
+ if(path==="/coffeeMarket/account")return <CoffeeAccountPage next={new URLSearchParams(window.location.search).get("next")||"/coffeeMarket/checkout"}/>;
+ if(path==="/coffeeMarket/cart")return <CoffeeCartPage/>;
+ if(path==="/coffeeMarket/wishlist")return <WishlistPage/>;
  if(path==="/coffeeMarket/checkout")return <CoffeeCheckoutPage/>;
  if(path==="/coffeeMarket/orders")return <CoffeeOrdersPage/>;
  if(path.startsWith("/coffeeMarket/orders/"))return <CoffeeOrderPage id={path.split("/").pop()||""}/>;
