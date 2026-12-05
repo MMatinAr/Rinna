@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Building2, Factory, ShieldCheck, Store } from "lucide-react";
+import { ArrowLeft, ArrowRight, Building2, Factory, ShieldCheck, Store, ShoppingBag, Truck } from "lucide-react";
 import Navbar from "./Navbar";
 import Footer from "./Footer";
 import Marketplace from "./Marketplace";
@@ -14,18 +14,20 @@ export function ContactPage() {
 
 export function AccountPage({ mode = "login" }: { mode?: "login" | "register" }) {
   const isRegister = mode === "register";
+  const roles = [
+    {key:"buyer",icon:ShoppingBag,title:isRegister?"ثبت‌نام خریدار":"ورود خریدار",description:"خرید مواد اولیه و قهوه و پیگیری سفارش‌ها",href:isRegister?"/contact?role=buyer":"/marketplace"},
+    {key:"cafe",icon:Store,title:isRegister?"ثبت درخواست صاحب کافه":"ورود صاحب کافه",description:"خرید سازمانی، مدیریت انبار و هزینه‌های کافه",href:isRegister?"/contact?role=cafe":"/coffeeMarket/account?next=/coffeeMarket"},
+    {key:"distributor",icon:Truck,title:isRegister?"ثبت‌نام پخش‌کننده":"فضای پخش‌کننده",description:"مدیریت موجودی، محدوده ارسال و سفارش‌ها",href:isRegister?"/contact?role=distributor":"/distributor"},
+    {key:"supplier",icon:Factory,title:isRegister?"ثبت‌نام تأمین‌کننده":"فضای تأمین‌کننده",description:"مدیریت کالاها، قیمت‌ها و عرضه",href:isRegister?"/contact?role=supplier":"/manufacturer"}
+  ];
   return <><Navbar /><main className="rinna-route rinna-account-route" dir="rtl">
     <div className="rinna-account-card">
-      <span className="eyebrow">{isRegister ? "شروع همکاری" : "ورود به فضای همکاران"}</span>
-      <h1>{isRegister ? "به شبکه RINNA بپیوند." : "به RINNA خوش آمدی."}</h1>
-      <p>{isRegister ? "برای ثبت درخواست همکاری، مسیر متناسب با نقش مجموعه‌ات را انتخاب کن." : "برای نسخه نمایشی فعلی، فضای کاری متناسب با نقش خودت را باز کن. ورود با نام کاربری و رمز عبور پس از اتصال سرویس احراز هویت فعال می‌شود."}</p>
-      <div className="rinna-account-options">
-        <a href={isRegister ? "/contact?role=supplier" : "/manufacturer"} className="rinna-account-option"><span><Factory size={21}/></span><div><b>{isRegister ? "درخواست همکاری تولیدکننده" : "فضای تولیدکننده"}</b><small>مدیریت کاتالوگ، قیمت‌ها و شبکه توزیع</small></div><ArrowLeft size={17}/></a>
-        <a href={isRegister ? "/contact?role=supplier" : "/distributor"} className="rinna-account-option"><span><Building2 size={21}/></span><div><b>{isRegister ? "درخواست همکاری توزیع‌کننده" : "فضای توزیع‌کننده"}</b><small>مدیریت سفارش‌ها، موجودی و محدوده ارسال</small></div><ArrowLeft size={17}/></a>
-        <a href="/contact?role=cafe" className="rinna-account-option"><span><Store size={21}/></span><div><b>{isRegister ? "درخواست همکاری کسب‌وکار خریدار" : "کسب‌وکار خریدار"}</b><small>درخواست دسترسی برای کافه، رستوران و فروشگاه</small></div><ArrowLeft size={17}/></a>
-      </div>
-      <div className="rinna-account-note"><ShieldCheck size={17}/><span>{isRegister ? "ثبت درخواست همکاری به‌معنای ایجاد حساب فعال نیست؛ تیم RINNA برای ادامه مسیر با شما هماهنگ می‌کند." : "محیط‌های تولیدکننده و توزیع‌کننده در حال حاضر با داده‌های نمایشی همین مرورگر اجرا می‌شوند."}</span></div>
-      <div className="rinna-account-switch">{isRegister ? "قبلاً حساب یا دسترسی دارید؟" : "برای شروع همکاری تازه وارد RINNA می‌شوید؟"} <a href={isRegister ? "/login" : "/register"}>{isRegister ? "ورود به پنل" : "ثبت درخواست همکاری"}</a></div><a className="rinna-back-link" href="/"><ArrowRight size={16}/> بازگشت به صفحه اصلی</a>
+      <span className="eyebrow">{isRegister ? "ساخت حساب و شروع همکاری" : "ورود به فضای کاری"}</span>
+      <h1>{isRegister ? "نقش خودت را در RINNA انتخاب کن." : "به RINNA خوش آمدی."}</h1>
+      <p>{isRegister ? "برای شروع، نوع فعالیتت را مشخص کن تا مسیر درست ثبت‌نام و بررسی درخواست نمایش داده شود." : "فضای متناسب با نقش خودت را انتخاب کن و با نام کاربری و رمز عبور وارد شو."}</p>
+      <div className="rinna-account-options">{roles.map(role=>{const Icon=role.icon;return <a href={role.href} className="rinna-account-option" key={role.key}><span><Icon size={21}/></span><div><b>{role.title}</b><small>{role.description}</small></div><ArrowLeft size={17}/></a>;})}</div>
+      <div className="rinna-account-note"><ShieldCheck size={17}/><span>{isRegister ? "ثبت درخواست همکاری به‌معنای فعال شدن فوری حساب نیست؛ دسترسی نقش‌های سازمانی پس از بررسی و تأیید RINNA فعال می‌شود." : "برای بازار اختصاصی قهوه، نقش‌های خریدار و صاحب کافه در صفحه ورود همان بازار در دسترس هستند."}</span></div>
+      <div className="rinna-account-switch">{isRegister ? "قبلاً حساب یا دسترسی دارید؟" : "برای شروع همکاری تازه وارد RINNA می‌شوید؟"} <a href={isRegister ? "/login" : "/register"}>{isRegister ? "ورود به پنل" : "ثبت‌نام و درخواست همکاری"}</a></div><a className="rinna-back-link" href="/"><ArrowRight size={16}/> بازگشت به صفحه اصلی</a>
     </div>
   </main><Footer /></>;
 }
