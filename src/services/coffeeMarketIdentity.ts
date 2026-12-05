@@ -18,7 +18,7 @@ const normalizeDigits=(value:string)=>value.replace(/[۰-۹]/g,digit=>String("۰
 
 function read<T>(key:string,fallback:T):T{try{const raw=localStorage.getItem(key);return raw?JSON.parse(raw) as T:fallback;}catch{return fallback;}}
 function write<T>(key:string,value:T){localStorage.setItem(key,JSON.stringify(value));}
-function bytesToHex(bytes:ArrayBuffer){return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");}
+function bytesToHex(bytes:ArrayBufferLike){return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");}
 async function hashPassword(password:string,salt:string){
   if(!globalThis.crypto?.subtle)throw new Error("مرورگر شما از رمزنگاری امن پشتیبانی نمی‌کند.");
   const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveBits"]);
