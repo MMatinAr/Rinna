@@ -20,3 +20,26 @@
 @media(prefers-reduced-motion:reduce){.cm-product-card,.cm-primary,.market-intro-cta{transition:none}}
 
 .cm-sort-menu{position:relative}.cm-sort-trigger{width:100%;display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border:1px solid var(--cm-line);background:#fff;color:#51463d;font:inherit;font-size:11px;cursor:pointer}.cm-sort-options{position:absolute;z-index:4;top:calc(100% + 5px);right:0;left:0;padding:5px;background:#fffdf9;border:1px solid var(--cm-line);box-shadow:0 12px 25px #3020161c}.cm-sort-options button{width:100%;display:block;text-align:right;border:0;background:transparent;padding:10px;font:inherit;font-size:11px;color:#62564b;cursor:pointer}.cm-sort-options button:hover,.cm-sort-options button.active{background:#f1e7db;color:#9e5935}
+
+
+/* Coffee Market hero bean and animated orbital rings */
+.cm-hero-visual{isolation:isolate}
+.cm-coffee-disc{position:relative;z-index:1}
+.cm-orbit{position:absolute;z-index:0;border:1px solid #d6a77d55;border-radius:50%;pointer-events:none}
+.cm-orbit i{position:absolute;top:50%;left:-5px;width:10px;height:10px;border-radius:50%;background:#e2b58f;box-shadow:0 0 15px #e2b58f99}
+.cm-orbit-one{width:390px;height:176px;animation:cm-orbit-spin-one 19s linear infinite}
+.cm-orbit-two{width:330px;height:260px;animation:cm-orbit-spin-two 25s linear infinite}
+.cm-orbit-three{width:450px;height:310px;border-color:#d6a77d30;animation:cm-orbit-spin-three 34s linear infinite}
+@keyframes cm-orbit-spin-one{from{transform:rotate(-27deg)}to{transform:rotate(333deg)}}
+@keyframes cm-orbit-spin-two{from{transform:rotate(48deg)}to{transform:rotate(-312deg)}}
+@keyframes cm-orbit-spin-three{from{transform:rotate(12deg)}to{transform:rotate(372deg)}}
+.cm-disc-inner .cm-hero-bean{display:block;position:relative;width:76px;height:112px;flex:none;border-radius:48% 52% 43% 57%;background:radial-gradient(ellipse at 32% 24%,#d7a47a 0,#a76b43 34%,#633b27 76%,#382319 100%);box-shadow:inset -9px -8px 18px #24150e88,inset 5px 5px 12px #f0c39b55,0 14px 28px #130b0870;transform:rotate(39deg)}
+.cm-disc-inner .cm-hero-bean:after{content:"";position:absolute;inset:8px 27px 8px 29px;border-right:3px solid #3b2116a8;border-radius:50%;transform:rotate(7deg);box-shadow:2px 0 0 #e0b18a55}
+.cm-weight-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.cm-weight-options button{min-height:54px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:4px;padding:8px 10px;border:1px solid var(--cm-line);background:#fff;color:#51463d;font:inherit;font-size:11px;text-align:right;cursor:pointer;transition:background .2s,border-color .2s,color .2s}
+.cm-weight-options button small{font-size:9px;color:#998a7c}
+.cm-weight-options button:hover:not(:disabled),.cm-weight-options button.active{border-color:#b2764f;background:#f5ece2;color:#995a38}
+.cm-weight-options button.active small{color:#995a38}
+.cm-weight-options button:disabled{opacity:.42;cursor:not-allowed;background:#f7f4ef}
+@media(max-width:760px){.cm-orbit-one{width:290px;height:135px}.cm-orbit-two{width:260px;height:205px}.cm-orbit-three{width:330px;height:250px}}
+@media(prefers-reduced-motion:reduce){.cm-orbit{animation:none!important}}
