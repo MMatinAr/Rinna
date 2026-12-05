@@ -2494,3 +2494,16 @@ select:focus-visible{outline:0;border-color:#b58a66;box-shadow:0 0 0 3px rgba(16
   .roastery-request-actions { min-width: 125px; }
   .roastery-requests-note { font-size: 10px; }
 }
+
+
+/* Consistent numeric fields: avoid browser spinner controls across all workspaces. */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
