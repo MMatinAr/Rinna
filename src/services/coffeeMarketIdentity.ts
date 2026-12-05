@@ -64,5 +64,5 @@ export async function loginCoffeeAccount(input:{role:CoffeeAccountRole;username:
   const account=read<BuyerAccount[]>(BUYERS_KEY,[]).find(item=>item.username===username);
   if(!account||await hashPassword(input.password,account.salt)!==account.passwordHash)throw new Error("نام کاربری یا رمز عبور اشتباه است.");
   const session:CoffeeAuthSession={role:"buyer",accountId:account.id,username:account.username,fullName:account.fullName,phone:account.phone,signedInAt:new Date().toISOString()};
-  saveCoffeeAuthSession(session);return session;
+  return session;
 }
