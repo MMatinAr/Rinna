@@ -1,0 +1,144 @@
+import { useEffect, useMemo, useState } from "react";
+import { ArrowLeft, ArrowRight, Bean, BookOpen, Check, ChevronDown, Coffee, Filter, MapPin, Search, SlidersHorizontal, Star, Store } from "lucide-react";
+import Navbar from "./Navbar";
+import Footer from "./Footer";
+import "./CoffeeMarket.css";
+
+type CoffeeKind = "blend" | "single-origin";
+type CoffeeProduct = {
+  id: string; slug: string; name: string; kind: CoffeeKind; arabica: number; robusta: number;
+  origin: string; process: string; roast: string; notes: string[]; weight: string;
+  price: number; rating: number; reviews: number; roasteryId: string; roastery: string;
+  description: string; featured?: boolean; stock: "in-stock" | "preorder";
+};
+type Roastery = { id: string; slug: string; name: string; city: string; description: string; since: string; products: number; rating: number; specialties: string[] };
+type Article = { slug: string; title: string; category: string; date: string; read: string; excerpt: string; body: string[] };
+
+const roasteries: Roastery[] = [
+  { id: "north", slug: "north-roastery", name: "نُرث رُستری", city: "تهران", description: "رُستری تخصصی با تمرکز بر شفافیت خاستگاه، پروفایل‌های دقیق رُست و عرضه تازه‌برشت.", since: "۱۳۹۸", products: 12, rating: 4.9, specialties: ["اسپشیالتی", "تک‌خاستگاه", "رُست روشن"] },
+  { id: "dawn", slug: "dawn-coffee", name: "دَون کافی", city: "اصفهان", description: "ترکیب‌سازی برای اسپرسو و قهوه‌های روزمره، با ثبات طعمی و کنترل کیفیت هر بچ.", since: "۱۴۰۰", products: 8, rating: 4.8, specialties: ["بلند اسپرسو", "رُست متوسط", "عمده"] },
+  { id: "origin", slug: "origin-lab", name: "اُریجین لَب", city: "شیراز", description: "آزمایشگاه کوچک قهوه برای معرفی مزرعه‌ها، فرآوری‌ها و تجربه‌های تازه دم‌آوری.", since: "۱۴۰۱", products: 6, rating: 4.9, specialties: ["میکرولات", "تک‌خاستگاه", "فرآوری خاص"] }
+];
+
+const products: CoffeeProduct[] = [
+  { id:"c1",slug:"house-espresso-70-30",name:"هاوس اسپرسو ۷۰/۳۰",kind:"blend",arabica:70,robusta:30,origin:"برزیل · هند",process:"شسته و طبیعی",roast:"متوسط رو به تیره",notes:["شکلات تلخ","فندق","کارامل"],weight:"۱ کیلوگرم",price:890000,rating:4.9,reviews:38,roasteryId:"dawn",roastery:"دَون کافی",description:"بلندی متعادل برای اسپرسو؛ کرمای پایدار، شیرینی شکلاتی و تلخی کنترل‌شده. مناسب کافه‌هایی که خروجی ثابت در نوشیدنی‌های شیری می‌خواهند.",featured:true,stock:"in-stock" },
+  { id:"c2",slug:"ethiopia-guji-natural",name:"اتیوپی گوجی نچرال",kind:"single-origin",arabica:100,robusta:0,origin:"اتیوپی · گوجی",process:"نچرال",roast:"روشن",notes:["یاس","بلوبری","مرکبات"],weight:"۲۵۰ گرم",price:640000,rating:4.8,reviews:24,roasteryId:"origin",roastery:"اُریجین لَب",description:"قهوه تک‌خاستگاه با رایحه گلی و میوه‌ای، اسیدیته شفاف و پایان‌مزه شیرین. مناسب V60 و دم‌آوری‌های فیلتری.",featured:true,stock:"in-stock" },
+  { id:"c3",slug:"daily-espresso-80-20",name:"دیلی اسپرسو ۸۰/۲۰",kind:"blend",arabica:80,robusta:20,origin:"برزیل · ویتنام",process:"طبیعی و شسته",roast:"متوسط",notes:["کاکائو","بادام","شکر قهوه‌ای"],weight:"۱ کیلوگرم",price:970000,rating:4.7,reviews:19,roasteryId:"north",roastery:"نُرث رُستری",description:"بلند روزانه با بدنه متوسط، شیرینی قابل‌توجه و کرمای خوب؛ انتخابی منعطف برای اسپرسو و نوشیدنی‌های بر پایه شیر.",stock:"in-stock" },
+  { id:"c4",slug:"colombia-huila-washed",name:"کلمبیا اویلا واشد",kind:"single-origin",arabica:100,robusta:0,origin:"کلمبیا · اویلا",process:"شسته",roast:"روشن تا متوسط",notes:["سیب قرمز","کارامل","چای سیاه"],weight:"۲۵۰ گرم",price:720000,rating:4.9,reviews:31,roasteryId:"north",roastery:"نُرث رُستری",description:"تک‌خاستگاه شسته با شیرینی تمیز و اسیدیته متعادل؛ مناسب فیلتری و اسپرسوی روشن.",featured:true,stock:"preorder" },
+  { id:"c5",slug:"classic-cafe-60-40",name:"کلاسیک کافه ۶۰/۴۰",kind:"blend",arabica:60,robusta:40,origin:"برزیل · هند",process:"طبیعی",roast:"تیره",notes:["گردو","کاکائو","ادویه"],weight:"۱ کیلوگرم",price:790000,rating:4.6,reviews:14,roasteryId:"dawn",roastery:"دَون کافی",description:"بلند اقتصادی با بدنه قوی و تلخی بیشتر؛ برای کافه‌های پرتردد و نوشیدنی‌های ترکیبی.",stock:"in-stock" },
+  { id:"c6",slug:"kenya-kirinyaga",name:"کنیا کیرینیاگا",kind:"single-origin",arabica:100,robusta:0,origin:"کنیا · کیرینیاگا",process:"شسته",roast:"روشن",notes:["انگورفرنگی","گریپ‌فروت","عسل"],weight:"۲۵۰ گرم",price:810000,rating:4.8,reviews:17,roasteryId:"origin",roastery:"اُریجین لَب",description:"قهوه‌ای زنده با اسیدیته درخشان و رایحه میوه‌ای؛ برای تجربه فصلی و منوی فیلتری.",stock:"in-stock" }
+];
+
+const articles: Article[] = [
+  { slug:"blend-or-single-origin",title:"بلند یا تک‌خاستگاه؛ کدام برای کافه شما مناسب‌تر است؟",category:"راهنمای خرید",date:"۱۴۰۵/۰۹/۱۰",read:"۶ دقیقه",excerpt:"تفاوت این دو انتخاب فقط در ترکیب دانه‌ها نیست؛ هدف نوشیدنی، ثبات طعم و نوع مشتری هم مهم است.",body:["بلند از ترکیب دانه‌هایی با ویژگی‌های متفاوت ساخته می‌شود تا به پروفایل طعمی مشخص و تکرارپذیر برسد. تک‌خاستگاه اما شخصیت یک منطقه، مزرعه یا محموله را نشان می‌دهد.","برای منوی پرتردد و نوشیدنی‌های شیری، یک بلند خوش‌ساخت می‌تواند ثبات و بدنه مناسبی فراهم کند. برای منوی فیلتری یا پیشنهاد فصلی، تک‌خاستگاه فرصت روایت خاستگاه و تجربه طعمی متفاوت را می‌دهد.","بهترین انتخاب از تست در دستور واقعی کافه می‌آید: نسبت عصاره‌گیری، شیرینی، اسیدیته، هزینه هر شات و بازخورد مشتری را کنار هم بسنجید."] },
+  { slug:"arabica-robusta-ratio",title:"درصد عربیکا و روبوستا چه چیزی درباره قهوه می‌گوید؟",category:"شناخت قهوه",date:"۱۴۰۵/۰۹/۰۶",read:"۴ دقیقه",excerpt:"نسبت ترکیب روی بدنه، کافئین، کرما و تجربه فنجان اثر می‌گذارد؛ اما تنها معیار کیفیت نیست.",body:["درصد عربیکا و روبوستا یکی از مشخصات مهم بلند است. عربیکا معمولاً تنوع عطری و اسیدیته بیشتری دارد و روبوستا می‌تواند بدنه، تلخی و کرمای بیشتری ایجاد کند.","این درصد به‌تنهایی کیفیت را تعیین نمی‌کند. خاستگاه، گونه، فرآوری، تازگی رُست و مهارت عصاره‌گیری هم در نتیجه فنجان نقش دارند.","هنگام خرید، نسبت را با نوع دستگاه، رسپی، نوشیدنی‌های منو و قیمت تمام‌شده کنار هم بررسی کنید."] },
+  { slug:"fresh-roast-storage",title:"چطور تازگی قهوه رُست‌شده را حفظ کنیم؟",category:"نگهداری",date:"۱۴۰۵/۰۹/۰۲",read:"۵ دقیقه",excerpt:"از زمان استراحت بعد از رُست تا بسته‌بندی و نگهداری روزانه؛ چند نکته ساده برای حفظ عطر قهوه.",body:["قهوه پس از رُست به زمان کوتاهی برای خروج گاز نیاز دارد. زمان مناسب مصرف به درجه رُست، نوع دانه و روش دم‌آوری وابسته است.","قهوه را در بسته‌بندی مناسب، دور از نور، گرما، رطوبت و بوهای شدید نگهداری کنید. باز و بسته کردن مکرر ظرف، تماس با هوا را افزایش می‌دهد.","برای کافه، خرید در حجم متناسب با مصرف واقعی معمولاً بهتر از انبارکردن طولانی‌مدت است. تاریخ رُست و شماره بچ را هنگام تحویل ثبت کنید."] }
+];
+
+const money = (value:number) => new Intl.NumberFormat("fa-IR").format(value) + " تومان";
+const readQuery = () => new URLSearchParams(window.location.search);
+const readFilters = () => {
+  const p = readQuery();
+  return { q:p.get("q")||"", kind:p.get("kind")||"all", arabicaMin:Number(p.get("arabicaMin")||0), arabicaMax:Number(p.get("arabicaMax")||100), sort:p.get("sort")||"featured" };
+};
+function upsertMeta(name:string,content:string,property=false) {
+  const selector = property ? 'meta[property="' + name + '"]' : 'meta[name="' + name + '"]';
+  let element = document.head.querySelector(selector) as HTMLMetaElement|null;
+  if (!element) { element=document.createElement("meta"); if(property) element.setAttribute("property",name); else element.name=name; document.head.appendChild(element); }
+  element.content=content;
+}
+function Seo({title,description,type="website",json}: {title:string;description:string;type?:string;json?:unknown}) {
+  useEffect(() => {
+    document.title=title;
+    upsertMeta("description",description);
+    upsertMeta("og:title",title,true);
+    upsertMeta("og:description",description,true);
+    upsertMeta("og:type",type,true);
+    upsertMeta("twitter:card","summary");
+    let canonical=document.head.querySelector('link[rel="canonical"]') as HTMLLinkElement|null;
+    if(!canonical){canonical=document.createElement("link");canonical.rel="canonical";document.head.appendChild(canonical);}
+    canonical.href=window.location.origin+window.location.pathname;
+    let script=document.getElementById("rinna-coffee-jsonld") as HTMLScriptElement|null;
+    if(!script){script=document.createElement("script");script.id="rinna-coffee-jsonld";script.type="application/ld+json";document.head.appendChild(script);}
+    script.textContent=JSON.stringify(json||{"@context":"https://schema.org","@type":"WebPage","name":title,"description":description});
+    return () => { const node=document.getElementById("rinna-coffee-jsonld"); if(node) node.remove(); };
+  },[title,description,type,json]);
+  return null;
+}
+function Header({active="shop"}:{active?:string}) {
+  return <header className="cm-header"><a className="cm-brand" href="/coffeeMarket"><span className="cm-brand-mark"><Coffee size={22}/></span><span><b>RINNA</b><small>COFFEE MARKET</small></span></a><nav><a className={active==="shop"?"active":""} href="/coffeeMarket">خرید قهوه</a><a className={active==="roasteries"?"active":""} href="/coffeeMarket/roasteries">رُستری‌ها</a><a className={active==="articles"?"active":""} href="/coffeeMarket/articles">مجله قهوه</a></nav><a className="cm-header-home" href="/">وب‌سایت RINNA <ArrowLeft size={15}/></a></header>;
+}
+function ProductCard({item}:{item:CoffeeProduct}) {
+  return <article className="cm-product-card">
+    <a className={"cm-product-art art-"+item.roasteryId} href={"/coffeeMarket/products/"+item.slug} aria-label={"مشاهده "+item.name}><span className="cm-art-stamp">RINNA / FRESH ROAST</span><Coffee size={52}/><span className="cm-art-weight">{item.weight}</span></a>
+    <div className="cm-product-content"><div className="cm-card-meta"><span>{item.kind==="blend"?"بلند":"تک‌خاستگاه"}</span><span><Star size={13} fill="currentColor"/> {item.rating}</span></div><h3><a href={"/coffeeMarket/products/"+item.slug}>{item.name}</a></h3><p className="cm-origin">{item.origin}</p><div className="cm-composition"><span>عربیکا {item.arabica}%</span><span>روبوستا {item.robusta}%</span></div><div className="cm-composition-track"><i style={{width:item.arabica+"%"}}/></div><div className="cm-product-bottom"><strong>{money(item.price)}</strong><a href={"/coffeeMarket/products/"+item.slug} aria-label={"جزئیات "+item.name}><ArrowLeft size={17}/></a></div><small className="cm-card-roastery">رُستری: <a href={"/coffeeMarket/roasteries/"+roasteries.find(r=>r.id===item.roasteryId)?.slug}>{item.roastery}</a></small></div>
+  </article>;
+}
+function ArticleCard({item}:{item:Article}) {
+  return <article className="cm-article-card"><div className="cm-article-art"><BookOpen size={27}/><span>RINNA JOURNAL</span></div><div><small>{item.category} · {item.read}</small><h3><a href={"/coffeeMarket/articles/"+item.slug}>{item.title}</a></h3><p>{item.excerpt}</p><a className="cm-text-link" href={"/coffeeMarket/articles/"+item.slug}>ادامه مطلب <ArrowLeft size={15}/></a></div></article>;
+}
+function ListingPage() {
+  const [filters,setFilters]=useState(readFilters);
+  const [showFilters,setShowFilters]=useState(false);
+  useEffect(()=>{const onPop=()=>setFilters(readFilters());window.addEventListener("popstate",onPop);return()=>window.removeEventListener("popstate",onPop);},[]);
+  const update=(patch:Partial<ReturnType<typeof readFilters>>) => {
+    const next={...filters,...patch};setFilters(next);
+    const params=new URLSearchParams();
+    if(next.q)params.set("q",next.q);if(next.kind!=="all")params.set("kind",next.kind);
+    if(next.arabicaMin>0)params.set("arabicaMin",String(next.arabicaMin));if(next.arabicaMax<100)params.set("arabicaMax",String(next.arabicaMax));
+    if(next.sort!=="featured")params.set("sort",next.sort);
+    const query=params.toString();window.history.replaceState({}, "", window.location.pathname+(query?"?"+query:""));
+  };
+  const filtered=useMemo(()=>{
+    const q=filters.q.trim().toLocaleLowerCase("fa");
+    const result=products.filter(p=>(filters.kind==="all"||p.kind===filters.kind)&&p.arabica>=filters.arabicaMin&&p.arabica<=filters.arabicaMax&&(!q||[p.name,p.origin,p.roastery,...p.notes].join(" ").toLocaleLowerCase("fa").includes(q)));
+    if(filters.sort==="price-asc")return result.sort((a,b)=>a.price-b.price);
+    if(filters.sort==="price-desc")return result.sort((a,b)=>b.price-a.price);
+    if(filters.sort==="rating")return result.sort((a,b)=>b.rating-a.rating);
+    return result.sort((a,b)=>Number(!!b.featured)-Number(!!a.featured));
+  },[filters]);
+  const clear=()=>update({q:"",kind:"all",arabicaMin:0,arabicaMax:100,sort:"featured"});
+  return <><Seo title="خرید قهوه تازه‌برشت از رُستری‌های تخصصی | RINNA" description="خرید قهوه بلند و تک‌خاستگاه از رُستری‌های تخصصی؛ فیلتر بر اساس درصد عربیکا و روبوستا، خاستگاه، طعم و نوع قهوه." json={{"@context":"https://schema.org","@type":"CollectionPage","name":"بازار قهوه RINNA","description":"بازار تخصصی قهوه از رُستری‌ها","url":window.location.href}}}/><Header/>
+    <main className="cm-main" dir="rtl"><section className="cm-hero"><div className="cm-hero-copy"><span className="cm-kicker">THE ART OF BETTER COFFEE</span><h1>قهوه‌ات را<br/><em>دقیق‌تر</em> انتخاب کن.</h1><p>از بلندهای متعادل اسپرسو تا تک‌خاستگاه‌های فصل؛ مستقیماً از رُستری‌های تخصصی کشف و انتخاب کن.</p><div className="cm-hero-actions"><a href="#coffee-products" className="cm-primary">کشف قهوه‌ها <ArrowLeft size={17}/></a><a href="/coffeeMarket/roasteries" className="cm-secondary">آشنایی با رُستری‌ها</a></div><div className="cm-hero-proof"><span><Check size={14}/> فقط رُستری تخصصی</span><span><Check size={14}/> مشخصات ترکیب شفاف</span><span><Check size={14}/> انتخاب بر اساس سلیقه</span></div></div><div className="cm-hero-visual"><div className="cm-coffee-disc"><div className="cm-disc-inner"><Coffee size={74}/><span>FRESHLY<br/>ROASTED</span></div></div><span className="cm-floating-note note-a">ORIGIN / BLEND</span><span className="cm-floating-note note-b">TRACE YOUR TASTE</span><div className="cm-hero-caption">از دانه تا فنجان، انتخاب با توست.</div></div></section>
+      <section className="cm-intro-strip"><div><span>01 / CURATED ROASTERIES</span><b>رُستری‌های منتخب</b></div><div><span>02 / TRANSPARENT BLENDS</span><b>ترکیب دقیق و قابل مقایسه</b></div><div><span>03 / COFFEE KNOWLEDGE</span><b>راهنمای انتخاب و دم‌آوری</b></div></section>
+      <section className="cm-shop-section" id="coffee-products"><div className="cm-section-heading"><div><span className="cm-kicker">THE COFFEE SELECTION</span><h2>قهوه مناسب فنجان تو</h2><p>نوع قهوه و نسبت عربیکا را تنظیم کن تا انتخاب‌ها دقیق‌تر شوند.</p></div><button className="cm-filter-toggle" onClick={()=>setShowFilters(!showFilters)}><SlidersHorizontal size={17}/> فیلترها <ChevronDown size={15}/></button></div>
+        <div className="cm-shop-layout"><aside className={showFilters?"cm-filters open":"cm-filters"}><div className="cm-filter-head"><b>فیلتر محصولات</b><button onClick={clear}>حذف فیلترها</button></div><label className="cm-search"><Search size={17}/><input value={filters.q} onChange={e=>update({q:e.target.value})} placeholder="نام قهوه، خاستگاه، رُستری..."/></label><div className="cm-filter-group"><b>نوع قهوه</b><label><input type="radio" checked={filters.kind==="all"} onChange={()=>update({kind:"all"})}/> همه قهوه‌ها</label><label><input type="radio" checked={filters.kind==="blend"} onChange={()=>update({kind:"blend"})}/> بلند (Blend)</label><label><input type="radio" checked={filters.kind==="single-origin"} onChange={()=>update({kind:"single-origin"})}/> تک‌خاستگاه (Single Origin)</label></div>
+          <div className="cm-filter-group"><div className="cm-range-title"><b>درصد عربیکا</b><strong>{filters.arabicaMin}% تا {filters.arabicaMax}%</strong></div><input className="cm-range" type="range" min="0" max="100" step="5" value={filters.arabicaMin} onChange={e=>update({arabicaMin:Math.min(Number(e.target.value),filters.arabicaMax)})}/><input className="cm-range" type="range" min="0" max="100" step="5" value={filters.arabicaMax} onChange={e=>update({arabicaMax:Math.max(Number(e.target.value),filters.arabicaMin)})}/><div className="cm-range-labels"><span>۰٪</span><span>۱۰۰٪</span></div><div className="cm-composition-preview"><span>عربیکا <b>{Math.round((filters.arabicaMin+filters.arabicaMax)/2)}٪</b></span><span>روبوستا <b>{100-Math.round((filters.arabicaMin+filters.arabicaMax)/2)}٪</b></span></div><small>درصد روبوستا به‌صورت مکمل عربیکا محاسبه می‌شود؛ نتایج بر اساس ترکیب ثبت‌شده هر محصول فیلتر می‌شوند.</small></div>
+          <div className="cm-filter-group"><b>مرتب‌سازی</b><select value={filters.sort} onChange={e=>update({sort:e.target.value})}><option value="featured">منتخب RINNA</option><option value="rating">بالاترین امتیاز</option><option value="price-asc">ارزان به گران</option><option value="price-desc">گران به ارزان</option></select></div></aside>
+          <div className="cm-products-area"><div className="cm-results-bar"><span>{filtered.length.toLocaleString("fa-IR")} محصول پیدا شد</span><span>نمایش محصولات فعال رُستری‌ها</span></div>{filtered.length?<div className="cm-products-grid">{filtered.map(p=><ProductCard key={p.id} item={p}/>)}</div>:<div className="cm-empty"><Coffee size={34}/><b>با این ترکیب قهوه‌ای پیدا نشد.</b><span>بازه عربیکا یا عبارت جست‌وجو را تغییر بده.</span><button onClick={clear}>پاک کردن فیلترها</button></div>}</div>
+        </div>
+      </section>
+      <section className="cm-roastery-promo"><div><span className="cm-kicker">MEET THE ROASTERS</span><h2>پشت هر فنجان خوب،<br/>یک رُستری دقیق ایستاده.</h2><p>پروفایل رُست، تخصص و داستان هر رُستری را بشناس و انتخابت را آگاهانه‌تر کن.</p><a className="cm-primary" href="/coffeeMarket/roasteries">دیدن رُستری‌ها <ArrowLeft size={17}/></a></div><div className="cm-roastery-mini-list">{roasteries.map(r=><a href={"/coffeeMarket/roasteries/"+r.slug} key={r.id}><span className="cm-roastery-avatar"><Store size={20}/></span><span><b>{r.name}</b><small><MapPin size={12}/>{r.city} · {r.products} قهوه</small></span><ArrowLeft size={16}/></a>)}</div></section>
+      <section className="cm-journal-section"><div className="cm-section-heading"><div><span className="cm-kicker">RINNA COFFEE JOURNAL</span><h2>کمی بیشتر درباره قهوه</h2></div><a className="cm-text-link" href="/coffeeMarket/articles">همه مقاله‌ها <ArrowLeft size={16}/></a></div><div className="cm-articles-grid">{articles.slice(0,2).map(a=><ArticleCard key={a.slug} item={a}/>)}</div></section>
+    </main><Footer/></>;
+}
+function RoasteriesPage(){
+ return <><Seo title="رُستری‌های تخصصی قهوه | RINNA" description="رُستری‌های تخصصی عضو بازار قهوه RINNA را بشناسید؛ پروفایل، شهر، تخصص و قهوه‌های عرضه‌شده." json={{"@context":"https://schema.org","@type":"CollectionPage","name":"رُستری‌های قهوه RINNA"}}}/><Header active="roasteries"/><main className="cm-subpage" dir="rtl"><div className="cm-subpage-hero"><span className="cm-kicker">OUR ROASTING PARTNERS</span><h1>آدم‌های پشت<br/>قهوه‌های خوب.</h1><p>این بازار به رُستری‌های تخصصی اختصاص دارد؛ هر پروفایل، پنجره‌ای به سبک رُست و انتخاب دانه‌هاست.</p></div><div className="cm-roasteries-grid">{roasteries.map(r=><article className="cm-roastery-card" key={r.id}><div className="cm-roastery-card-art"><Store size={34}/><span>R / ROASTERY</span></div><div className="cm-roastery-card-body"><div className="cm-card-meta"><span><MapPin size={13}/>{r.city}</span><span><Star size={13} fill="currentColor"/>{r.rating}</span></div><h2><a href={"/coffeeMarket/roasteries/"+r.slug}>{r.name}</a></h2><p>{r.description}</p><div className="cm-tag-row">{r.specialties.map(s=><span key={s}>{s}</span>)}</div><a className="cm-text-link" href={"/coffeeMarket/roasteries/"+r.slug}>مشاهده رُستری <ArrowLeft size={15}/></a></div></article>)}</div></main><Footer/></>;
+}
+function RoasteryDetail({slug}:{slug:string}){
+ const r=roasteries.find(x=>x.slug===slug);const items=products.filter(p=>r&&p.roasteryId===r.id);
+ if(!r)return <NotFound/>;
+ return <><Seo title={r.name+" | رُستری تخصصی در بازار قهوه RINNA"} description={r.description} json={{"@context":"https://schema.org","@type":"Organization","name":r.name,"address":{"@type":"PostalAddress","addressLocality":r.city}}}/><Header active="roasteries"/><main className="cm-subpage" dir="rtl"><a className="cm-back" href="/coffeeMarket/roasteries"><ArrowRight size={16}/> بازگشت به رُستری‌ها</a><section className="cm-roastery-profile"><div className="cm-profile-art"><Store size={54}/><span>ROASTERY PROFILE</span></div><div><span className="cm-kicker">SPECIALTY ROASTERY · {r.since}</span><h1>{r.name}</h1><p>{r.description}</p><div className="cm-profile-meta"><span><MapPin size={15}/>{r.city}</span><span><Star size={15}/>{r.rating} امتیاز</span><span><Coffee size={15}/>{items.length} محصول فعال در نسخه نمایشی</span></div><div className="cm-tag-row">{r.specialties.map(s=><span key={s}>{s}</span>)}</div></div></section><div className="cm-section-heading"><div><span className="cm-kicker">ROASTERY CATALOG</span><h2>قهوه‌های {r.name}</h2></div></div><div className="cm-products-grid">{items.map(p=><ProductCard key={p.id} item={p}/>)}</div></main><Footer/></>;
+}
+function ProductDetailPage({slug}:{slug:string}){
+ const p=products.find(x=>x.slug===slug);if(!p)return <NotFound/>;const r=roasteries.find(x=>x.id===p.roasteryId)!;
+ return <><Seo title={p.name+" | خرید قهوه از "+p.roastery+" | RINNA"} description={p.description} type="product" json={{"@context":"https://schema.org","@type":"Product","name":p.name,"description":p.description,"brand":{"@type":"Brand","name":p.roastery},"offers":{"@type":"Offer","priceCurrency":"IRR","price":p.price,"availability":p.stock==="in-stock"?"https://schema.org/InStock":"https://schema.org/PreOrder","url":window.location.href}}}/><Header/><main className="cm-subpage" dir="rtl"><a className="cm-back" href="/coffeeMarket"><ArrowRight size={16}/> بازگشت به بازار قهوه</a><div className="cm-product-detail"><div className={"cm-detail-art art-"+p.roasteryId}><span>RINNA / FRESH ROAST</span><Coffee size={92}/><b>{p.weight}</b></div><section className="cm-detail-info"><div className="cm-card-meta"><span>{p.kind==="blend"?"بلند (Blend)":"تک‌خاستگاه (Single Origin)"}</span><span><Star size={14} fill="currentColor"/>{p.rating} · {p.reviews} نظر</span></div><h1>{p.name}</h1><p className="cm-origin">{p.origin} · فرآوری {p.process} · رُست {p.roast}</p><p>{p.description}</p><div className="cm-detail-price">{money(p.price)} <small>برای {p.weight}</small></div><div className="cm-detail-composition"><div><span>عربیکا</span><b>{p.arabica}%</b></div><div><span>روبوستا</span><b>{p.robusta}%</b></div><div className="cm-composition-track"><i style={{width:p.arabica+"%"}}/></div></div><div className="cm-notes"><b>یادداشت‌های طعمی</b><div className="cm-tag-row">{p.notes.map(n=><span key={n}>{n}</span>)}</div></div><div className="cm-detail-roastery"><Store size={18}/><span>عرضه از <a href={"/coffeeMarket/roasteries/"+r.slug}>{r.name}</a></span><a href={"/coffeeMarket/roasteries/"+r.slug}>پروفایل رُستری <ArrowLeft size={14}/></a></div><p className="cm-demo-notice">این صفحه در حال حاضر با داده نمایشی کار می‌کند؛ ثبت سفارش و پرداخت پس از اتصال API فعال می‌شود.</p></section></div></main><Footer/></>;
+}
+function ArticlesPage(){
+ return <><Seo title="مجله قهوه RINNA | راهنمای خرید، شناخت و دم‌آوری" description="مقاله‌ها و راهنماهای تخصصی درباره انتخاب قهوه، بلند و تک‌خاستگاه، درصد عربیکا و روبوستا، رُست و نگهداری." json={{"@context":"https://schema.org","@type":"Blog","name":"مجله قهوه RINNA"}}}/><Header active="articles"/><main className="cm-subpage" dir="rtl"><div className="cm-subpage-hero"><span className="cm-kicker">RINNA COFFEE JOURNAL</span><h1>قهوه را<br/>بیشتر بشناس.</h1><p>راهنماهای کاربردی برای انتخاب دانه، شناخت ترکیب‌ها و بهتر کردن فنجان روزانه.</p></div><div className="cm-article-categories"><a href="/coffeeMarket/articles">همه مقاله‌ها</a><a href="/coffeeMarket/categories/buying-guide">راهنمای خرید</a><a href="/coffeeMarket/categories/coffee-knowledge">شناخت قهوه</a><a href="/coffeeMarket/categories/storage">نگهداری</a></div><div className="cm-articles-grid cm-articles-all">{articles.map(a=><ArticleCard key={a.slug} item={a}/>)}</div></main><Footer/></>;
+}
+function ArticleDetail({slug}:{slug:string}){
+ const a=articles.find(x=>x.slug===slug);if(!a)return <NotFound/>;
+ return <><Seo title={a.title+" | مجله قهوه RINNA"} description={a.excerpt} type="article" json={{"@context":"https://schema.org","@type":"Article","headline":a.title,"description":a.excerpt,"datePublished":"2026-11-30","author":{"@type":"Organization","name":"RINNA Coffee Journal"}}}/><Header active="articles"/><main className="cm-article-detail" dir="rtl"><a className="cm-back" href="/coffeeMarket/articles"><ArrowRight size={16}/> بازگشت به مجله</a><article><span className="cm-kicker">{a.category} · {a.date} · {a.read}</span><h1>{a.title}</h1><p className="cm-article-lead">{a.excerpt}</p><div className="cm-article-cover"><BookOpen size={56}/><span>RINNA COFFEE JOURNAL</span></div>{a.body.map((paragraph,i)=><p key={i}>{paragraph}</p>)}<a className="cm-primary" href="/coffeeMarket">مشاهده قهوه‌ها <ArrowLeft size={16}/></a></article></main><Footer/></>;
+}
+function NotFound(){return <><Header/><main className="cm-not-found" dir="rtl"><Coffee size={42}/><h1>این صفحه پیدا نشد.</h1><p>ممکن است نشانی تغییر کرده باشد.</p><a className="cm-primary" href="/coffeeMarket">بازگشت به بازار قهوه <ArrowLeft size={16}/></a></main><Footer/></>;}
+export default function CoffeeMarket(){
+ const path=decodeURIComponent(window.location.pathname.replace(/\/+$/,"")||"/coffeeMarket");
+ if(path==="/coffeeMarket"||path==="/coffeeMarket/search"||path.startsWith("/coffeeMarket/categories/"))return <ListingPage/>;
+ if(path==="/coffeeMarket/roasteries")return <RoasteriesPage/>;
+ if(path.startsWith("/coffeeMarket/roasteries/"))return <RoasteryDetail slug={path.split("/").pop()||""}/>;
+ if(path.startsWith("/coffeeMarket/products/"))return <ProductDetailPage slug={path.split("/").pop()||""}/>;
+ if(path==="/coffeeMarket/articles")return <ArticlesPage/>;
+ if(path.startsWith("/coffeeMarket/articles/"))return <ArticleDetail slug={path.split("/").pop()||""}/>;
+ return <NotFound/>;
+}
