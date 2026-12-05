@@ -31,8 +31,9 @@ export function CoffeeCartPage() {
 type CheckoutForm={fullName:string;phone:string;email:string;city:string;address:string;postalCode:string;note:string};
 const initialForm:CheckoutForm={fullName:"",phone:"",email:"",city:"",address:"",postalCode:"",note:""};
 export function CoffeeAccountPage({next="/coffeeMarket/checkout"}:{next?:string}) {
-  const [mode,setMode]=useState<"login"|"register">("register");
-  const [role,setRole]=useState<CoffeeAccountRole>("buyer");
+  const accountParams=new URLSearchParams(window.location.search);
+  const [mode,setMode]=useState<"login"|"register">(accountParams.get("mode")==="login"?"login":"register");
+  const [role,setRole]=useState<CoffeeAccountRole>(accountParams.get("role")==="cafe-owner"?"cafe-owner":"buyer");
   const [username,setUsername]=useState(""),[password,setPassword]=useState(""),[fullName,setFullName]=useState(""),[phone,setPhone]=useState(""),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
   const existing=getCoffeeAuthSession();
   const safeNext=next.startsWith("/coffeeMarket")?next:"/coffeeMarket/checkout";
