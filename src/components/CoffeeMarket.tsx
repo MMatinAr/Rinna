@@ -79,7 +79,9 @@ function Seo({title,description,type="website",json}: {title:string;description:
   return null;
 }
 function Header({active="shop"}:{active?:string}) {
-  return <header className="cm-header"><a className="cm-brand" href="/coffeeMarket"><span className="cm-brand-mark"><Coffee size={22}/></span><span><b>RINNA</b><small>COFFEE MARKET</small></span></a><nav><a className={active==="shop"?"active":""} href="/coffeeMarket">خرید قهوه</a><a className={active==="roasteries"?"active":""} href="/coffeeMarket/roasteries">رُستری‌ها</a><a className={active==="articles"?"active":""} href="/coffeeMarket/articles">مجله قهوه</a></nav><a className="cm-header-home" href="/">وب‌سایت RINNA <ArrowLeft size={15}/></a></header>;
+  const [cartCount,setCartCount]=useState(getCoffeeCartCount);
+  useEffect(()=>{const update=()=>setCartCount(getCoffeeCartCount());window.addEventListener("rinna:coffee-cart-updated",update);window.addEventListener("storage",update);return()=>{window.removeEventListener("rinna:coffee-cart-updated",update);window.removeEventListener("storage",update);};},[]);
+  return <header className="cm-header"><a className="cm-brand" href="/coffeeMarket"><span className="cm-brand-mark"><Coffee size={22}/></span><span><b>RINNA</b><small>COFFEE MARKET</small></span></a><nav><a className={active==="shop"?"active":""} href="/coffeeMarket">خرید قهوه</a><a className={active==="roasteries"?"active":""} href="/coffeeMarket/roasteries">رُستری‌ها</a><a className={active==="articles"?"active":""} href="/coffeeMarket/articles">مجله قهوه</a></nav><div className="cm-header-actions"><a className="cm-orders-header-link" href="/coffeeMarket/orders">سفارش‌ها</a><a className="cm-cart-header-link" href="/coffeeMarket/cart"><ShoppingBag size={16}/> سبد خرید <b>{cartCount.toLocaleString("fa-IR")}</b></a><a className="cm-header-home" href="/">وب‌سایت RINNA <ArrowLeft size={15}/></a></div></header>;
 }
 function ProductCard({item}:{item:CoffeeProduct}) {
   return <article className="cm-product-card">
