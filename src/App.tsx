@@ -22,7 +22,7 @@ import CoffeeMarket from "./components/CoffeeMarket";
 import { AccountPage, ContactPage, InfoPage, NotFoundPage } from "./components/SitePages";
 
 export default function App() {
-  const path = window.location.pathname.replace(/\\/+$/, "") || "/";
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
 
   if (path === "/coffeeMarket" || path.startsWith("/coffeeMarket/")) return <CoffeeMarket />;
   if (path === "/admin" || path.startsWith("/admin/")) return <AdminDashboard />;
