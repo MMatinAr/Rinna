@@ -363,3 +363,9 @@
 .cm-card-compare{margin-top:8px}
 .cm-card-compare .cm-compare-add,.cm-card-compare .cm-compare-selected{width:100%;min-height:34px}
 .cm-detail-info>.cm-growth-reviews{margin-top:45px}
+
+
+.cm-wholesale-city{display:flex;flex-direction:column;gap:8px;font-size:11px;color:#66594e;margin:16px 0}
+.cm-wholesale-city input,.cm-studio-product-form input{width:100%;padding:12px;border:1px solid #e2d7ca;background:#fff;color:#30251e;font:inherit;font-size:12px;box-sizing:border-box}
+.cm-studio-product-form{padding:18px;background:#f7f1e9;border:1px solid #e7ded2;margin-bottom:18px}
+.cm-studio-product-form label{display:flex;flex-direction:column;gap:8px;font-size:11px;color:#66594e;margin:12px 0}
