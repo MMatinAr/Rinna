@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { ArrowLeft, Award, Bean, Check, Coffee, Crown, Gift, Plus, Scale, Settings2, ShieldCheck, Sparkles, Star, Store, Truck } from "lucide-react";
 
