@@ -1,7 +1,8 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import CafeWorkspace from "./CafeWorkspace";
 import { ArrowRight, Check, CheckCircle2, ChefHat, ChevronDown, Eye, EyeOff, KeyRound, LogOut, Plus, RefreshCw, ShieldCheck, Store, UserRound, Users } from "lucide-react";
-import { readCafeAccounts, saveCafeAccounts, type CafeAccount, type CafeStaffAccount } from "../data/cafeOnboarding";\nimport { clearCoffeeAuthSession, getCoffeeAuthSession, saveCoffeeAuthSession } from "../services/coffeeMarketIdentity";
+import { readCafeAccounts, saveCafeAccounts, type CafeAccount, type CafeStaffAccount } from "../data/cafeOnboarding";
+import { clearCoffeeAuthSession, getCoffeeAuthSession, saveCoffeeAuthSession } from "../services/coffeeMarketIdentity";
 import "./CafeOnboarding.css";
 
 const makePassword = () => { const chars="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%"; const bytes=new Uint32Array(16); if(globalThis.crypto?.getRandomValues)globalThis.crypto.getRandomValues(bytes);else for(let i=0;i<16;i++)bytes[i]=Math.floor(Math.random()*0xffffffff);return Array.from(bytes,n=>chars[n%chars.length]).join(""); };
