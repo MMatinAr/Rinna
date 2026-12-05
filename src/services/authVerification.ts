@@ -64,6 +64,6 @@ export function completeAuthVerification(inputCode: string): { success: boolean;
   return { success: true, returnTo: challenge.returnTo };
 }
 
-export function clearAuthVerificationChallenge() {
+export function hasRoasteryAccess() {\n  try {\n    const access = JSON.parse(localStorage.getItem(ROASTERY_ACCESS_KEY) || "null") as { username?: string } | null;\n    return Boolean(access?.username);\n  } catch {\n    return false;\n  }\n}\n\nexport function clearRoasteryAccess() {\n  localStorage.removeItem(ROASTERY_ACCESS_KEY);\n}\n\nexport function clearAuthVerificationChallenge() {
   sessionStorage.removeItem(CHALLENGE_KEY);
 }
