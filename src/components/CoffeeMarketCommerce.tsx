@@ -7,7 +7,7 @@ import "./CoffeeMarket.css";
 const money = (value:number) => new Intl.NumberFormat("fa-IR").format(value) + " تومان";
 function MarketHeader() {
   const count = getCoffeeCart().reduce((sum,item)=>sum+item.quantity,0);
-  return <header className="cm-header"><a className="cm-brand" href="/coffeeMarket"><span className="cm-brand-mark"><Coffee size={22}/></span><span><b>RINNA</b><small>COFFEE MARKET</small></span></a><nav><a href="/coffeeMarket">خرید قهوه</a><a href="/coffeeMarket/roasteries">رُستری‌ها</a><a href="/coffeeMarket/articles">مجله قهوه</a></nav><a className="cm-cart-header-link" href="/coffeeMarket/cart"><ShoppingBag size={17}/> سبد خرید <b>{count.toLocaleString("fa-IR")}</b></a></header>;
+  return <header className="cm-header"><a className="cm-brand" href="/coffeeMarket"><span className="cm-brand-mark"><Coffee size={22}/></span><span><b>RINNA</b><small>COFFEE MARKET</small></span></a><nav><a href="/coffeeMarket">خرید قهوه</a><a href="/coffeeMarket/roasteries">رُستری‌ها</a><a href="/coffeeMarket/articles">مجله قهوه</a></nav><a className="cm-orders-header-link" href="/coffeeMarket/orders">سفارش‌ها</a><a className="cm-cart-header-link" href="/coffeeMarket/cart"><ShoppingBag size={17}/> سبد خرید <b>{count.toLocaleString("fa-IR")}</b></a></header>;
 }
 function CommerceShell({children}:{children:ReactNode}) {
   return <><MarketHeader/><main className="cm-commerce" dir="rtl">{children}</main><Footer/></>;
