@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Building2, Factory, ShieldCheck, Store, ShoppingBag, Truck } from "lucide-react";
+import { ArrowLeft, ArrowRight, Building2, Coffee, Factory, ShieldCheck, Store, ShoppingBag, Truck } from "lucide-react";
 import Navbar from "./Navbar";
 import Footer from "./Footer";
 import Marketplace from "./Marketplace";
