@@ -70,10 +70,27 @@ export interface CoffeeProductFilters {
   limit?: number;
 }
 export interface ApiList<T> { data: T[]; page: CursorPage }
+export interface CoffeeOrderItemInput { productId: string; quantity: number }
+export interface CoffeeOrderCreateInput {
+  items: CoffeeOrderItemInput[];
+  customer: { fullName: string; phone: string; email?: string; city: string; address: string; postalCode?: string; note?: string };
+  paymentMethod: "online";
+}
+export interface CoffeeOrderDto {
+  id: string;
+  orderNumber: string;
+  status: "pending-payment" | "registered" | "processing" | "shipped" | "delivered" | "cancelled";
+  items: Array<{ product: Pick<CoffeeProductDto, "id" | "slug" | "name">; quantity: number; unitPrice: Money; lineTotal: Money }>;
+  subtotal: Money;
+  shipping: Money;
+  total: Money;
+  customer: CoffeeOrderCreateInput["customer"];
+  createdAt: string;
+}
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "/api/v1").replace(/\/+$/, "");
-async function request<T>(path: string): Promise<T> {
-  const response = await fetch(API_BASE + path, { headers: { Accept: "application/json" }, credentials: "include" });
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(API_BASE + path, { ...init, headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...init.headers }, credentials: "include" });
   if (!response.ok) {
     let message = "Coffee market request failed";
     try { const body = await response.json(); message = body?.error?.message || message; } catch { /* use safe fallback */ }
@@ -105,5 +122,14 @@ export const coffeeMarketApi = {
   },
   getArticle(slug: string) {
     return request<{ data: CoffeeArticleDto }>("/content/coffee/articles/" + encodeURIComponent(slug));
+  },
+  createOrder(input: CoffeeOrderCreateInput) {
+    return request<{ data: CoffeeOrderDto }>("/marketplace/coffee/orders", { method: "POST", body: JSON.stringify(input) });
+  },
+  getOrder(orderNumber: string) {
+    return request<{ data: CoffeeOrderDto }>("/marketplace/coffee/orders/" + encodeURIComponent(orderNumber));
+  },
+  listOrders(params: { cursor?: string; limit?: number } = {}) {
+    return request<ApiList<CoffeeOrderDto>>("/marketplace/coffee/orders" + queryString({ ...params }));
   }
 };
