@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { readDemoNetwork, writeDemoNetwork, type DemoNetwork } from "../data/demoNetwork";
 import { createInvitationPreview, readInvitationPreviews, revokeInvitationPreview } from "../data/invitations";
-import { confirmAction, notifyMessage, notifySuccess } from "../utils/alerts";
+import { confirmAction, notifyError, notifyMessage, notifySuccess } from "../utils/alerts";
 import CafeAdminRequests from "./CafeAdminRequests";
 import { readCafeRequests, ONBOARDING_EVENT } from "../data/cafeOnboarding";
 
