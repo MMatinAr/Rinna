@@ -111,3 +111,39 @@ An order may contain products from multiple roasteries. Preserve one customer-fa
 - Cart quantities and demo orders are stored in browser localStorage under versioned keys.
 - The frontend has typed API methods for listing products, creating orders, and reading orders.
 - The current checkout does not call these methods yet; connect them only after the backend endpoints, auth/guest-order access and payment flow are available.
+
+
+## Account roles and checkout gate
+
+The Coffee Market has a role-specific account gate before checkout:
+- `buyer`: customer account for personal purchases and order history.
+- `cafe-owner`: existing, active and identity-verified cafe owner account.
+- Distributor and supplier roles are intentionally not offered inside Coffee Market checkout. They remain in the general RINNA registration flow.
+
+The current frontend demo stores buyer accounts and sessions in localStorage. Buyer passwords are PBKDF2-hashed in the browser, but this is not production authentication. Replace it with backend registration, login, session rotation, password reset and server-side authorization before production.
+
+Cafe owner login reuses the existing cafe onboarding account (`src/data/cafeOnboarding.ts`). Only active and identity-verified cafe owners may receive a Coffee Market cafe-owner session. The CafePortal writes that session after successful owner login so a cafe owner who is already signed in can proceed directly to checkout.
+
+Recommended backend endpoints:
+- `POST /api/v1/auth/register` with role `buyer`.
+- `POST /api/v1/auth/login` with role-aware account lookup.
+- `POST /api/v1/auth/logout`.
+- `GET /api/v1/auth/session`.
+- Cafe owner sessions must resolve an authorized `cafeId`; never trust a cafe identifier supplied by the browser.
+
+## Cafe-owner purchase side effects
+
+When the signed-in role is `cafe-owner`, the order must be attached to the authenticated cafe tenant. The frontend demo currently mirrors the purchase into the cafe's local workspace keys:
+- `rinna-cafe:{slug}:orders` — cafe procurement orders.
+- `rinna-cafe:{slug}:inventory` — purchased coffee quantities converted to kilograms.
+- `rinna-cafe:{slug}:rinna-cafe-expenses` — a raw-material expense entry.
+- `rinna-cafe:{slug}:coffee-market-price-history` — last purchased price by product.
+- `rinna-cafe:{slug}:rinna-cafe-price-proposals` — review proposals when the same coffee's price differs from the previous purchase.
+
+This localStorage bridge is only a frontend demonstration. The production backend must create the customer order, cafe procurement record, inventory receiving/stock ledger entry, expense journal entry and any price-review notification transactionally. Prefer receiving-based inventory updates (goods received) rather than treating an unfulfilled order as physical on-hand stock.
+
+Price proposals are informational and must never silently change cafe menu selling prices. The cafe owner reviews or dismisses them in the cafe procurement orders page.
+
+## Wishlist
+
+Wishlist items are currently stored locally under `rinna-coffee-wishlist-v1`. Add backend endpoints for an authenticated user's wishlist before cross-device persistence is required.
