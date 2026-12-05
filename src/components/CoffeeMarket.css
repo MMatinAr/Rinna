@@ -425,3 +425,5 @@
 @media(max-width:760px){.cm-product-page{padding-inline:16px}.cm-detail-art-large{min-height:350px}.cm-detail-pack{min-height:260px;width:min(230px,72%)}.cm-detail-gallery-tabs button{font-size:9px;padding:11px 5px}.cm-checkout-progress{gap:7px;margin-bottom:25px}.cm-checkout-progress>b{width:18px}.cm-checkout-progress span{font-size:9px;gap:5px}.cm-checkout-progress span i{width:23px;height:23px}.cm-mobile-menu-backdrop{display:block;position:fixed;inset:68px 0 0;border:0;background:#100b08a8;z-index:39}.cm-mobile-menu{z-index:40}.cm-product-page>.cm-growth-reviews{margin-top:35px}}
 @media(max-width:420px){.cm-detail-price-card{align-items:flex-start}.cm-detail-price-card>div:first-child strong{font-size:18px}.cm-detail-stock-row{align-items:flex-start;flex-direction:column}.cm-detail-stock-row small{text-align:right}.cm-checkout-progress span{font-size:8px}.cm-checkout-progress>b{width:10px}}
 @media(prefers-reduced-motion:reduce){.cm-growth-hub-grid a{transition:none}}
+
+.cm-detail-info{min-width:0}.cm-detail-gallery{position:relative;min-width:0}
