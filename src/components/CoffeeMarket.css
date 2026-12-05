@@ -358,3 +358,8 @@
 .cm-personalized-shelf .cm-products-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .cm-personalized-shelf .cm-growth-product{min-height:100px}
 @media(max-width:760px){.cm-personalized-shelf{padding:42px 20px}.cm-personalized-shelf .cm-products-grid{grid-template-columns:1fr}}
+
+
+.cm-card-compare{margin-top:8px}
+.cm-card-compare .cm-compare-add,.cm-card-compare .cm-compare-selected{width:100%;min-height:34px}
+.cm-detail-info>.cm-growth-reviews{margin-top:45px}
