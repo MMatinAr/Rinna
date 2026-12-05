@@ -65,7 +65,9 @@ function Seo({title,description,type="website",json}: {title:string;description:
     if(!script){script=document.createElement("script");script.id="rinna-coffee-jsonld";script.type="application/ld+json";document.head.appendChild(script);}
     const segments=window.location.pathname.split("/").filter(Boolean);
     const breadcrumb={"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"خانه","item":window.location.origin+"/"},...segments.map((segment,index)=>({"@type":"ListItem","position":index+2,"name":segment==="coffeeMarket"?"بازار قهوه":segment==="products"?"محصولات":segment==="roasteries"?"رُستری‌ها":segment==="articles"?"مجله قهوه":segment==="categories"?"دسته‌بندی":decodeURIComponent(segment).replace(/-/g," "),"item":window.location.origin+"/"+segments.slice(0,index+1).join("/")}))]};
-    const structured=json?{"@context":"https://schema.org","@graph":[json,breadcrumb]}:{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":title,"description":description},breadcrumb]};
+    const pageSchema:Record<string,unknown>=json&&typeof json==="object"?{...(json as Record<string,unknown>)}:{"@type":"WebPage","name":title,"description":description};
+    delete pageSchema["@context"];
+    const structured={"@context":"https://schema.org","@graph":[pageSchema,breadcrumb]};
     script.textContent=JSON.stringify(structured);
     return () => { const node=document.getElementById("rinna-coffee-jsonld"); if(node) node.remove(); };
   },[title,description,type,json]);
