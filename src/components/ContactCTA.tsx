@@ -24,10 +24,10 @@ export default function ContactCTA() {
     setSubmitted(false);
     const cleanPhone = normalizePhone(phone);
     const iranianMobile = /^(?:\+98|0098|98|0)?9\d{9}$/;
-    if (cafeName.trim().length < 2) { setError("نام کافه را وارد کن."); return; }
-    if (ownerName.trim().length < 3) { setError("نام و نام خانوادگی را کامل وارد کن."); return; }
+    if (cafeName.trim().length < 2) { setError(isCafeRequest?"نام کافه را وارد کن.":"نام مجموعه را وارد کن."); return; }
+    if (ownerName.trim().length < 3) { setError("نام و نام خانوادگی مسئول را کامل وارد کن."); return; }
     if (!iranianMobile.test(cleanPhone)) { setError("شماره موبایل معتبر وارد کن؛ مانند ۰۹۱۲۱۲۳۴۵۶۷."); return; }
-    if (city.trim().length < 2) { setError("شهر محل فعالیت کافه را وارد کن."); return; }
+    if (city.trim().length < 2) { setError("شهر محل فعالیت مجموعه را وارد کن."); return; }
     try {
       if(isCafeRequest)submitCafeRequest({ cafeName: cafeName.trim(), ownerName: ownerName.trim(), phone: cleanPhone, city: city.trim() });
       else {
@@ -55,7 +55,7 @@ export default function ContactCTA() {
         </div>
         <form className="lead-form" onSubmit={submit} noValidate>
           <label>{isCafeRequest?"نام کافه":"نام مجموعه"}<input required value={cafeName} onChange={e=>setCafeName(e.target.value)} placeholder={isCafeRequest?"مثلاً کافه رُستا":"نام کسب‌وکار یا مجموعه"} /></label>
-          <label>{isCafeRequest?"نام و نام خانوادگی صاحب کافه":"نام و نام خانوادگی مسئول"}<input required autoComplete="name" value={ownerName} onChange={e=>setOwnerName(e.target.value)} placeholder="نام صاحب کافه" /></label>
+          <label>{isCafeRequest?"نام و نام خانوادگی صاحب کافه":"نام و نام خانوادگی مسئول"}<input required autoComplete="name" value={ownerName} onChange={e=>setOwnerName(e.target.value)} placeholder={isCafeRequest?"نام صاحب کافه":"نام مسئول مجموعه"} /></label>
           <label>شماره تماس<input required type="tel" inputMode="tel" autoComplete="tel" dir="ltr" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="0912 123 4567" /></label>
           <label>شهر<input required value={city} onChange={e=>setCity(e.target.value)} placeholder="مثلاً تهران" /></label>
           <button className="btn submit-btn" type="submit">ثبت درخواست {roleLabel} <ArrowLeft size={16} /></button>
