@@ -37,7 +37,7 @@ export function getAuthVerificationChallenge(): AuthVerificationChallenge | null
   }
 }
 
-export function hasCafePortalAccess(slug: string, username: string) {
+export function clearCafePortalAccess(slug: string, username: string) {\n  try {\n    const access = JSON.parse(localStorage.getItem(CAFE_ACCESS_KEY) || "null") as { slug?: string; username?: string } | null;\n    if (access && access.slug === slug && access.username === username) localStorage.removeItem(CAFE_ACCESS_KEY);\n  } catch {\n    localStorage.removeItem(CAFE_ACCESS_KEY);\n  }\n}\n\nexport function hasCafePortalAccess(slug: string, username: string) {
   try {
     const access = JSON.parse(localStorage.getItem(CAFE_ACCESS_KEY) || "null") as { slug?: string; username?: string } | null;
     return Boolean(access && access.slug === slug && access.username === username);
