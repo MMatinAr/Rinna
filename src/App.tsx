@@ -19,12 +19,14 @@ import ProductDetail from "./components/ProductDetail";
 import WholesaleMarketplace from "./components/WholesaleMarketplace";
 import SellerStore from "./components/SellerStore";
 import CoffeeMarket from "./components/CoffeeMarket";
+import RoasteryDashboard from "./components/RoasteryDashboard";
 import { AccountPage, ContactPage, InfoPage, NotFoundPage } from "./components/SitePages";
 
 export default function App() {
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
 
   if (path === "/coffeeMarket" || path.startsWith("/coffeeMarket/")) return <CoffeeMarket />;
+  if (path === "/roastery" || path.startsWith("/roastery/")) return <RoasteryDashboard />;
   if (path === "/admin" || path.startsWith("/admin/")) return <AdminDashboard />;
   if (path === "/cafe" || path.startsWith("/cafe/")) return <CafeWorkspace />;
   if (path.startsWith("/invite/")) return <InvitationLanding />;
@@ -34,7 +36,7 @@ export default function App() {
   if (path.startsWith("/products/")) return <ProductDetail />;
   if (path.startsWith("/sellers/")) return <SellerStore />;
   const pathSegments = path.split("/").filter(Boolean);
-  const reservedCafeRouteRoots = ["admin","cafe","invite","business","manufacturer","distributor","products","sellers","marketplace","coffeeMarket","cart","checkout","orders","login","register","contact","about","privacy","terms","support"];
+  const reservedCafeRouteRoots = ["admin","cafe","invite","business","manufacturer","distributor","products","sellers","marketplace","coffeeMarket","roastery","cart","checkout","orders","login","register","contact","about","privacy","terms","support"];
   if (pathSegments.length === 2 && !reservedCafeRouteRoots.includes(pathSegments[0])) return <CafePortal />;
   if (["/marketplace", "/cart", "/checkout", "/orders"].includes(path) || path.startsWith("/orders/")) return <WholesaleMarketplace />;
   if (path === "/login") return <AccountPage mode="login" />;
