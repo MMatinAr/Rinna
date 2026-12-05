@@ -79,7 +79,7 @@ export interface CoffeeOrderCreateInput {
 export interface CoffeeOrderDto {
   id: string;
   orderNumber: string;
-  status: "pending-payment" | "registered" | "processing" | "shipped" | "delivered" | "cancelled";
+  status: "pending-payment" | "registered" | "processing" | "shipped" | "delivered" | "cancelled" | "payment-failed";
   items: Array<{ product: Pick<CoffeeProductDto, "id" | "slug" | "name">; quantity: number; unitPrice: Money; lineTotal: Money }>;
   subtotal: Money;
   shipping: Money;
