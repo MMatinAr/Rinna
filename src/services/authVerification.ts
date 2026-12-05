@@ -13,6 +13,7 @@ export type AuthVerificationChallenge = {
 const CHALLENGE_KEY = "rinna-auth-verification-pending-v1";
 const CAFE_ACCESS_KEY = "rinna-cafe-portal-access-v1";
 const ROASTERY_ACCESS_KEY = "rinna-roastery-demo-access-v1";
+const OTP_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
 const normalizeDigits = (value: string) => value
   .replace(/[۰-۹]/g, digit => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
@@ -23,7 +24,7 @@ export function beginAuthVerification(input: Omit<AuthVerificationChallenge, "id
     ...input,
     id: "OTP-" + Date.now().toString(36),
     createdAt: new Date().toISOString(),
-    returnTo: input.returnTo.startsWith("/") && !input.returnTo.startsWith("//") ? input.returnTo : "/"
+    returnTo: input.returnTo.startsWith("/") && !input.returnTo.startsWith("//") && !input.returnTo.includes("\\") ? input.returnTo : "/"
   };
   sessionStorage.setItem(CHALLENGE_KEY, JSON.stringify(challenge));
 }
@@ -55,10 +56,17 @@ export function hasCafePortalAccess(slug: string, username: string) {
   }
 }
 
-export function completeAuthVerification(inputCode: string): { success: boolean; returnTo?: string } {
+export function completeAuthVerification(inputCode: string): { success: boolean; returnTo?: string; reason?: "missing" | "expired" | "invalid" } {
   const code = normalizeDigits(inputCode).replace(/\D/g, "");
   const challenge = getAuthVerificationChallenge();
-  if (!challenge || code !== "1111") return { success: false };
+  if (!challenge) return { success: false, reason: "missing" };
+  const createdAt = Date.parse(challenge.createdAt);
+  const challengeAge = Date.now() - createdAt;
+  if (!Number.isFinite(createdAt) || challengeAge < 0 || challengeAge > OTP_CHALLENGE_TTL_MS) {
+    clearAuthVerificationChallenge();
+    return { success: false, reason: "expired" };
+  }
+  if (code !== "1111") return { success: false, reason: "invalid" };
 
   if (challenge.coffeeSession) saveCoffeeAuthSession(challenge.coffeeSession);
   if (challenge.cafePortal) localStorage.setItem(CAFE_ACCESS_KEY, JSON.stringify(challenge.cafePortal));
