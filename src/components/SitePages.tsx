@@ -5,7 +5,7 @@ import Marketplace from "./Marketplace";
 import ContactCTA from "./ContactCTA";
 
 export function MarketplacePage() {
-  return <><Navbar /><main className="rinna-route rinna-marketplace-route"><Marketplace fullPage /></main><Footer /></>;
+  return <><Navbar /><main className="rinna-route rinna-marketplace-route"><Marketplace /></main><Footer /></>;
 }
 
 export function ContactPage() {
