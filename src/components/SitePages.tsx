@@ -15,8 +15,8 @@ export function ContactPage() {
 export function AccountPage({ mode = "login" }: { mode?: "login" | "register" }) {
   const isRegister = mode === "register";
   const roles = [
-    {key:"buyer",icon:ShoppingBag,title:isRegister?"ثبت‌نام خریدار":"ورود خریدار",description:"خرید مواد اولیه و قهوه و پیگیری سفارش‌ها",href:isRegister?"/coffeeMarket/account":"/coffeeMarket/account?role=cafe-owner&mode=login&next=/coffeeMarket"},
-    {key:"cafe",icon:Store,title:isRegister?"ثبت درخواست صاحب کافه":"ورود صاحب کافه",description:"خرید سازمانی، مدیریت انبار و هزینه‌های کافه",href:isRegister?"/contact?role=cafe":"/coffeeMarket/account?next=/coffeeMarket"},
+    {key:"buyer",icon:ShoppingBag,title:isRegister?"ثبت‌نام خریدار":"ورود خریدار",description:"خرید مواد اولیه و قهوه و پیگیری سفارش‌ها",href:isRegister?"/coffeeMarket/account":"/coffeeMarket/account?role=buyer&mode=login&next=/coffeeMarket"},
+    {key:"cafe",icon:Store,title:isRegister?"ثبت درخواست صاحب کافه":"ورود صاحب کافه",description:"خرید سازمانی، مدیریت انبار و هزینه‌های کافه",href:isRegister?"/contact?role=cafe":"/coffeeMarket/account?role=cafe-owner&mode=login&next=/coffeeMarket"},
     {key:"distributor",icon:Truck,title:isRegister?"ثبت‌نام پخش‌کننده":"فضای پخش‌کننده",description:"مدیریت موجودی، محدوده ارسال و سفارش‌ها",href:isRegister?"/contact?role=distributor":"/distributor"},
     {key:"supplier",icon:Factory,title:isRegister?"ثبت‌نام تأمین‌کننده":"فضای تأمین‌کننده",description:"مدیریت کالاها، قیمت‌ها و عرضه",href:isRegister?"/contact?role=supplier":"/manufacturer"}
   ];
