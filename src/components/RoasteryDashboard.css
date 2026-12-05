@@ -17,3 +17,4 @@
 
 .rd-choice-row{display:flex;flex-wrap:wrap;gap:6px}.rd-choice-row button{border:1px solid #e1e5de;background:#fff;color:#6b756b;border-radius:6px;padding:8px 10px;font:inherit;font-size:10px;cursor:pointer}.rd-choice-row button.active{background:#eaf0e9;border-color:#78927c;color:#315d4c;font-weight:700}
 .rd-modal input[type=number]::-webkit-inner-spin-button,.rd-modal input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}.rd-modal input[type=number]{-moz-appearance:textfield}
+.rd-logout{border:0;background:transparent;color:#9eaaa2;padding:7px;display:grid;place-items:center;border-radius:6px;cursor:pointer}.rd-logout:hover{background:#ffffff14;color:#fff}
