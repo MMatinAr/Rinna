@@ -4,7 +4,7 @@ export default function Footer() {
   return <footer className="footer"><div className="container">
     <div className="footer-main">
       <div className="footer-brand">
-        <a className="brand brand-light" href="/" aria-label="صفحه اصلی RINNA"><img className="brand-logo" src="/logo-light.svg" alt="RINNA" /></a>
+        <a className="brand brand-light" href="/" aria-label="صفحه اصلی RINNA"><span className="brand-logo-crop brand-logo-crop-light"><img className="brand-logo" src="/Minimalist%20RINNA%20Wave%20Logo.png" alt="RINNA" /></span></a>
         <p>زیرساختی یکپارچه برای تأمین مواد اولیه و مدیریت هوشمندتر کسب‌وکارهای کافه‌ای.</p>
         <div className="socials" aria-label="راه‌های ارتباط و آشنایی">
           <a href="/contact" aria-label="ارتباط با RINNA"><Mail size={17} /></a>
