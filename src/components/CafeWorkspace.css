@@ -455,3 +455,20 @@
 .cw-dark .cw-pos-addon-choice:hover,.cw-dark .cw-pos-addon-choice.selected{background:color-mix(in srgb,var(--cw-accent) 13%,var(--cw-surface))}
 @media(max-width:900px){.cw-shift-command-grid{grid-template-columns:1fr}.cw-pos-addon-results{grid-template-columns:1fr}}
 @media(max-width:620px){.cw-pos-addon-modal{padding:18px;max-height:92dvh}.cw-pos-addon-footer{align-items:stretch;flex-direction:column}.cw-shift-current-stats{grid-template-columns:1fr 1fr}.cw-shifts-page .cw-shift-report-row{grid-template-columns:1fr}.cw-content{padding-top:22px}.cw-page-heading{align-items:flex-start}}
+
+.cw-price-proposal-panel{margin:18px 0;padding:20px;background:var(--cw-panel,#fff);border:1px solid var(--cw-border,#e6ddd3);border-radius:14px}
+.cw-price-proposal-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-bottom:12px}
+.cw-price-proposal-heading h2{margin:5px 0;font-size:17px}
+.cw-price-proposal-heading p{margin:0;color:var(--cw-muted,#8b8178);font-size:11px;line-height:1.9}
+.cw-price-proposal-heading>span{white-space:nowrap;padding:7px 10px;background:#f6eee4;color:#986440;border-radius:20px;font-size:10px}
+.cw-price-proposal-row{display:grid;grid-template-columns:minmax(130px,1.5fr) repeat(2,minmax(100px,1fr)) auto auto;gap:14px;align-items:center;padding:14px 0;border-top:1px solid var(--cw-border,#e6ddd3)}
+.cw-price-proposal-row>div{display:flex;flex-direction:column;gap:5px}
+.cw-price-proposal-row>div>b,.cw-price-proposal-row>div:first-child>b{font-size:12px}
+.cw-price-proposal-row small,.cw-price-proposal-row>div>span{font-size:10px;color:var(--cw-muted,#8b8178)}
+.cw-price-proposal-row>strong{font-size:12px;direction:ltr}
+.cw-price-proposal-row>strong.increase{color:#b65c45}
+.cw-price-proposal-row>strong.decrease{color:#4f8a6c}
+.cw-price-proposal-actions{flex-direction:row!important;gap:6px!important}
+.cw-price-proposal-actions button{min-height:34px;padding:0 10px;border:1px solid var(--cw-border,#e6ddd3);background:transparent;color:var(--cw-text,#453b33);border-radius:7px;font:inherit;font-size:10px;cursor:pointer}
+.cw-price-proposal-actions button:first-child{background:var(--cw-accent,#547a68);border-color:var(--cw-accent,#547a68);color:#fff}
+@media(max-width:850px){.cw-price-proposal-row{grid-template-columns:repeat(2,minmax(0,1fr))}.cw-price-proposal-row>strong{justify-self:start}.cw-price-proposal-actions{grid-column:1/-1}}
