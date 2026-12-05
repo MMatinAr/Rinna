@@ -14,6 +14,7 @@ export type CoffeeAuthSession = {
 type BuyerAccount = { id:string; username:string; fullName:string; phone:string; salt:string; passwordHash:string; createdAt:string };
 const SESSION_KEY="rinna-coffee-auth-session-v1";
 const BUYERS_KEY="rinna-coffee-buyer-accounts-v1";
+const normalizeDigits=(value:string)=>value.replace(/[۰-۹]/g,digit=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit))).replace(/[٠-٩]/g,digit=>String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)));
 
 function read<T>(key:string,fallback:T):T{try{const raw=localStorage.getItem(key);return raw?JSON.parse(raw) as T:fallback;}catch{return fallback;}}
 function write<T>(key:string,value:T){localStorage.setItem(key,JSON.stringify(value));}
@@ -41,11 +42,12 @@ export async function registerCoffeeBuyer(input:{username:string;password:string
   if(!/^[a-z0-9._-]{3,24}$/.test(username))throw new Error("نام کاربری باید ۳ تا ۲۴ نویسه و شامل حروف انگلیسی یا عدد باشد.");
   if(input.password.length<8)throw new Error("رمز عبور باید حداقل ۸ کاراکتر باشد.");
   if(input.fullName.trim().length<3)throw new Error("نام و نام خانوادگی را کامل وارد کن.");
-  if(!/^09\d{9}$/.test(input.phone.replace(/[\s-]/g,"")))throw new Error("شماره موبایل معتبر وارد کن.");
+  const normalizedPhone=normalizeDigits(input.phone).replace(/[\s-]/g,"");
+  if(!/^09\d{9}$/.test(normalizedPhone))throw new Error("شماره موبایل معتبر وارد کن.");
   const buyers=read<BuyerAccount[]>(BUYERS_KEY,[]);
   if(buyers.some(item=>item.username===username))throw new Error("این نام کاربری قبلاً ثبت شده است.");
   const salt=bytesToHex(crypto.getRandomValues(new Uint8Array(16)).buffer);
-  const account:BuyerAccount={id:"BUY-"+Date.now().toString(36),username,fullName:input.fullName.trim(),phone:input.phone.trim(),salt,passwordHash:await hashPassword(input.password,salt),createdAt:new Date().toISOString()};
+  const account:BuyerAccount={id:"BUY-"+Date.now().toString(36),username,fullName:input.fullName.trim(),phone:normalizedPhone,salt,passwordHash:await hashPassword(input.password,salt),createdAt:new Date().toISOString()};
   write(BUYERS_KEY,[account,...buyers]);
   const session:CoffeeAuthSession={role:"buyer",accountId:account.id,username,fullName:account.fullName,phone:account.phone,signedInAt:new Date().toISOString()};
   saveCoffeeAuthSession(session);return session;
