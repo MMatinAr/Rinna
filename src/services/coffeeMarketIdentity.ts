@@ -41,7 +41,7 @@ export async function registerCoffeeBuyer(input:{username:string;password:string
   if(!/^[a-z0-9._-]{3,24}$/.test(username))throw new Error("نام کاربری باید ۳ تا ۲۴ نویسه و شامل حروف انگلیسی یا عدد باشد.");
   if(input.password.length<8)throw new Error("رمز عبور باید حداقل ۸ کاراکتر باشد.");
   if(input.fullName.trim().length<3)throw new Error("نام و نام خانوادگی را کامل وارد کن.");
-  if(!/^09\\d{9}$/.test(input.phone.replace(/[\\s-]/g,"")))throw new Error("شماره موبایل معتبر وارد کن.");
+  if(!/^09\d{9}$/.test(input.phone.replace(/[\s-]/g,"")))throw new Error("شماره موبایل معتبر وارد کن.");
   const buyers=read<BuyerAccount[]>(BUYERS_KEY,[]);
   if(buyers.some(item=>item.username===username))throw new Error("این نام کاربری قبلاً ثبت شده است.");
   const salt=bytesToHex(crypto.getRandomValues(new Uint8Array(16)).buffer);
