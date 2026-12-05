@@ -50,7 +50,7 @@ export async function registerCoffeeBuyer(input:{username:string;password:string
   const account:BuyerAccount={id:"BUY-"+Date.now().toString(36),username,fullName:input.fullName.trim(),phone:normalizedPhone,salt,passwordHash:await hashPassword(input.password,salt),createdAt:new Date().toISOString()};
   write(BUYERS_KEY,[account,...buyers]);
   const session:CoffeeAuthSession={role:"buyer",accountId:account.id,username,fullName:account.fullName,phone:account.phone,signedInAt:new Date().toISOString()};
-  saveCoffeeAuthSession(session);return session;
+  return session;
 }
 export async function loginCoffeeAccount(input:{role:CoffeeAccountRole;username:string;password:string}):Promise<CoffeeAuthSession>{
   const username=input.username.trim().toLowerCase();
@@ -59,7 +59,7 @@ export async function loginCoffeeAccount(input:{role:CoffeeAccountRole;username:
     if(!account)throw new Error("نام کاربری یا رمز عبور صاحب کافه اشتباه است.");
     if(!account.verified)throw new Error("حساب کافه پیدا شد، اما احراز هویت هنوز تأیید نشده است. ابتدا از مسیر اختصاصی کافه وارد شو: /"+account.slug+"/"+account.username);
     const session:CoffeeAuthSession={role:"cafe-owner",accountId:account.id,username:account.username,fullName:account.ownerName,phone:account.phone,cafeSlug:account.slug,cafeName:account.cafeName,signedInAt:new Date().toISOString()};
-    saveCoffeeAuthSession(session);return session;
+    return session;
   }
   const account=read<BuyerAccount[]>(BUYERS_KEY,[]).find(item=>item.username===username);
   if(!account||await hashPassword(input.password,account.salt)!==account.passwordHash)throw new Error("نام کاربری یا رمز عبور اشتباه است.");
