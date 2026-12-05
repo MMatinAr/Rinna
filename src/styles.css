@@ -2483,3 +2483,14 @@ select:focus-visible{outline:0;border-color:#b58a66;box-shadow:0 0 0 3px rgba(16
     max-height: 30px;
   }
 }
+
+
+/* Roastery partnership request review */
+.roastery-request-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.roastery-request-actions .admin-row-action { display: inline-flex; align-items: center; gap: 5px; }
+.roastery-requests-note { margin-top: 16px; padding: 12px 14px; border: 1px solid #e1e8df; border-radius: 10px; background: #f5f8f3; color: #647368; font-size: 11px; line-height: 1.9; }
+.roastery-requests-panel .admin-table-wrap td small { display: block; margin-top: 4px; color: #89948b; font-size: 10px; }
+@media (max-width: 720px) {
+  .roastery-request-actions { min-width: 125px; }
+  .roastery-requests-note { font-size: 10px; }
+}
