@@ -17,7 +17,7 @@ function EmptyCart() {
 }
 function OrderSummary({items,shipping=0}:{items:CoffeeCartItem[];shipping?:number}) {
   const subtotal=items.reduce((sum,item)=>sum+item.price*item.quantity,0);
-  return <aside className="cm-order-summary"><h2>خلاصه سفارش</h2><div className="cm-summary-line"><span>جمع کالاها</span><b>{money(subtotal)}</b></div><div className="cm-summary-line"><span>هزینه ارسال</span><b>{shipping===0?"پس از تأیید آدرس":money(shipping)}</b></div><div className="cm-summary-total"><span>مبلغ قابل پرداخت فعلی</span><strong>{money(subtotal+shipping)}</strong></div><small>هزینه ارسال و مبلغ نهایی پس از اتصال سرویس سفارش و تعیین محدوده ارسال محاسبه می‌شود.</small></aside>;
+  return <aside className="cm-order-summary"><h2>خلاصه سفارش</h2><div className="cm-summary-line"><span>جمع کالاها</span><b>{money(subtotal)}</b></div><div className="cm-summary-line"><span>هزینه ارسال</span><b>{shipping===0?"پس از تأیید آدرس":money(shipping)}</b></div><div className="cm-summary-total"><span>جمع اقلام (بدون هزینه ارسال)</span><strong>{money(subtotal+shipping)}</strong></div><small>هزینه ارسال و مبلغ نهایی پس از اتصال سرویس سفارش و تعیین محدوده ارسال محاسبه می‌شود.</small></aside>;
 }
 export function CoffeeCartPage() {
   const [items,setItems]=useState(getCoffeeCart);
