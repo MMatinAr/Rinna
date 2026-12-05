@@ -21,6 +21,7 @@ export type CoffeeOrder = {
   accountId?: string;
   accountRole?: "buyer" | "cafe-owner";
   cafeSlug?: string;
+  cafePriceProposalsCreated?: number;
 };
 const CART_KEY = "rinna-coffee-cart-v1";
 const ORDERS_KEY = "rinna-coffee-orders-v1";
