@@ -2,14 +2,14 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import { ArrowLeft, ArrowRight, CheckCircle2, Coffee, Heart, KeyRound, Minus, Plus, ShoppingBag, Trash2, Truck, UserRound } from "lucide-react";
 import Footer from "./Footer";
 import { clearCoffeeCart, type CoffeeCartItem, type CoffeeOrder, getCoffeeCart, getCoffeeOrder, getCoffeeOrders, removeCoffeeCartItem, saveCoffeeOrder, updateCoffeeCartQuantity } from "../services/coffeeMarketCart";
-import { getCoffeeAuthSession, loginCoffeeAccount, registerCoffeeBuyer, type CoffeeAccountRole, type CoffeeAuthSession } from "../services/coffeeMarketIdentity";
+import { clearCoffeeAuthSession, getCoffeeAuthSession, loginCoffeeAccount, registerCoffeeBuyer, type CoffeeAccountRole, type CoffeeAuthSession } from "../services/coffeeMarketIdentity";
 import { recordCoffeeMarketCafePurchase } from "../services/coffeeMarketCafeBridge";
 import "./CoffeeMarket.css";
 
 const money = (value:number) => new Intl.NumberFormat("fa-IR").format(value) + " تومان";
 function MarketHeader() {
   const session=getCoffeeAuthSession();
-  return <header className="cm-header"><a className="cm-brand" href="/coffeeMarket"><span className="cm-brand-mark"><Coffee size={22}/></span><span><b>RINNA</b><small>COFFEE MARKET</small></span></a><nav><a href="/coffeeMarket">خرید قهوه</a><a href="/coffeeMarket/roasteries">رُستری‌ها</a><a href="/coffeeMarket/articles">مجله قهوه</a></nav><div className="cm-header-actions"><a className="cm-orders-header-link" href="/coffeeMarket/orders">سفارش‌ها</a><a className="cm-wishlist-header-link" href="/coffeeMarket/wishlist"><Heart size={16}/> علاقه‌مندی‌ها</a><a className="cm-account-header-link" href="/coffeeMarket/account">{session?<><UserRound size={15}/>{session.fullName}</>:<><KeyRound size={15}/> ورود / ثبت‌نام</>}</a></div></header>;
+  return <header className="cm-header"><a className="cm-brand" href="/coffeeMarket"><span className="cm-brand-mark"><Coffee size={22}/></span><span><b>RINNA</b><small>COFFEE MARKET</small></span></a><nav><a href="/coffeeMarket">خرید قهوه</a><a href="/coffeeMarket/roasteries">رُستری‌ها</a><a href="/coffeeMarket/articles">مجله قهوه</a></nav><div className="cm-header-actions"><a className="cm-orders-header-link" href="/coffeeMarket/orders">سفارش‌ها</a><a className="cm-wishlist-header-link" href="/coffeeMarket/wishlist"><Heart size={16}/> علاقه‌مندی‌ها</a><a className="cm-account-header-link" href={session?"/coffeeMarket/orders":"/coffeeMarket/account"}>{session?<><UserRound size={15}/>{session.fullName}</>:<><KeyRound size={15}/> ورود / ثبت‌نام</>}</a>{session&&<button className="cm-logout-header" type="button" onClick={()=>{clearCoffeeAuthSession();window.location.href="/coffeeMarket";}}>خروج</button>}</div></header>;
 }
 function CommerceShell({children}:{children:ReactNode}) {
   return <><MarketHeader/><main className="cm-commerce" dir="rtl">{children}</main><Footer/></>;
