@@ -194,3 +194,8 @@
 .cm-form-error{font-size:11px;line-height:1.8;color:#a33f32}
 @media(max-width:760px){.cm-header-actions{gap:9px}.cm-header-home{display:none}.cm-wishlist-header-link,.cm-account-header-link,.cm-orders-header-link{font-size:9px}.cm-bottom-cart{width:calc(100% - 28px);padding:16px;margin-bottom:24px}.cm-bottom-cart-copy b{font-size:12px}.cm-bottom-cart .cm-primary{font-size:10px;padding:11px 12px}.cm-product-actions{grid-template-columns:1fr}.cm-card-qty{justify-content:center}.cm-account-roles{grid-template-columns:1fr 1fr}}
 @media(max-width:440px){.cm-header nav{display:none}.cm-header-actions{margin-right:auto}.cm-account-header-link{padding:7px}.cm-bottom-cart{align-items:stretch;flex-direction:column}.cm-bottom-cart .cm-primary{width:100%;justify-content:center}.cm-account-card{margin-top:12px}.cm-account-roles button{min-height:110px;padding:11px}}
+
+.cm-logout-header{border:0;background:transparent;color:#d9b49a;font:inherit;font-size:10px;cursor:pointer;padding:8px 4px}
+.cm-logout-header:hover{color:#fff}
+.cm-cart-mobile-total{position:static;bottom:auto}
+@media(max-width:760px){.cm-cart-mobile-total{position:static;bottom:auto;margin-top:18px}}
