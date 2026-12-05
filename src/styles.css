@@ -2464,3 +2464,22 @@ select:focus-visible{outline:0;border-color:#b58a66;box-shadow:0 0 0 3px rgba(16
  .marketplace .market-results-note span:last-child{margin-inline-start:0}
 }
 @media(prefers-reduced-motion:reduce){.marketplace .market-product-card,.marketplace .market-product-image img,.marketplace .market-seller-card{transition:none!important}}
+
+
+/* Final brand asset sizing: transparent SVGs replace the padded raster logo. */
+.brand-logo {
+  display: block;
+  width: 136px;
+  height: 36px;
+  max-height: 36px;
+  object-fit: contain;
+  filter: none !important;
+}
+.brand-light .brand-logo { filter: none !important; }
+@media (max-width: 760px) {
+  .brand-logo {
+    width: 112px;
+    height: 30px;
+    max-height: 30px;
+  }
+}
