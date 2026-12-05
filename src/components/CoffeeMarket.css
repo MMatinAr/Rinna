@@ -124,3 +124,5 @@
 
 .cm-orders-header-link{color:#e8c9ad;text-decoration:none;font-size:11px;white-space:nowrap}.cm-orders-header-link:hover,.cm-cart-header-link:hover{color:#fff}
 @media(max-width:420px){.cm-orders-header-link{font-size:10px}.cm-header-actions{gap:10px}}
+
+.cm-card-add-button{width:32px;height:30px;display:grid;place-items:center;border:1px solid #d9c7b5;background:#f7f0e8;color:#9b603f;cursor:pointer}.cm-card-add-button:hover{background:#9b603f;color:#fff;border-color:#9b603f}
