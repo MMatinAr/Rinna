@@ -8,9 +8,9 @@ const normalizePhone = (value: string) => value
   .replace(/[\s()-]/g, "");
 
 export default function ContactCTA() {
-  const [role] = useState<"cafe"|"buyer"|"distributor"|"supplier">(()=>{const requested=new URLSearchParams(window.location.search).get("role");return requested==="buyer"||requested==="distributor"||requested==="supplier"?requested:"cafe";});
+  const [role] = useState<"cafe"|"buyer"|"distributor"|"supplier"|"roastery">(()=>{const requested=new URLSearchParams(window.location.search).get("role");return requested==="buyer"||requested==="distributor"||requested==="supplier"||requested==="roastery"?requested:"cafe";});
   const isCafeRequest=role==="cafe";
-  const roleLabel=role==="supplier"?"تأمین‌کننده":role==="distributor"?"پخش‌کننده":role==="buyer"?"خریدار":"صاحب کافه";
+  const roleLabel=role==="roastery"?"رستری":role==="supplier"?"تأمین‌کننده":role==="distributor"?"پخش‌کننده":role==="buyer"?"خریدار":"صاحب کافه";
   const [cafeName, setCafeName] = useState("");
   const [ownerName, setOwnerName] = useState("");
   const [phone, setPhone] = useState("");
@@ -54,8 +54,8 @@ export default function ContactCTA() {
           <div className="contact-assurance"><CheckCircle2 size={17} /> ثبت درخواست رایگان است و به معنی تأیید قطعی همکاری نیست.</div>
         </div>
         <form className="lead-form" onSubmit={submit} noValidate>
-          <label>{isCafeRequest?"نام کافه":"نام مجموعه"}<input required value={cafeName} onChange={e=>setCafeName(e.target.value)} placeholder={isCafeRequest?"مثلاً کافه رُستا":"نام کسب‌وکار یا مجموعه"} /></label>
-          <label>{isCafeRequest?"نام و نام خانوادگی صاحب کافه":"نام و نام خانوادگی مسئول"}<input required autoComplete="name" value={ownerName} onChange={e=>setOwnerName(e.target.value)} placeholder={isCafeRequest?"نام صاحب کافه":"نام مسئول مجموعه"} /></label>
+          <label>{isCafeRequest?"نام کافه":role==="roastery"?"نام رستری":"نام مجموعه"}<input required value={cafeName} onChange={e=>setCafeName(e.target.value)} placeholder={isCafeRequest?"مثلاً کافه رُستا":role==="roastery"?"نام رستری":"نام کسب‌وکار یا مجموعه"} /></label>
+          <label>{isCafeRequest?"نام و نام خانوادگی صاحب کافه":"نام و نام خانوادگی مسئول"}<input required autoComplete="name" value={ownerName} onChange={e=>setOwnerName(e.target.value)} placeholder={isCafeRequest?"نام صاحب کافه":role==="roastery"?"نام و نام خانوادگی مدیر رستری":"نام مسئول مجموعه"} /></label>
           <label>شماره تماس<input required type="tel" inputMode="tel" autoComplete="tel" dir="ltr" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="0912 123 4567" /></label>
           <label>شهر<input required value={city} onChange={e=>setCity(e.target.value)} placeholder="مثلاً تهران" /></label>
           <button className="btn submit-btn" type="submit">ثبت درخواست {roleLabel} <ArrowLeft size={16} /></button>
