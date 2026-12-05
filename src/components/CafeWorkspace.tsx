@@ -423,7 +423,7 @@ function AccountingPage({sales,expenses,setExpenses,toast}:{sales:CafeSale[];exp
 }
 
 function InventoryPage({query,setQuery,canEdit,toast,emptyInitial=false,storageKey}:{query:string;setQuery:(value:string)=>void;canEdit:boolean;toast:(message:string)=>void;emptyInitial?:boolean;storageKey?:string}) {
-  const [stock,setStock] = useState(()=>{try{const saved=storageKey?localStorage.getItem(storageKey):null;if(saved)return JSON.parse(saved);return emptyInitial?[]:[{name:"دانه قهوه اسپرسو",unit:"کیلوگرم",qty:0.8,min:2},{name:"شیر پرچرب",unit:"لیتر",qty:3,min:8},{name:"سیروپ وانیل",unit:"بطری",qty:0.45,min:1},{name:"پودر شکلات",unit:"کیلوگرم",qty:4.2,min:1},{name:"شکر",unit:"کیلوگرم",qty:8,min:2}];}catch{return [];}});
+  const [stock,setStock] = useState<{name:string;unit:string;qty:number;min:number}[]>(()=>{try{const saved=storageKey?localStorage.getItem(storageKey):null;if(saved)return JSON.parse(saved) as {name:string;unit:string;qty:number;min:number}[];return emptyInitial?[]:[{name:"دانه قهوه اسپرسو",unit:"کیلوگرم",qty:0.8,min:2},{name:"شیر پرچرب",unit:"لیتر",qty:3,min:8},{name:"سیروپ وانیل",unit:"بطری",qty:0.45,min:1},{name:"پودر شکلات",unit:"کیلوگرم",qty:4.2,min:1},{name:"شکر",unit:"کیلوگرم",qty:8,min:2}];}catch{return [];}});
   useEffect(()=>{if(storageKey)localStorage.setItem(storageKey,JSON.stringify(stock));},[stock,storageKey]);
   const [filter,setFilter]=useState("all");
   const [showAdd,setShowAdd]=useState(false);
