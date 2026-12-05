@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, Coffee, MapPin, Search, ShoppingBag, SlidersHorizontal, Star, Store } from "lucide-react";
-import { addCoffeeToCart, getCoffeeCartCount } from "../services/coffeeMarketCart";
+import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, Coffee, Heart, MapPin, Search, ShoppingBag, SlidersHorizontal, Star, Store } from "lucide-react";
+import { addCoffeeToCart, getCoffeeCart, getCoffeeCartCount, getCoffeeWishlist, isCoffeeWishlisted, removeCoffeeWishlistItem, toggleCoffeeWishlist } from "../services/coffeeMarketCart";
 import { CoffeeCartPage, CoffeeCheckoutPage, CoffeeOrderPage, CoffeeOrdersPage } from "./CoffeeMarketCommerce";
 import Navbar from "./Navbar";
 import Footer from "./Footer";
@@ -79,15 +79,32 @@ function Seo({title,description,type="website",json}: {title:string;description:
   return null;
 }
 function Header({active="shop"}:{active?:string}) {
-  const [cartCount,setCartCount]=useState(getCoffeeCartCount);
-  useEffect(()=>{const update=()=>setCartCount(getCoffeeCartCount());window.addEventListener("rinna:coffee-cart-updated",update);window.addEventListener("storage",update);return()=>{window.removeEventListener("rinna:coffee-cart-updated",update);window.removeEventListener("storage",update);};},[]);
-  return <header className="cm-header"><a className="cm-brand" href="/coffeeMarket"><span className="cm-brand-mark"><Coffee size={22}/></span><span><b>RINNA</b><small>COFFEE MARKET</small></span></a><nav><a className={active==="shop"?"active":""} href="/coffeeMarket">خرید قهوه</a><a className={active==="roasteries"?"active":""} href="/coffeeMarket/roasteries">رُستری‌ها</a><a className={active==="articles"?"active":""} href="/coffeeMarket/articles">مجله قهوه</a></nav><div className="cm-header-actions"><a className="cm-orders-header-link" href="/coffeeMarket/orders">سفارش‌ها</a><a className="cm-cart-header-link" href="/coffeeMarket/cart"><ShoppingBag size={16}/> سبد خرید <b>{cartCount.toLocaleString("fa-IR")}</b></a><a className="cm-header-home" href="/">وب‌سایت RINNA <ArrowLeft size={15}/></a></div></header>;
+  const [wishlistCount,setWishlistCount]=useState(getCoffeeWishlist().length);
+  useEffect(()=>{const update=()=>setWishlistCount(getCoffeeWishlist().length);window.addEventListener("rinna:coffee-wishlist-updated",update);return()=>window.removeEventListener("rinna:coffee-wishlist-updated",update);},[]);
+  return <header className="cm-header"><a className="cm-brand" href="/coffeeMarket"><span className="cm-brand-mark"><Coffee size={22}/></span><span><b>RINNA</b><small>COFFEE MARKET</small></span></a><nav><a className={active==="shop"?"active":""} href="/coffeeMarket">خرید قهوه</a><a className={active==="roasteries"?"active":""} href="/coffeeMarket/roasteries">رُستری‌ها</a><a className={active==="articles"?"active":""} href="/coffeeMarket/articles">مجله قهوه</a></nav><div className="cm-header-actions"><a className="cm-orders-header-link" href="/coffeeMarket/orders">سفارش‌ها</a><a className="cm-wishlist-header-link" href="/coffeeMarket/wishlist"><Heart size={16}/> علاقه‌مندی‌ها <b>{wishlistCount.toLocaleString("fa-IR")}</b></a><a className="cm-header-home" href="/">وب‌سایت RINNA <ArrowLeft size={15}/></a></div></header>;
+}
+function WishlistButton({item}:{item:CoffeeProduct}) {
+  const [saved,setSaved]=useState(()=>isCoffeeWishlisted(item.id));
+  return <button type="button" className={`cm-wishlist-toggle${saved?" is-saved":""}`} aria-label={saved?"حذف از علاقه‌مندی‌ها":"افزودن به علاقه‌مندی‌ها"} aria-pressed={saved} onClick={()=>setSaved(toggleCoffeeWishlist({productId:item.id,slug:item.slug,name:item.name,weightGrams:item.weightGrams,weightLabel:item.weight,price:item.price,roastery:item.roastery}))}><Heart size={17} fill={saved?"currentColor":"none"}/></button>;
 }
 function ProductCard({item}:{item:CoffeeProduct}) {
+  const [quantity,setQuantity]=useState(1);
+  const [added,setAdded]=useState(false);
   return <article className="cm-product-card">
-    <a className={"cm-product-art art-"+item.roasteryId} href={"/coffeeMarket/products/"+item.slug} aria-label={"مشاهده "+item.name}><span className="cm-art-stamp">RINNA / FRESH ROAST</span><Coffee size={52}/><span className="cm-art-weight">{item.weight}</span></a>
-    <div className="cm-product-content"><div className="cm-card-meta"><span>{item.kind==="blend"?"بلند":"تک‌خاستگاه"}</span><span><Star size={13} fill="currentColor"/> {item.rating}</span></div><h3><a href={"/coffeeMarket/products/"+item.slug}>{item.name}</a></h3><p className="cm-origin">{item.origin}</p><div className="cm-composition"><span>عربیکا {item.arabica}%</span><span>روبوستا {item.robusta}%</span></div><div className="cm-composition-track"><i style={{width:item.arabica+"%"}}/></div><div className="cm-product-bottom"><strong>{money(item.price)}</strong><button type="button" className="cm-card-add-button" aria-label={"افزودن "+item.name+" به سبد خرید"} onClick={()=>addCoffeeToCart({productId:item.id,slug:item.slug,name:item.name,weightGrams:item.weightGrams,weightLabel:item.weight,price:item.price,roastery:item.roastery})}><ShoppingBag size={15}/></button><a href={"/coffeeMarket/products/"+item.slug} aria-label={"جزئیات "+item.name}><ArrowLeft size={17}/></a></div><small className="cm-card-roastery">رُستری: <a href={"/coffeeMarket/roasteries/"+roasteries.find(r=>r.id===item.roasteryId)?.slug}>{item.roastery}</a></small></div>
+    <div className="cm-product-visual"><a className={"cm-product-art art-"+item.roasteryId} href={"/coffeeMarket/products/"+item.slug} aria-label={"مشاهده "+item.name}><span className="cm-art-stamp">RINNA / FRESH ROAST</span><Coffee size={52}/><span className="cm-art-weight">{item.weight}</span></a><WishlistButton item={item}/></div>
+    <div className="cm-product-content"><div className="cm-card-meta"><span>{item.kind==="blend"?"بلند":"تک‌خاستگاه"}</span><span><Star size={13} fill="currentColor"/> {item.rating}</span></div><h3><a href={"/coffeeMarket/products/"+item.slug}>{item.name}</a></h3><p className="cm-origin">{item.origin}</p><div className="cm-composition"><span>عربیکا {item.arabica}%</span><span>روبوستا {item.robusta}%</span></div><div className="cm-composition-track"><i style={{width:item.arabica+"%"}}/></div><div className="cm-product-price-row"><strong>{money(item.price)}</strong><small>{item.weight}</small></div><div className="cm-product-actions"><div className="cm-card-qty"><button type="button" aria-label="کم کردن تعداد" disabled={quantity<=1} onClick={()=>setQuantity(value=>Math.max(1,value-1))}>−</button><span>{quantity.toLocaleString("fa-IR")}</span><button type="button" aria-label="زیاد کردن تعداد" onClick={()=>setQuantity(value=>value+1)}>＋</button></div><button type="button" className={`cm-card-add-btn${added?" is-added":""}`} onClick={()=>{addCoffeeToCart({productId:item.id,slug:item.slug,name:item.name,weightGrams:item.weightGrams,weightLabel:item.weight,price:item.price,roastery:item.roastery},quantity);setAdded(true);}}><ShoppingBag size={16}/>{added?"به سبد اضافه شد":"افزودن به سبد"}</button></div><small className="cm-card-roastery">رُستری: <a href={"/coffeeMarket/roasteries/"+roasteries.find(r=>r.id===item.roasteryId)?.slug}>{item.roastery}</a></small></div>
   </article>;
+}
+function CartBottomBar() {
+  const [items,setItems]=useState(getCoffeeCart);
+  useEffect(()=>{const update=()=>setItems(getCoffeeCart());window.addEventListener("rinna:coffee-cart-updated",update);return()=>window.removeEventListener("rinna:coffee-cart-updated",update);},[]);
+  const count=items.reduce((sum,item)=>sum+item.quantity,0),total=items.reduce((sum,item)=>sum+item.price*item.quantity,0);
+  return <section className="cm-bottom-cart" dir="rtl"><div className="cm-bottom-cart-copy"><span className="cm-kicker">YOUR COFFEE BAG</span><b>{count?count.toLocaleString("fa-IR")+" بسته در سبد خرید":"سبد خریدت منتظر انتخاب توست"}</b><small>{count?money(total):"قهوه‌های موردعلاقه‌ات را به سبد اضافه کن."}</small></div><a className="cm-primary" href="/coffeeMarket/cart"><ShoppingBag size={17}/> مشاهده سبد خرید <ArrowLeft size={16}/></a></section>;
+}
+function WishlistPage() {
+  const [items,setItems]=useState(getCoffeeWishlist);
+  useEffect(()=>{const update=()=>setItems(getCoffeeWishlist());window.addEventListener("rinna:coffee-wishlist-updated",update);return()=>window.removeEventListener("rinna:coffee-wishlist-updated",update);},[]);
+  return <><Seo title="علاقه‌مندی‌های قهوه | RINNA" description="قهوه‌هایی که برای خرید در بازار قهوه RINNA ذخیره کرده‌ای."/><Header/><main className="cm-subpage" dir="rtl"><div className="cm-subpage-hero"><span className="cm-kicker">YOUR WISHLIST</span><h1>قهوه‌هایی که<br/>چشم‌انتظارشان هستی.</h1><p>محصولات ذخیره‌شده برای بررسی و خرید بعدی.</p></div>{items.length?<div className="cm-products-grid cm-wishlist-grid">{items.map(item=><article className="cm-wishlist-card" key={item.productId}><a href={"/coffeeMarket/products/"+item.slug}><span className="cm-wishlist-card-art"><Coffee size={34}/></span><b>{item.name}</b><small>{item.roastery} · {item.weightLabel}</small><strong>{money(item.price)}</strong></a><div><button type="button" className="cm-secondary" onClick={()=>{addCoffeeToCart(item);}}>افزودن به سبد</button><button type="button" className="cm-wishlist-remove" onClick={()=>removeCoffeeWishlistItem(item.productId)}>حذف</button></div></article>)}</div>:<div className="cm-commerce-empty"><Heart size={38}/><h2>هنوز قهوه‌ای ذخیره نکردی.</h2><p>با لمس قلب روی کارت هر محصول، آن را به این فهرست اضافه کن.</p><a className="cm-primary" href="/coffeeMarket">کشف قهوه‌ها <ArrowLeft size={16}/></a></div>}</main><CartBottomBar/><Footer/></>;
 }
 function ArticleCard({item}:{item:Article}) {
   return <article className="cm-article-card"><div className="cm-article-art"><BookOpen size={27}/><span>RINNA JOURNAL</span></div><div><small>{item.category} · {item.read}</small><h3><a href={"/coffeeMarket/articles/"+item.slug}>{item.title}</a></h3><p>{item.excerpt}</p><a className="cm-text-link" href={"/coffeeMarket/articles/"+item.slug}>ادامه مطلب <ArrowLeft size={15}/></a></div></article>;
@@ -170,7 +187,7 @@ function ArticleDetail({slug}:{slug:string}){
 function NotFound(){return <><Header/><main className="cm-not-found" dir="rtl"><Coffee size={42}/><h1>این صفحه پیدا نشد.</h1><p>ممکن است نشانی تغییر کرده باشد.</p><a className="cm-primary" href="/coffeeMarket">بازگشت به بازار قهوه <ArrowLeft size={16}/></a></main><Footer/></>;}
 export default function CoffeeMarket(){
  const path=decodeURIComponent(window.location.pathname.replace(/\/+$/,"")||"/coffeeMarket");
- if(path==="/coffeeMarket/cart")return <CoffeeCartPage/>;
+ if(path==="/coffeeMarket/cart")return <CoffeeCartPage/>;\n if(path==="/coffeeMarket/wishlist")return <WishlistPage/>;
  if(path==="/coffeeMarket/checkout")return <CoffeeCheckoutPage/>;
  if(path==="/coffeeMarket/orders")return <CoffeeOrdersPage/>;
  if(path.startsWith("/coffeeMarket/orders/"))return <CoffeeOrderPage id={path.split("/").pop()||""}/>;
