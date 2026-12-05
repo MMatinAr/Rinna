@@ -2507,3 +2507,43 @@ input[type="number"] {
   -moz-appearance: textfield;
   appearance: textfield;
 }
+
+
+/* Original RINNA Wave logo: crop the whitespace inside the source PNG without redrawing the mark. */
+.brand-logo-crop {
+  position: relative;
+  display: block;
+  flex: 0 0 136px;
+  width: 136px;
+  height: 23px;
+  overflow: hidden;
+  isolation: isolate;
+}
+.brand-logo-crop .brand-logo {
+  position: absolute;
+  display: block;
+  width: 168%;
+  max-width: none;
+  height: auto;
+  left: 0;
+  top: 0;
+  transform: translate(-20.7%, -39%);
+  object-fit: initial;
+  filter: none !important;
+  mix-blend-mode: multiply;
+}
+.brand-logo-crop-light .brand-logo {
+  filter: invert(1) !important;
+  mix-blend-mode: screen;
+}
+.brand-logo-crop-light {
+  flex-basis: 136px;
+}
+@media (max-width: 760px) {
+  .brand-logo-crop,
+  .brand-logo-crop-light {
+    flex-basis: 112px;
+    width: 112px;
+    height: 19px;
+  }
+}
