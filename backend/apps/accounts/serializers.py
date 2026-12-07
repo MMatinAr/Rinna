@@ -1,0 +1,148 @@
+from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth.password_validation import validate_password
+from rest_framework import serializers
+from rest_framework_simplejwt.tokens import RefreshToken
+
+User = get_user_model()
+
+
+class UserSerializer(serializers.ModelSerializer):
+    """Read-only profile payload returned after login and on /auth/me/."""
+
+    class Meta:
+        model = User
+        fields = ["id", "username", "first_name", "last_name", "email", "phone"]
+        read_only_fields = fields
+
+
+class LoginSerializer(serializers.Serializer):
+    """
+    Accepts a username or a phone number in the same field.
+
+    Cafe owners are used to signing in with their mobile number, while the
+    Django admin relies on usernames, so both resolve to the same account.
+    """
+
+    username = serializers.CharField(max_length=150)
+    password = serializers.CharField(max_length=128, write_only=True, trim_whitespace=False)
+
+    def validate(self, attrs):
+        identifier = attrs["username"].strip()
+        password = attrs["password"]
+
+        account = User.objects.filter(username__iexact=identifier).first()
+        if account is None:
+            account = User.objects.filter(phone=identifier).first()
+
+        user = authenticate(
+            request=self.context.get("request"),
+            username=account.username if account else identifier,
+            password=password,
+        )
+
+        # authenticate() returns None for inactive users as well, so a single
+        # generic message avoids leaking which half of the credentials failed.
+        if user is None:
+            raise serializers.ValidationError(
+                {"detail": "نام کاربری یا گذرواژه نادرست است."}
+            )
+
+        attrs["user"] = user
+        return attrs
+
+
+class LogoutSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
+
+    def validate_refresh(self, value):
+        try:
+            self.token = RefreshToken(value)
+        except Exception:
+            raise serializers.ValidationError("نشست نامعتبر است.")
+        return value
+
+    def save(self, **kwargs):
+        # Blacklisting stops the refresh token from minting new access tokens.
+        self.token.blacklist()
+
+
+class ProfileUpdateSerializer(serializers.ModelSerializer):
+    email = serializers.EmailField(required=False, allow_blank=True)
+
+    class Meta:
+        model = User
+        fields = ["first_name", "last_name", "email", "phone"]
+
+    def validate_email(self, value):
+        value = value.strip()
+        if not value:
+            return ""
+        queryset = User.objects.filter(email__iexact=value)
+        if self.instance is not None:
+            queryset = queryset.exclude(pk=self.instance.pk)
+        if queryset.exists():
+            raise serializers.ValidationError("این رایانامه قبلا ثبت شده است.")
+        return value
+
+
+class ChangePasswordSerializer(serializers.Serializer):
+    current_password = serializers.CharField(max_length=128, write_only=True)
+    new_password = serializers.CharField(max_length=128, write_only=True)
+
+    def validate_current_password(self, value):
+        if not self.context["request"].user.check_password(value):
+            raise serializers.ValidationError("گذرواژه فعلی نادرست است.")
+        return value
+
+    def validate_new_password(self, value):
+        user = self.context["request"].user
+        validate_password(value, user)
+        if user.check_password(value):
+            raise serializers.ValidationError("گذرواژه جدید با گذرواژه فعلی یکسان است.")
+        return value
+
+    def save(self, **kwargs):
+        user = self.context["request"].user
+        user.set_password(self.validated_data["new_password"])
+        user.save(update_fields=["password"])
+        return user
+
+
+class RegisterSerializer(serializers.ModelSerializer):
+    password = serializers.CharField(max_length=128, write_only=True)
+    password_confirm = serializers.CharField(max_length=128, write_only=True)
+
+    class Meta:
+        model = User
+        fields = ["username", "email", "phone", "password", "password_confirm"]
+
+    def validate_username(self, value):
+        value = value.strip()
+        if User.objects.filter(username__iexact=value).exists():
+            raise serializers.ValidationError("این نام کاربری قبلا ثبت شده است.")
+        return value
+
+    def validate_email(self, value):
+        value = value.strip()
+        if value and User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError("این رایانامه قبلا ثبت شده است.")
+        return value
+
+    def validate_phone(self, value):
+        value = value.strip()
+        if not value:
+            return ""
+        if User.objects.filter(phone=value).exists():
+            raise serializers.ValidationError("این شماره تماس قبلا ثبت شده است.")
+        return value
+
+    def validate(self, attrs):
+        if attrs["password"] != attrs.pop("password_confirm"):
+            raise serializers.ValidationError(
+                {"password_confirm": "تکرار گذرواژه یکسان نیست."}
+            )
+        validate_password(attrs["password"])
+        return attrs
+
+    def create(self, validated_data):
+        return User.objects.create_user(**validated_data)
