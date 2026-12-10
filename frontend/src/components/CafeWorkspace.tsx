@@ -113,7 +113,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   const [brandColor, setBrandColor] = useState(() => readScoped("rinna-cafe-brand") || "#547a68");
   const [cafeName, setCafeName] = useState(() => cafeAccount?.cafeName || readScoped("rinna-cafe-name") || "کافه رُستا");
   const [items, setItems] = useState<CafeMenuItem[]>(() => {
-    try { const saved = readScoped("rinna-cafe-menu-v2"); return saved ? JSON.parse(saved) as CafeMenuItem[] : tenantMode ? [] : initialItems; }
+    try { const saved = readScoped("rinna-cafe-menu-v2"); if (!saved) return tenantMode ? [] : initialItems; const parsed = JSON.parse(saved) as CafeMenuItem[]; return parsed.map(item => item.source === "template" && item.recipeNeedsReview === undefined ? { ...item, recipeNeedsReview: true } : item); }
     catch { return tenantMode ? [] : initialItems; }
   });
   const [search, setSearch] = useState("");
