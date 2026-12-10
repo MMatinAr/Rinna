@@ -13,6 +13,7 @@ import {
   type CafeAddon, type CafeIngredient, type CafeMenuItem
 } from "../data/cafeCatalog";
 import "./CafeWorkspace.css";
+import { CafeMenuManagement } from "./CafeMenuManagement";
 import type { CafeAccount, CafeStaffAccount } from "../data/cafeOnboarding";
 import type { CafeCoffeePriceProposal } from "../services/coffeeMarketCafeBridge";
 
@@ -140,7 +141,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   const [tables,setTables] = useState<CafeTable[]>(()=>{try{return JSON.parse(readScoped("rinna-cafe-tables","[]")||"[]") as CafeTable[];}catch{return [];}});
   const [shifts,setShifts] = useState<CafeShift[]>(()=>{try{return JSON.parse(readScoped("rinna-cafe-shifts","[]")||"[]") as CafeShift[];}catch{return [];}});
   const [pendingInvoiceSnapshot,setPendingInvoiceSnapshot] = useState<CafeSale[]>(()=>{try{return JSON.parse(readScoped("pending-invoices","[]")||"[]") as CafeSale[];}catch{return [];}});
-  const [inventorySnapshot,setInventorySnapshot] = useState<{name:string;unit:string;qty:number;min:number}[]>(()=>{try{const saved=readScoped("inventory");return saved?JSON.parse(saved):tenantMode?[]:[{name:"دانه قهوه اسپرسو",unit:"کیلوگرم",qty:0.8,min:2},{name:"شیر پرچرب",unit:"لیتر",qty:3,min:8},{name:"سیروپ وانیل",unit:"بطری",qty:0.45,min:1}];}catch{return [];}});
+  const [inventorySnapshot,setInventorySnapshot] = useState<{id?:string;name:string;unit:string;qty:number;min:number}[]>(()=>{try{const saved=readScoped("inventory");return saved?JSON.parse(saved):tenantMode?[]:[{name:"دانه قهوه اسپرسو",unit:"کیلوگرم",qty:0.8,min:2},{name:"شیر پرچرب",unit:"لیتر",qty:3,min:8},{name:"سیروپ وانیل",unit:"بطری",qty:0.45,min:1}];}catch{return [];}});
   useEffect(()=>{const sync=(event:Event)=>{const detail=(event as CustomEvent).detail;if(detail?.key===scopedKey("inventory"))setInventorySnapshot(detail.stock||[]);};const syncPending=(event:Event)=>{const detail=(event as CustomEvent).detail;if(detail?.key===scopedKey("pending-invoices"))setPendingInvoiceSnapshot(detail.invoices||[]);};const syncExpenses=(event:Event)=>{const detail=(event as CustomEvent).detail;if(detail?.key===scopedKey("rinna-cafe-expenses")){try{setExpenses(JSON.parse(localStorage.getItem(scopedKey("rinna-cafe-expenses"))||"[]"));}catch{setExpenses([]);}}};window.addEventListener("rinna-inventory-updated",sync);window.addEventListener("rinna-pending-invoices-updated",syncPending);window.addEventListener("rinna-cafe-expenses-updated",syncExpenses);return()=>{window.removeEventListener("rinna-inventory-updated",sync);window.removeEventListener("rinna-pending-invoices-updated",syncPending);window.removeEventListener("rinna-cafe-expenses-updated",syncExpenses);};},[]);
   const [invoiceItems, setInvoiceItems] = useState<{ id: string; name: string; price: number; qty: number }[]>([]);
   const [payment, setPayment] = useState("pos");
@@ -172,12 +173,19 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
     (item.name.toLowerCase().includes(search.trim().toLowerCase()) || item.category.toLowerCase().includes(search.trim().toLowerCase()))
   ), [items, category, search, menuStatusFilter]);
 
-  const registerRecipeMaterials = (recipes:CafeIngredient[]) => {
-    const key=scopedKey("inventory");let stock:{name:string;unit:string;qty:number;min:number}[]=[];
+  const registerRecipeMaterials = (recipes:CafeIngredient[]):CafeIngredient[] => {
+    const key=scopedKey("inventory");let stock:{id?:string;name:string;unit:string;qty:number;min:number}[]=[];
     try{stock=JSON.parse(localStorage.getItem(key)||"[]");}catch{stock=[];}
-    const known=new Set(stock.map(entry=>entry.name.trim().toLowerCase()));
-    const additions=recipes.filter(entry=>entry.name.trim()&&!known.has(entry.name.trim().toLowerCase())).map(entry=>({name:entry.name.trim(),unit:entry.unit==="g"?"گرم":entry.unit==="ml"?"میلی‌لیتر":entry.unit,qty:0,min:0}));
-    if(additions.length){const next=[...stock,...additions];localStorage.setItem(key,JSON.stringify(next));setInventorySnapshot(next);window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key,stock:next}}));}
+    const normalized=(value:string)=>value.trim().toLocaleLowerCase("fa-IR").replace(/\s+/g," ");
+    let changed=false;
+    stock=stock.map((entry,index)=>{if(entry.id)return entry;changed=true;return {...entry,id:`material-${Date.now()}-${index}`};});
+    for(const recipe of recipes){
+      const name=recipe.name.trim();if(!name)continue;
+      const match=stock.find(entry=>normalized(entry.name)===normalized(name));
+      if(!match){stock.push({id:`material-${Date.now()}-${stock.length}`,name,unit:recipe.unit==="g"?"گرم":recipe.unit==="ml"?"میلی‌لیتر":recipe.unit,qty:0,min:0});changed=true;}
+    }
+    if(changed||recipes.length){localStorage.setItem(key,JSON.stringify(stock));setInventorySnapshot(stock);window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key,stock}}));}
+    return recipes.map(recipe=>{const match=stock.find(entry=>normalized(entry.name)===normalized(recipe.name));return match?{...recipe,inventoryItemId:match.id}:recipe;});
   };
   const changePage = (next: Page) => { setPage(next); setMobileNav(false); setSelected([]); };
   const updateItem = (updated: CafeMenuItem) => setItems((current) => current.map((item) => item.id === updated.id ? updated : item));
@@ -300,28 +308,22 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
       </header>
 
       <div className="cw-content">
+        <input ref={fileInput} type="file" accept="image/*" capture="environment" hidden onChange={(event) => scanMenuImage(event.target.files?.[0])}/>
         {page === "home" && (role === "accountant" ? <AccountantHomePage cafeName={cafeName} onNavigate={changePage} sales={transactions} expenses={expenses} inventory={inventorySnapshot}/> : <HomePage cafeName={cafeName} onNavigate={changePage} toast={setToast} sales={transactions} pendingSales={pendingInvoiceSnapshot} expenses={expenses} inventory={inventorySnapshot} shifts={shifts} role={role}/>)}
         {page === "reports" && <ReportsPage toast={setToast} sales={transactions} expenses={expenses} shifts={shifts}/>}
         {page === "accounting" && <AccountingPage sales={transactions} expenses={expenses} setExpenses={setExpenses} toast={setToast}/> }
         
-        {page === "menu" && <section className="cw-page">
-          <div className="cw-page-heading"><div><span className="cw-eyebrow">MENU STUDIO</span><h1>مدیریت منو</h1><p>محصولات، افزودنی‌ها، رسپی‌ها و مواد اولیه را در یک محل مدیریت کنید.</p></div><div className="cw-heading-actions"><button className="cw-button cw-button-soft" onClick={() => fileInput.current?.click()}><Camera size={17}/> عکس‌برداری از منو</button><button className="cw-button cw-button-primary" onClick={createItem}><Plus size={18}/> افزودن محصول</button></div></div>
-          <div className="cw-menu-workspace-tabs" role="tablist" aria-label="بخش‌های مدیریت منو"><button className={menuView === "products" ? "active" : ""} onClick={() => setMenuView("products")}><Utensils size={16}/> محصولات و رسپی‌ها</button><button className={menuView === "addons" ? "active" : ""} onClick={() => setMenuView("addons")}><Plus size={16}/> افزودنی‌ها و رسپی</button><button className={menuView === "materials" ? "active" : ""} onClick={() => setMenuView("materials")}><Package size={16}/> مواد اولیه و خرید</button></div>
-          {menuView === "products" && <>
-          <div className="cw-menu-stats"><MiniStat icon={<Utensils/>} label="کل محصولات" value={number(items.length)} hint="در منوی کافه"/><MiniStat icon={<CheckCircle2/>} label="محصولات فعال" value={number(items.filter((item) => item.active).length)} hint="قابل سفارش"/><MiniStat icon={<BookOpen/>} label="رسپی تکمیل‌شده" value={number(items.filter((item) => item.ingredients.length).length)} hint="دارای مواد اولیه"/><MiniStat icon={<Sparkles/>} label="کتابخانه آماده" value="۱۰۰+" hint="محصول پیشنهادی"/> </div>
-          <div className="cw-menu-toolbar"><div className="cw-search"><Search size={17}/><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="جست‌وجوی نام محصول یا دسته‌بندی…"/>{search && <button onClick={() => setSearch("")}><X size={15}/></button>}</div><CustomSelect value={category} onChange={setCategory} options={[{label:"همه دسته‌بندی‌ها",value:"all"},...cafeCategories.map((cat) => ({label:cat.name,value:cat.name}))]}/><button className="cw-button cw-button-soft cw-filter-button" onClick={() => setMenuStatusFilter(current => current === "all" ? "active" : current === "active" ? "draft" : "all")}><SlidersHorizontal size={16}/> {menuStatusFilter === "all" ? "همه وضعیت‌ها" : menuStatusFilter === "active" ? "فقط فعال‌ها" : "فقط پیش‌نویس‌ها"}</button></div>
-          {selected.length > 0 && <div className="cw-bulk-bar"><div><CheckCheck size={18}/><b>{number(selected.length)} محصول انتخاب شده</b></div><button className="cw-button cw-button-soft" onClick={() => setShowBulk(true)}><SlidersHorizontal size={16}/> عملیات گروهی</button><button className="cw-button cw-button-ghost" onClick={() => setSelected([])}>لغو انتخاب</button></div>}
-          <div className="cw-table-wrap"><div className="cw-table-head"><label className="cw-check"><input type="checkbox" checked={filteredItems.length > 0 && selected.length === filteredItems.length} onChange={toggleAll}/><span/></label><span>محصول</span><span>دسته‌بندی</span><span>قیمت فروش</span><span>قیمت تمام‌شده</span><span>وضعیت</span><span>عملیات</span></div>
-            {filteredItems.map((item) => <div className="cw-menu-row" key={item.id}><label className="cw-check"><input type="checkbox" checked={selected.includes(item.id)} onChange={() => toggleSelected(item.id)}/><span/></label><div className="cw-product-cell"><div className="cw-product-thumb"><Coffee size={19}/></div><div><b>{item.name}</b><small>{item.source === "template" ? "الگوی آماده RINNA" : "محصول کافه"}</small></div></div><span className="cw-category-pill">{item.category}</span><b className="cw-price">{item.price ? money(item.price) : "ثبت نشده"}</b><span className="cw-muted">{item.cost ? money(item.cost) : "—"}</span><button type="button" className={`cw-status cw-status-toggle ${item.active ? "active" : "inactive"}`} onClick={() => updateItem({ ...item, active: !item.active })} title={item.active ? "انتقال به پیش‌نویس" : "فعال‌سازی محصول"}>{item.active ? "فعال · تغییر وضعیت" : "پیش‌نویس · فعال‌سازی"}</button><div className="cw-row-actions"><button title="افزودنی‌ها" onClick={() => setAddonTarget(item)}><Plus size={16}/></button><button title="ویرایش" onClick={() => { setEditorItem(item); setShowEditor(true); }}><Pencil size={16}/></button><button title="حذف" onClick={() => { setItems((current) => current.filter((entry) => entry.id !== item.id)); setToast("محصول حذف شد."); }}><Trash2 size={16}/></button></div></div>)}
-            {filteredItems.length === 0 && <div className="cw-empty"><Search size={25}/><b>محصولی پیدا نشد</b><span>عبارت جست‌وجو یا دسته‌بندی را تغییر دهید.</span></div>}
-          </div>
-          <div className="cw-table-footer"><span>نمایش {number(filteredItems.length)} محصول</span><span>اطلاعات نمونه و محلی برای پیش‌نمایش رابط کاربری</span></div>
-          <input ref={fileInput} type="file" accept="image/*" capture="environment" hidden onChange={(event) => scanMenuImage(event.target.files?.[0])}/>
-          <section className="cw-library-panel"><div><span className="cw-eyebrow">STARTER LIBRARY</span><h2>شروع سریع با کتابخانه محصولات</h2><p>۱۱۰ محصول پیشنهادی در ۱۱ دسته‌بندی، همراه رسپی مرجع قابل ویرایش.</p></div><div className="cw-category-chips">{cafeCategories.map((cat) => <button key={cat.id} onClick={() => { const templates = cafeStarterCatalog.filter((item) => item.category === cat.name); setItems((current) => { const existing = new Set(current.map((item) => item.id)); const fresh=templates.filter((item) => !existing.has(item.id));fresh.forEach(item=>registerRecipeMaterials(item.ingredients));return [...current, ...fresh]; }); setCategory(cat.name); setSearch(""); setToast(`الگوهای دسته «${cat.name}» به منو اضافه شدند.`); }}><span>{cat.name}</span><small>افزودن ۱۰ محصول</small></button>)}</div><button className="cw-button cw-button-soft" onClick={() => { setItems((current) => { const existing = new Set(current.map((item) => item.id)); const fresh=cafeStarterCatalog.filter((item) => !existing.has(item.id));fresh.forEach(item=>registerRecipeMaterials(item.ingredients));return [...current, ...fresh]; }); setToast("کتابخانه محصولات به منو اضافه شد و مواد اولیه رسپی‌ها نیز در انبار ثبت شدند."); }}>افزودن تمام الگوها <ArrowDownLeft size={15}/></button></section>
-          </>}
-          {menuView === "addons" && <AddonsPage addons={addonCatalog} setAddons={setAddonCatalog} toast={setToast} onRecipeSave={recipe=>registerRecipeMaterials(recipe)} inventoryItems={inventorySnapshot}/>}
-          {menuView === "materials" && <InventoryPage query={inventoryQuery} setQuery={setInventoryQuery} canEdit={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={scopedKey("inventory")}/>}
-        </section>}
+        {page === "menu" && <CafeMenuManagement
+          items={items}
+          setItems={setItems}
+          addons={addonCatalog}
+          setAddons={setAddonCatalog}
+          inventoryItems={inventorySnapshot}
+          onRecipeSave={registerRecipeMaterials}
+          toast={setToast}
+          onScanMenu={() => fileInput.current?.click()}
+          materialsContent={<InventoryPage query={inventoryQuery} setQuery={setInventoryQuery} canEdit={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={scopedKey("inventory")}/>}
+        />}
         {page === "inventory" && <InventoryPage query={inventoryQuery} setQuery={setInventoryQuery} canEdit={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={scopedKey("inventory")}/>}
         {page === "users" && <UsersPage staff={staff} setStaff={setStaff} cafeName={cafeName} toast={setToast}/>}
         {page === "digital" && <DigitalMenuPage brandColor={brandColor} cafeName={cafeName} items={items} toast={setToast}/>}
