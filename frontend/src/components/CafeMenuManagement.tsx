@@ -13,8 +13,8 @@ type SelectOption = { label: string; value: string; description?: string };
 
 const money = (value: number) => new Intl.NumberFormat("fa-IR").format(Math.round(value)) + " تومان";
 const number = (value: number) => new Intl.NumberFormat("fa-IR").format(value);
-const units = ["g", "ml", "عدد", "کیلوگرم", "لیتر", "q"];
-const unitLabel: Record<string, string> = { g: "گرم", ml: "میلی‌لیتر", عدد: "عدد", کیلوگرم: "کیلوگرم", لیتر: "لیتر", q: "q · فایل مرجع" };
+const units = ["g", "ml", "عدد", "کیلوگرم", "لیتر"];
+const unitLabel: Record<string, string> = { g: "گرم", ml: "میلی‌لیتر", عدد: "عدد", کیلوگرم: "کیلوگرم", لیتر: "لیتر" };
 const normalizedMaterialName = (value: string) => value.trim().toLocaleLowerCase("fa-IR").replace(/\\s+/g, " ");
 const recipeUnitForStock = (item: StockItem) => {
   const unit = item.unit.trim().toLocaleLowerCase("fa-IR");
@@ -144,8 +144,8 @@ export function CafeMenuManagement({ items, setItems, addons, setAddons, invento
     (!search || item.name.toLowerCase().includes(search.toLowerCase()) || item.category.toLowerCase().includes(search.toLowerCase()))
   ).sort((a, b) => sort === "price" ? a.price - b.price : sort === "recent" ? b.id.localeCompare(a.id) : a.name.localeCompare(b.name, "fa")), [items, category, status, search, sort]);
   const activeCount = items.filter(item => item.active).length;
-  const recipeCount = items.filter(item => item.ingredients.length > 0).length;
-  const incompleteCount = items.filter(item => !item.ingredients.length).length;
+  const recipeCount = items.filter(item => item.ingredients.length > 0 && !item.recipeNeedsReview).length;
+  const incompleteCount = items.filter(item => !item.ingredients.length || item.recipeNeedsReview).length;
 
   const openNewItem = () => setEditorItem({ id: "custom-" + Date.now(), name: "", category: category === "all" ? "اسپرسو بار" : category, price: 0, cost: 0, description: "", active: false, ingredients: [], addons: [], source: "custom" });
   const saveItem = (recipeReviewed = false) => {
