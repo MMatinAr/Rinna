@@ -1,9 +1,13 @@
-export type CafeIngredient = { name: string; amount: number; unit: string; unitCost: number; inventoryItemId?: string };
+export type CafeIngredient = { name: string; amount: number; unit: string; unitCost: number; inventoryItemId?: string; note?: string };
 export type CafeAddon = { id: string; name: string; price: number; ingredients: CafeIngredient[]; active?: boolean };
 export type CafeMenuItem = {
   id: string; name: string; category: string; price: number; cost: number;
   description: string; active: boolean; ingredients: CafeIngredient[]; addons: CafeAddon[];
   source: "template" | "custom";
+  recipeYieldQuantity?: number;
+  recipeYieldUnit?: string;
+  recipeNeedsReview?: boolean;
+  recipeSourceSheet?: string;
 };
 
 const categorySeeds = [
@@ -56,19 +60,24 @@ export const cafeAddonLibrary: CafeAddon[] = [
 
 export const cafeStarterCatalog: CafeMenuItem[] = categorySeeds.flatMap((category, categoryIndex) =>
   category.items.map((name, itemIndex) => {
-    const ingredients = (recipeBases[category.name] ?? []).map((ingredient) => ({ ...ingredient }));
-    const cost = ingredients.reduce((sum, ingredient) => sum + ingredient.amount * ingredient.unitCost, 0);
+    const workbookLatte = (name === "لته" || name === "لاته") && (category.name === "بار گرم" || category.name === "اسپرسو بار");
+    const ingredients = workbookLatte
+      ? [{ name: "پودر قهوه عربیکا 80%", amount: 10, unit: "g", unitCost: 0 }, { name: "شیر", amount: 250, unit: "g", unitCost: 0 }]
+      : (recipeBases[category.name] ?? []).map((ingredient) => ({ ...ingredient, unitCost: 0 }));
+    const cost = 0;
     return {
       id: `starter-${categoryIndex + 1}-${itemIndex + 1}`,
       name,
       category: category.name,
-      price: Math.max(25000, Math.round(cost * 2.8 / 1000) * 1000),
+      price: Math.max(25000, Math.round((recipeBases[category.name] ?? []).reduce((sum, ingredient) => sum + ingredient.amount * ingredient.unitCost, 0) * 2.8 / 1000) * 1000),
       cost,
-      description: "الگوی اولیه؛ مواد و مقادیر رسپی را متناسب با دستور کافه خود بررسی و اصلاح کنید.",
+      description: workbookLatte ? "رسپی مرجع از شیت Hot bar فایل منو؛ هزینه‌ها در این مرحله وارد نشده‌اند." : "الگوی اولیه و تأییدنشده؛ رسپی را با دستور واقعی کافه تطبیق دهید.",
       active: false,
       ingredients,
       addons: [],
-      source: "template" as const
+      source: "template" as const,
+      recipeNeedsReview: !workbookLatte,
+      ...(workbookLatte ? { recipeSourceSheet: "Hot bar" } : {})
     };
   })
 );
