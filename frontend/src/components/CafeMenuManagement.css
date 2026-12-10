@@ -70,4 +70,7 @@
 .cm-overlay .cm-select-menu{max-height:260px;overflow:auto}
 .cm-overlay input[type=number]{font-size:13px}
 @media(max-width:900px){.cm-overlay .cm-editor-body{grid-template-columns:1fr}.cm-overlay .cm-recipe-side{order:0}}
-@media(max-width:680px){.cm-page-heading{align-items:flex-start;flex-direction:column}.cm-page-actions{width:100%}.cm-page-actions .cm-button{flex:1}.cm-category-chips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:8px}.cm-overlay{padding:7px}.cm-overlay .cm-editor{width:100%;max-height:96dvh;border-radius:14px}.cm-overlay .cm-editor-body{padding:14px;gap:16px}.cm-overlay .cm-ingredient-fields{grid-template-columns:1fr 1fr}.cm-overlay .cm-ingredient-fields label:last-child{grid-column:1/-1}}
+@media(max-width:680px){.cm-page-heading{align-items:flex-start;flex-direction:column}.cm-page-actions{width:100%}.cm-page-actions .cm-button{flex:1}.cm-category-chips{flex-wrap:wrap;overflow:visible;padding-bottom:5px}.cm-overlay{padding:7px}.cm-overlay .cm-editor{width:100%;max-height:96dvh;border-radius:14px}.cm-overlay .cm-editor-body{padding:14px;gap:16px}.cm-overlay .cm-ingredient-fields{grid-template-columns:1fr 1fr}.cm-overlay .cm-ingredient-fields label:last-child{grid-column:1/-1}}
+
+.cm-select-menu,.cm-material-results{scrollbar-width:none}.cm-select-menu::-webkit-scrollbar,.cm-material-results::-webkit-scrollbar{display:none}
+.cm-product-card .cm-card-title h3,.cm-product-card .cm-card-prices b{opacity:1;text-shadow:none}
