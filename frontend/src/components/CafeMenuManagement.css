@@ -109,3 +109,18 @@
 .cm-select-menu,.cm-material-results{scrollbar-width:thin;scrollbar-color:var(--cw-muted) transparent}
 @media(max-width:900px){.cm-overlay .cm-editor{width:min(760px,96vw)}.cm-wizard-content{padding:20px}}
 @media(max-width:680px){.cm-overlay{padding:7px}.cm-overlay .cm-editor{width:100%;max-height:96dvh;border-radius:14px}.cm-wizard-steps{padding:10px;gap:5px}.cm-wizard-steps button{gap:5px;min-height:44px;font-size:10px}.cm-wizard-steps button>span{width:22px;height:22px}.cm-wizard-content{padding:15px;min-height:300px}.cm-wizard-fields,.cm-pricing-grid{grid-template-columns:1fr}.cm-recipe-amount-fields{grid-template-columns:1fr 1fr}.cm-recipe-amount-fields .cm-field:last-child{grid-column:1/-1}.cm-wizard-intro{flex-wrap:wrap}.cm-wizard-intro>.cm-button{width:100%}}
+
+/* Search-first ingredient picker and additive pricing for mandatory attachments */
+.cm-material-results .cm-create-material{display:flex;align-items:center;gap:9px;width:100%;padding:12px;border:0;border-bottom:1px solid var(--cw-border);border-radius:8px;background:color-mix(in srgb,var(--cw-accent) 10%,var(--cw-surface));color:var(--cw-accent);font-weight:800;text-align:right}
+.cm-material-results .cm-create-material:hover{background:color-mix(in srgb,var(--cw-accent) 17%,var(--cw-surface))}
+.cm-material-results>button:not(.cm-create-material){display:flex;align-items:center;justify-content:space-between;width:100%;padding:11px 10px;border:0;border-radius:8px;background:transparent;color:var(--cw-text);text-align:right}
+.cm-material-results>button:not(.cm-create-material):hover{background:var(--cw-surface-2)}
+.cm-material-results>button small{display:block;color:var(--cw-muted);font-size:10px}
+.cm-addon-picker>p{margin:4px 0 12px;font-size:11px}
+.cm-addon-total{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding:12px 14px;border:1px solid var(--cw-border);border-radius:11px;background:var(--cw-surface-2);font-size:11px;color:var(--cw-muted)}
+.cm-addon-total b{color:var(--cw-accent);font-size:15px}
+.cm-card-prices{grid-template-columns:repeat(3,minmax(0,1fr))}
+.cm-card-prices>div:last-child b{color:var(--cw-accent)}
+/* Keep scrolling functional while removing intrusive browser scrollbars throughout menu UI */
+.cm-workspace,.cm-workspace *{scrollbar-width:none!important;-ms-overflow-style:none!important}
+.cm-workspace *::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}
