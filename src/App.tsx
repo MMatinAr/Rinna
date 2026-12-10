@@ -20,6 +20,7 @@ import WholesaleMarketplace from "./components/WholesaleMarketplace";
 import SellerStore from "./components/SellerStore";
 import CoffeeMarket from "./components/CoffeeMarket";
 import RoasteryDashboard from "./components/RoasteryDashboard";
+import RecipeStudio from "./components/RecipeStudio";
 import RoasteryAuthPage from "./components/RoasteryAuth";
 import OtpVerificationPage from "./components/OtpVerificationPage";
 import { AccountPage, ContactPage, InfoPage, NotFoundPage } from "./components/SitePages";
@@ -32,6 +33,7 @@ export default function App() {
   if (path === "/roastery/login") return <RoasteryAuthPage />;
   if (path === "/roastery" || path.startsWith("/roastery/")) return <RoasteryDashboard />;
   if (path === "/admin" || path.startsWith("/admin/")) return <AdminDashboard />;
+  if (path === "/cafe/recipes") return <RecipeStudio />;
   if (path === "/cafe" || path.startsWith("/cafe/")) return <CafeWorkspace />;
   if (path.startsWith("/invite/")) return <InvitationLanding />;
   if (path.startsWith("/business/")) return <BusinessDashboard />;
