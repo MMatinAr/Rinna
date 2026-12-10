@@ -15,7 +15,7 @@ const money = (value: number) => new Intl.NumberFormat("fa-IR").format(Math.roun
 const number = (value: number) => new Intl.NumberFormat("fa-IR").format(value);
 const units = ["g", "ml", "عدد", "کیلوگرم", "لیتر"];
 const unitLabel: Record<string, string> = { g: "گرم", ml: "میلی‌لیتر", عدد: "عدد", کیلوگرم: "کیلوگرم", لیتر: "لیتر" };
-const normalizedMaterialName = (value: string) => value.trim().toLocaleLowerCase("fa-IR").replace(/\\s+/g, " ");
+const normalizedMaterialName = (value: string) => value.trim().toLocaleLowerCase("fa-IR").replace(/\s+/g, " ");
 const recipeUnitForStock = (item: StockItem) => {
   const unit = item.unit.trim().toLocaleLowerCase("fa-IR");
   if (unit === "لیتر" || unit === "l" || unit === "liter") return "ml";
