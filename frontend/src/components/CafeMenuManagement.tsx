@@ -55,64 +55,89 @@ function Select({ value, options, onChange, placeholder = "انتخاب کنید
   </div>;
 }
 
-function RecipeEditor({ title, name, setName, ingredients, setIngredients, inventory, addons, selectedAddonIds, setSelectedAddonIds, price, setPrice, category, setCategory, yieldQuantity, setYieldQuantity, yieldUnit, setYieldUnit, needsReview, recipeSourceSheet, active, setActive, description, setDescription, onClose, onSave, isAddon = false }: {
+function RecipeEditor({ title, name, setName, ingredients, setIngredients, inventory, addons, selectedAddonIds, setSelectedAddonIds, price, setPrice, category, setCategory, yieldQuantity, setYieldQuantity, yieldUnit, setYieldUnit, needsReview, recipeSourceSheet, active, setActive, description, setDescription, onClose, onSave, isAddon = false, saleUnit = "عدد", setSaleUnit, profitMultiplier = 2.8, setProfitMultiplier }: {
   title: string; name: string; setName: (v: string) => void; ingredients: CafeIngredient[]; setIngredients: (v: CafeIngredient[]) => void;
   inventory: StockItem[]; addons: CafeAddon[]; selectedAddonIds: string[]; setSelectedAddonIds: (v: string[]) => void;
   price: number; setPrice: (v: number) => void; category: string; setCategory: (v: string) => void;
   yieldQuantity?: number; setYieldQuantity: (v: number | undefined) => void; yieldUnit: string; setYieldUnit: (v: string) => void; needsReview: boolean; recipeSourceSheet?: string;
   active: boolean; setActive: (v: boolean) => void; description: string; setDescription: (v: string) => void;
-  onClose: () => void; onSave: (recipeReviewed?: boolean) => void; isAddon?: boolean;
+  onClose: () => void; onSave: (recipeReviewed?: boolean, multiplier?: number) => void; isAddon?: boolean;
+  saleUnit?: string; setSaleUnit?: (v: string) => void; profitMultiplier?: number; setProfitMultiplier?: (v: number) => void;
 }) {
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [materialSearch, setMaterialSearch] = useState("");
   const [recipeReviewed, setRecipeReviewed] = useState(!needsReview);
-  const [showMaterialPicker, setShowMaterialPicker] = useState<number | null>(null);
+  const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
+  const [newMaterialIndex, setNewMaterialIndex] = useState<number | null>(null);
+  const [newStockUnit, setNewStockUnit] = useState("لیتر");
+  const [purchaseQuantity, setPurchaseQuantity] = useState("1");
+  const [purchaseTotal, setPurchaseTotal] = useState("");
   const cost = ingredients.reduce((sum, entry) => sum + entry.amount * entry.unitCost, 0);
-  const filteredStock = inventory.filter(item => item.name.toLowerCase().includes(materialSearch.toLowerCase()));
+  const suggestedPrice = Math.round(cost * Math.max(0, profitMultiplier) / 1000) * 1000;
+  const filteredStock = inventory.filter(item => item.name.toLocaleLowerCase("fa-IR").includes(materialSearch.toLocaleLowerCase("fa-IR")));
   const patch = (index: number, patchValue: Partial<CafeIngredient>) => setIngredients(ingredients.map((entry, i) => i === index ? { ...entry, ...patchValue } : entry));
-  const addIngredient = () => setIngredients([...ingredients, { name: "", amount: 1, unit: "g", unitCost: 0 }]);
-  const updateMaterialName = (index: number, name: string) => { const match = inventory.find(item => normalizedMaterialName(item.name) === normalizedMaterialName(name)); if (match) { const unit = recipeUnitForStock(match); patch(index, { name, inventoryItemId: match.id, unit, unitCost: recipeUnitPrice(match, unit) }); } else { patch(index, { name, inventoryItemId: undefined, unit: guessRecipeUnit(name), unitCost: 0 }); } };
-  const addStockMaterial = (index: number, item: StockItem) => { const unit = recipeUnitForStock(item); patch(index, { name: item.name, unit, inventoryItemId: item.id, unitCost: recipeUnitPrice(item, unit) }); setShowMaterialPicker(null); setMaterialSearch(""); };
+  const addIngredient = () => { const next = [...ingredients, { name: "", amount: 1, unit: "g", unitCost: 0 }]; setIngredients(next); setExpandedIndex(next.length - 1); setNewMaterialIndex(null); };
+  const updateMaterialName = (index: number, value: string) => {
+    const match = inventory.find(item => normalizedMaterialName(item.name) === normalizedMaterialName(value));
+    if (match) { const unit = recipeUnitForStock(match); patch(index, { name: value, inventoryItemId: match.id, unit, unitCost: recipeUnitPrice(match, unit) }); }
+    else patch(index, { name: value, inventoryItemId: undefined, unit: guessRecipeUnit(value), unitCost: 0 });
+  };
+  const addStockMaterial = (index: number, item: StockItem) => { const unit = recipeUnitForStock(item); patch(index, { name: item.name, unit, inventoryItemId: item.id, unitCost: recipeUnitPrice(item, unit) }); setExpandedIndex(index); setMaterialSearch(""); setNewMaterialIndex(null); };
+  const createMaterialPrice = () => {
+    if (newMaterialIndex === null) return;
+    const qty = Number(purchaseQuantity), total = Number(purchaseTotal);
+    if (!(ingredients[newMaterialIndex]?.name.trim()) || !(qty > 0) || !(total >= 0) || !Number.isFinite(qty) || !Number.isFinite(total)) return;
+    const unit = newStockUnit === "کیلوگرم" ? "g" : newStockUnit === "لیتر" ? "ml" : newStockUnit === "گرم" ? "g" : newStockUnit === "میلی‌لیتر" ? "ml" : "عدد";
+    const unitCost = total / (qty * (newStockUnit === "کیلوگرم" || newStockUnit === "لیتر" ? 1000 : 1));
+    patch(newMaterialIndex, { unit, unitCost, inventoryUnit: newStockUnit, inventoryItemId: undefined });
+    setNewMaterialIndex(null);
+    setExpandedIndex(newMaterialIndex);
+  };
+  const goTo = (target: 1 | 2 | 3) => {
+    if (target > 1 && !name.trim()) { setStep(1); return; }
+    setStep(target);
+  };
   return <div className="cm-overlay" onMouseDown={onClose}>
-    <section className="cm-editor" onMouseDown={event => event.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
-      <header className="cm-editor-head"><div><span className="cm-kicker">{isAddon ? "ADD-ON RECIPE" : "PRODUCT & RECIPE"}</span><h2>{title}</h2><p>مشخصات، وضعیت فروش و مواد مصرفی را یک‌جا مدیریت کنید.</p></div><button className="cm-icon-button" onClick={onClose} aria-label="بستن"><X/></button></header>
-      <div className="cm-editor-body">
-        <div className="cm-editor-main">
-          <div className="cm-section-title"><span className="cm-step">۱</span><div><b>مشخصات اصلی</b><small>اطلاعاتی که در منو و صندوق نمایش داده می‌شود</small></div></div>
-          <div className="cm-fields">
+    <section className="cm-editor cm-wizard-editor" onMouseDown={event => event.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
+      <header className="cm-editor-head"><div><span className="cm-kicker">{isAddon ? "ADD-ON SETUP" : "MENU ITEM SETUP"}</span><h2>{title}</h2><p>سه مرحله کوتاه؛ هر زمان خواستی می‌توانی بین مراحل جابه‌جا شوی.</p></div><button className="cm-icon-button" onClick={onClose} aria-label="بستن"><X/></button></header>
+      <nav className="cm-wizard-steps" aria-label="مراحل ثبت">
+        {[{n:1,label:"مشخصات"},{n:2,label:"رسپی و مواد اولیه"},{n:3,label:"قیمت و انتشار"}].map(item => <button type="button" key={item.n} className={step === item.n ? "active" : step > item.n ? "done" : ""} onClick={() => goTo(item.n as 1|2|3)}><span>{step > item.n ? <Check size={15}/> : item.n}</span><b>{item.label}</b></button>)}
+      </nav>
+      <div className="cm-wizard-content">
+        {step === 1 && <section className="cm-wizard-panel">
+          <div className="cm-wizard-intro"><span className="cm-step">۱</span><div><h3>اول مشخصات را وارد کنیم</h3><p>نام و واحدی که این مورد با آن فروخته یا مصرف می‌شود.</p></div></div>
+          <div className="cm-wizard-fields">
             <label className="cm-field cm-field-wide"><span>نام {isAddon ? "افزودنی" : "محصول"} <i>*</i></span><input autoFocus value={name} onChange={e => setName(e.target.value)} placeholder={isAddon ? "مثلاً شات اسپرسو اضافه" : "مثلاً لاته"}/></label>
-            {!isAddon && <label className="cm-field"><span>دسته‌بندی</span><Select value={category} onChange={setCategory} options={cafeCategories.map(item => ({ label: item.name, value: item.name }))}/></label>}
-            <label className="cm-field"><span>قیمت فروش (تومان)</span><input type="number" min="0" value={price} onChange={e => setPrice(Math.max(0, Number(e.target.value) || 0))}/></label>
-            {!isAddon && <label className="cm-field cm-field-wide"><span>توضیحات</span><textarea value={description} onChange={e => setDescription(e.target.value)} placeholder="توضیح کوتاه برای منوی دیجیتال…"/></label>}
+            {!isAddon && <label className="cm-field"><span>دسته‌بندی</span><Select value={category} onChange={setCategory} options={cafeCategories.map(item => ({label:item.name,value:item.name}))}/></label>}
+            <label className="cm-field"><span>واحد {isAddon ? "افزودنی" : "فروش"}</span><Select value={saleUnit} onChange={v => setSaleUnit?.(v)} options={["عدد","لیوان","فنجان","بسته","پرس","کیلوگرم","لیتر"].map(v=>({label:v,value:v}))}/></label>
+            {!isAddon && <label className="cm-field cm-field-wide"><span>توضیحات</span><textarea value={description} onChange={e=>setDescription(e.target.value)} placeholder="توضیح کوتاه برای منوی دیجیتال…"/></label>}
+            {!isAddon && <div className="cm-wizard-fields cm-yield-fields"><label className="cm-field"><span>خروجی رسپی (اختیاری)</span><input type="number" min="0" value={yieldQuantity ?? ""} onChange={e=>setYieldQuantity(e.target.value===""?undefined:Math.max(0,Number(e.target.value)||0))} placeholder="مثلاً ۷"/></label><label className="cm-field"><span>واحد خروجی</span><Select value={yieldUnit} onChange={setYieldUnit} options={["عدد","بسته","گرم","کیلوگرم","لیتر"].map(v=>({label:v,value:v}))}/></label></div>}
+            {needsReview && <div className="cm-source-note"><AlertTriangle size={15}/><span><b>رسپی نیازمند بازبینی است</b><small>{recipeSourceSheet ? "منبع: فایل مرجع منو، شیت "+recipeSourceSheet : "الگوی نمونه است؛ پیش از انتشار آن را بررسی کنید."}</small></span></div>}
           </div>
-          {!isAddon && <div className="cm-yield-fields"><label className="cm-field"><span>خروجی رسپی (اختیاری)</span><input type="number" min="0" value={yieldQuantity ?? ""} onChange={e => setYieldQuantity(e.target.value === "" ? undefined : Math.max(0, Number(e.target.value) || 0))} placeholder="مثلاً ۷"/></label><label className="cm-field"><span>واحد خروجی</span><Select value={yieldUnit} onChange={setYieldUnit} placeholder="انتخاب واحد" options={["عدد","بسته","گرم","کیلوگرم","لیتر"].map(unit => ({ label: unit, value: unit }))}/></label></div>}
-          {needsReview && <><div className="cm-source-note"><AlertTriangle size={15}/><span><b>رسپی نیازمند بازبینی است</b><small>{recipeSourceSheet ? "منبع: فایل مرجع منو، شیت " + recipeSourceSheet : "این رسپی نمونه تأیید نشده است؛ قبل از فعال‌سازی، مواد و مقدارها را با دستور کافه تطبیق دهید."}</small></span></div><label className="cm-review-confirm"><input type="checkbox" checked={recipeReviewed} onChange={e => setRecipeReviewed(e.target.checked)}/><span>مواد و مقدارهای رسپی را با دستور واقعی کافه تطبیق دادم.</span></label></>}
-          <label className="cm-switch-row"><span><b>قابل سفارش باشد</b><small>با غیرفعال‌کردن، در منوی مشتری و صندوق نمایش داده نمی‌شود.</small></span><button type="button" className={"cm-switch" + (active ? " on" : "")} onClick={() => setActive(!active)} aria-pressed={active}><i/></button></label>
-          {!isAddon && <><div className="cm-section-title cm-section-spaced"><span className="cm-step">۲</span><div><b>افزودنی‌های قابل انتخاب</b><small>افزودنی‌های فعال را به این محصول متصل کنید.</small></div></div><div className="cm-addon-picker">
-            {addons.filter(item => item.active !== false).map(addon => <button type="button" key={addon.id} className={"cm-addon-chip" + (selectedAddonIds.includes(addon.id) ? " selected" : "")} onClick={() => setSelectedAddonIds(selectedAddonIds.includes(addon.id) ? selectedAddonIds.filter(id => id !== addon.id) : [...selectedAddonIds, addon.id])}><span className="cm-chip-check">{selectedAddonIds.includes(addon.id) ? <Check size={12}/> : <Plus size={12}/>}</span><span>{addon.name}</span><small>{money(addon.price)}</small></button>)}
-            {!addons.some(item => item.active !== false) && <p className="cm-muted">هنوز افزودنی فعالی ثبت نشده است.</p>}
-          </div></>}
-        </div>
-        <aside className="cm-recipe-side">
-          <div className="cm-recipe-title"><div><span className="cm-step">{isAddon ? "۲" : "۳"}</span><div><b>رسپی و مواد اولیه</b><small>مصرف هر واحد محصول</small></div></div><button className="cm-add-line" onClick={addIngredient}><Plus size={15}/> افزودن ماده</button></div>
-          {ingredients.length === 0 && <div className="cm-recipe-empty"><BookOpen size={23}/><b>رسپی هنوز تعریف نشده</b><span>مواد مصرفی را اضافه کنید تا هزینه و موجودی قابل پیگیری شود.</span><button onClick={addIngredient}><Plus size={15}/> افزودن اولین ماده</button></div>}
-          <div className="cm-ingredient-list">{ingredients.map((entry, index) => <div className="cm-ingredient-card" key={index}>
-            <div className="cm-ingredient-top"><span>ماده {number(index + 1)}</span><button onClick={() => setIngredients(ingredients.filter((_, i) => i !== index))} aria-label="حذف ماده"><Trash2 size={15}/></button></div>
-            <div className="cm-material-field">
-              <input value={entry.name} onFocus={() => { setShowMaterialPicker(index); setMaterialSearch(entry.name); }} onChange={e => { updateMaterialName(index, e.target.value); setMaterialSearch(e.target.value); setShowMaterialPicker(index); }} placeholder="نام ماده اولیه را جست‌وجو کنید"/>
-              {showMaterialPicker === index && <><button className="cm-picker-away" onClick={() => setShowMaterialPicker(null)} aria-label="بستن پیشنهادها"/><div className="cm-material-results">
-                {filteredStock.map(item => <button key={item.id || item.name} onClick={() => addStockMaterial(index, item)}><span><b>{item.name}</b><small>{number(item.qty)} {unitLabel[item.unit] || item.unit} موجود</small></span><Check size={14}/></button>)}
-                {materialSearch.trim() && !inventory.some(item => item.name.toLowerCase() === materialSearch.toLowerCase()) && <button className="cm-create-material" onClick={() => { patch(index, { name: materialSearch.trim(), inventoryItemId: undefined }); setShowMaterialPicker(null); }}><Plus size={14}/> استفاده از «{materialSearch}»؛ هنگام ذخیره در مواد اولیه ثبت می‌شود</button>}
-                {filteredStock.length === 0 && !materialSearch.trim() && <p>ماده‌ای پیدا نشد؛ نام جدید را تایپ کنید.</p>}
-              </div></>}
-            </div>
-            <div className="cm-ingredient-fields"><label><span>مقدار</span><input type="number" min="0" value={entry.amount} onChange={e => patch(index, { amount: Math.max(0, Number(e.target.value) || 0) })}/></label><label><span>واحد</span><Select value={entry.unit} onChange={unit => patch(index, { unit })} options={units.map(unit => ({ label: unitLabel[unit], value: unit }))}/></label><label><span>هزینه هر واحد</span><input type="number" min="0" value={entry.unitCost} onChange={e => patch(index, { unitCost: Math.max(0, Number(e.target.value) || 0) })}/></label></div>
-            <label className="cm-ingredient-note"><span>یادداشت / توضیح واحد</span><input value={entry.note || ""} onChange={e => patch(index, { note: e.target.value })} placeholder="مثلاً ۱ عدد؛ در صورت نیاز"/></label>
-            <div className="cm-ingredient-cost"><span>{entry.amount > 0 ? "هزینه این ردیف" : "مقدار نیازمند بررسی"}</span><b>{entry.amount > 0 ? money(entry.amount * entry.unitCost) : "نامشخص"}</b></div>
-          </div>)}</div>
-          <div className="cm-recipe-total"><span>بهای تمام‌شده تقریبی</span><b>{money(cost)}</b><small>بر اساس هزینه‌های واردشده در رسپی</small></div>
-        </aside>
+        </section>}
+        {step === 2 && <section className="cm-wizard-panel">
+          <div className="cm-wizard-intro"><span className="cm-step">۲</span><div><h3>مواد تشکیل‌دهنده</h3><p>ماده را جست‌وجو کن؛ اگر وجود نداشت همان‌جا ثبتش کن.</p></div><button className="cm-button cm-button-primary" onClick={addIngredient}><Plus size={15}/> افزودن ماده</button></div>
+          {ingredients.length === 0 && <div className="cm-recipe-empty"><BookOpen size={25}/><b>هنوز ماده‌ای اضافه نشده</b><span>برای شروع، اولین ماده را جست‌وجو یا ثبت کن.</span><button onClick={addIngredient}><Plus size={15}/> افزودن اولین ماده</button></div>}
+          <div className="cm-wizard-ingredients">{ingredients.map((entry,index)=><article className={"cm-wizard-ingredient "+(expandedIndex===index?"expanded":"")} key={index}>
+            <button type="button" className="cm-wizard-ingredient-head" onClick={()=>setExpandedIndex(expandedIndex===index?null:index)}><span className="cm-wizard-ingredient-index">{number(index+1)}</span><span className="cm-wizard-ingredient-name"><b>{entry.name || "ماده اولیه جدید"}</b><small>{entry.amount || 0} {unitLabel[entry.unit]||entry.unit} · {money(entry.amount*entry.unitCost)}</small></span><ChevronDown size={17}/></button>
+            {expandedIndex===index && <div className="cm-wizard-ingredient-body">
+              <div className="cm-material-field"><input value={entry.name} onFocus={()=>setMaterialSearch(entry.name)} onChange={e=>{updateMaterialName(index,e.target.value);setMaterialSearch(e.target.value);setNewMaterialIndex(null);}} placeholder="جست‌وجوی ماده اولیه…"/>{materialSearch && <div className="cm-material-results">{filteredStock.map(item=><button type="button" key={item.id||item.name} onClick={()=>addStockMaterial(index,item)}><span><b>{item.name}</b><small>قیمت خرید: {money(item.unitPrice||0)} / {item.unit}</small></span><Check size={14}/></button>)}{!inventory.some(item=>normalizedMaterialName(item.name)===normalizedMaterialName(materialSearch)) && <button type="button" className="cm-create-material" onClick={()=>{patch(index,{name:materialSearch.trim(),inventoryItemId:undefined});setNewMaterialIndex(index);setPurchaseQuantity("1");setPurchaseTotal("");setNewStockUnit(guessRecipeUnit(materialSearch)==="ml"?"لیتر":guessRecipeUnit(materialSearch)==="g"?"کیلوگرم":"عدد");}}><Plus size={14}/> ثبت «{materialSearch}» به‌عنوان ماده جدید</button>}</div>}</div>
+              {newMaterialIndex===index && <div className="cm-new-material-box"><b>ثبت ماده اولیه و قیمت خرید</b><div className="cm-wizard-fields"><label className="cm-field"><span>واحد خرید</span><Select value={newStockUnit} onChange={setNewStockUnit} options={["گرم","کیلوگرم","میلی‌لیتر","لیتر","عدد"].map(v=>({label:v,value:v}))}/></label><label className="cm-field"><span>مقدار خرید</span><input type="number" min="0" value={purchaseQuantity} onChange={e=>setPurchaseQuantity(e.target.value)}/></label><label className="cm-field"><span>قیمت کل خرید (تومان)</span><input type="number" min="0" value={purchaseTotal} onChange={e=>setPurchaseTotal(e.target.value)} placeholder="مثلاً ۵۰۰۰۰"/></label></div><div className="cm-new-material-preview"><span>قیمت محاسبه‌شده هر {newStockUnit==="کیلوگرم"?"گرم":newStockUnit==="لیتر"?"میلی‌لیتر":newStockUnit==="گرم"?"گرم":newStockUnit==="میلی‌لیتر"?"میلی‌لیتر":"عدد"}</span><b>{purchaseTotal && Number(purchaseQuantity)>0?money(Number(purchaseTotal)/(Number(purchaseQuantity)*(["کیلوگرم","لیتر"].includes(newStockUnit)?1000:1))):"—"}</b></div><button className="cm-button cm-button-primary" disabled={!purchaseTotal || !(Number(purchaseQuantity)>0)} onClick={createMaterialPrice}>ثبت ماده و قیمت</button></div>}
+              <div className="cm-wizard-fields cm-recipe-amount-fields"><label className="cm-field"><span>مقدار مصرف</span><input type="number" min="0" value={entry.amount} onChange={e=>patch(index,{amount:Math.max(0,Number(e.target.value)||0)})}/></label><label className="cm-field"><span>واحد مصرف</span><Select value={entry.unit} onChange={v=>patch(index,{unit:v,unitCost:recipeUnitPrice(inventory.find(i=>i.id===entry.inventoryItemId)||{name:entry.name,unit:v,qty:0,min:0,unitPrice:entry.unitCost},v)})} options={units.map(v=>({label:unitLabel[v],value:v}))}/></label><label className="cm-field"><span>هزینه هر واحد مصرف</span><input type="number" min="0" value={entry.unitCost} onChange={e=>patch(index,{unitCost:Math.max(0,Number(e.target.value)||0)})}/></label></div>
+              <div className="cm-wizard-ingredient-foot"><span>هزینه این مقدار</span><b>{money(entry.amount*entry.unitCost)}</b><button type="button" className="cm-text-button" onClick={()=>{setIngredients(ingredients.filter((_,i)=>i!==index));setExpandedIndex(null);setNewMaterialIndex(null);}}>حذف ماده</button></div>
+            </div>}
+          </article>)}</div>
+          <div className="cm-recipe-total"><span>بهای تمام‌شده رسپی</span><b>{money(cost)}</b><small>بر اساس قیمت خرید ثبت‌شده مواد</small></div>
+        </section>}
+        {step === 3 && <section className="cm-wizard-panel">
+          <div className="cm-wizard-intro"><span className="cm-step">۳</span><div><h3>قیمت‌گذاری و انتشار</h3><p>قیمت پیشنهادی را ببین و در صورت نیاز تغییر بده.</p></div></div>
+          {!isAddon && <div className="cm-addon-picker"><b className="cm-field-label">افزودنی‌های قابل انتخاب</b>{addons.filter(a=>a.active!==false).map(addon=><button type="button" key={addon.id} className={"cm-addon-chip "+(selectedAddonIds.includes(addon.id)?"selected":"")} onClick={()=>setSelectedAddonIds(selectedAddonIds.includes(addon.id)?selectedAddonIds.filter(id=>id!==addon.id):[...selectedAddonIds,addon.id])}><span className="cm-chip-check">{selectedAddonIds.includes(addon.id)?<Check size={12}/>:<Plus size={12}/>}</span><span>{addon.name}</span><small>{money(addon.price)}</small></button>)}{!addons.some(a=>a.active!==false)&&<p className="cm-muted">افزودنی فعالی ثبت نشده است.</p>}</div>}
+          <label className="cm-switch-row"><span><b>قابل سفارش باشد</b><small>با غیرفعال‌کردن، در منوی مشتری و صندوق نمایش داده نمی‌شود.</small></span><button type="button" className={"cm-switch "+(active?"on":"")} onClick={()=>setActive(!active)} aria-pressed={active}><i/></button></label>
+          <div className="cm-pricing-grid"><label className="cm-field"><span>ضریب سود</span><input type="number" min="0" step="0.1" value={profitMultiplier} onChange={e=>setProfitMultiplier?.(Math.max(0,Number(e.target.value)||0))}/></label><div className="cm-suggested-price"><small>قیمت پیشنهادی</small><b>{money(suggestedPrice)}</b><span>بهای تمام‌شده × ضریب سود</span></div><label className="cm-field"><span>قیمت نهایی (قابل ویرایش)</span><input type="number" min="0" value={price} onChange={e=>setPrice(Math.max(0,Number(e.target.value)||0))}/></label></div>
+          {needsReview && <label className="cm-review-confirm"><input type="checkbox" checked={recipeReviewed} onChange={e=>setRecipeReviewed(e.target.checked)}/><span>رسپی را با دستور واقعی کافه تطبیق داده‌ام.</span></label>}
+        </section>}
       </div>
-      <footer className="cm-editor-footer"><span className="cm-footer-note"><AlertTriangle size={14}/> پیش از فعال‌سازی، صحت مقادیر رسپی را بررسی کنید.</span><div><button className="cm-button cm-button-quiet" onClick={onClose}>انصراف</button><button className="cm-button cm-button-primary" onClick={() => onSave(recipeReviewed)} disabled={!name.trim()}>ذخیره {isAddon ? "افزودنی" : "محصول"}</button></div></footer>
+      <footer className="cm-editor-footer"><span className="cm-footer-note">{step===1?"مرحله ۱ از ۳":step===2?"مرحله ۲ از ۳":"مرحله ۳ از ۳"} · اطلاعات در پایان مرحله سوم ذخیره می‌شود.</span><div>{step>1&&<button className="cm-button cm-button-quiet" onClick={()=>setStep((step-1) as 1|2|3)}>قبلی</button>}{step<3?<button className="cm-button cm-button-primary" disabled={step===1&&!name.trim()} onClick={()=>goTo((step+1) as 1|2|3)}>مرحله بعدی <ChevronDown size={15}/></button>:<><button className="cm-button cm-button-quiet" onClick={onClose}>انصراف</button><button className="cm-button cm-button-primary" onClick={()=>onSave(recipeReviewed,profitMultiplier)} disabled={!name.trim()}>ثبت {isAddon?"افزودنی":"محصول"}</button></>}</div></footer>
     </section>
   </div>;
 }
@@ -135,8 +160,6 @@ export function CafeMenuManagement({ items, setItems, addons, setAddons, invento
   const [bulkAction, setBulkAction] = useState("activate");
   const [bulkValue, setBulkValue] = useState("10");
   const [bulkCategory, setBulkCategory] = useState("اسپرسو بار");
-  const [addonName, setAddonName] = useState("");
-  const [addonPrice, setAddonPrice] = useState("15000");
 
   const visibleItems = useMemo(() => items.filter(item =>
     (category === "all" || item.category === category) &&
@@ -147,29 +170,25 @@ export function CafeMenuManagement({ items, setItems, addons, setAddons, invento
   const recipeCount = items.filter(item => item.ingredients.length > 0 && !item.recipeNeedsReview).length;
   const incompleteCount = items.filter(item => !item.ingredients.length || item.recipeNeedsReview).length;
 
-  const openNewItem = () => setEditorItem({ id: "custom-" + Date.now(), name: "", category: category === "all" ? "اسپرسو بار" : category, price: 0, cost: 0, description: "", active: false, ingredients: [], addons: [], source: "custom" });
-  const saveItem = (recipeReviewed = false) => {
+  const openNewItem = () => setEditorItem({ id: "custom-" + Date.now(), name: "", category: category === "all" ? "اسپرسو بار" : category, price: 0, cost: 0, description: "", active: false, ingredients: [], addons: [], source: "custom", profitMultiplier: 2.8, unit: "عدد" });
+  const saveItem = (recipeReviewed = false, recipeMultiplier = editorItem?.profitMultiplier ?? 2.8) => {
     if (!editorItem?.name.trim()) return;
     const ingredients = onRecipeSave(editorItem.ingredients);
     const cost = ingredients.reduce((sum, ingredient) => sum + ingredient.amount * ingredient.unitCost, 0);
     const hasIncompleteRecipe = !ingredients.length || ingredients.some(ingredient => !ingredient.name.trim() || !(ingredient.amount > 0) || !ingredient.unit);
-    const updated = { ...editorItem, name: editorItem.name.trim(), ingredients, cost, recipeNeedsReview: editorItem.recipeNeedsReview ? (!recipeReviewed || hasIncompleteRecipe) : false };
+    const updated = { ...editorItem, name: editorItem.name.trim(), ingredients, cost, profitMultiplier: recipeMultiplier, recipeNeedsReview: editorItem.recipeNeedsReview ? (!recipeReviewed || hasIncompleteRecipe) : false };
     setItems(current => current.some(item => item.id === updated.id) ? current.map(item => item.id === updated.id ? updated : item) : [updated, ...current]);
     setEditorItem(null);
     toast("محصول و رسپی ذخیره شدند؛ مواد جدید به فهرست مواد اولیه متصل شدند.");
   };
-  const saveAddon = () => {
+  const saveAddon = (_reviewed = true, recipeMultiplier = editorAddon?.profitMultiplier ?? 2.8) => {
     if (!editorAddon?.name.trim()) return;
     const ingredients = onRecipeSave(editorAddon.ingredients);
-    setAddons(current => current.some(item => item.id === editorAddon.id) ? current.map(item => item.id === editorAddon.id ? { ...editorAddon, name: editorAddon.name.trim(), ingredients } : item) : [{ ...editorAddon, name: editorAddon.name.trim(), ingredients }, ...current]);
+    setAddons(current => current.some(item => item.id === editorAddon.id) ? current.map(item => item.id === editorAddon.id ? { ...editorAddon, name: editorAddon.name.trim(), ingredients, profitMultiplier: recipeMultiplier } : item) : [{ ...editorAddon, name: editorAddon.name.trim(), ingredients, profitMultiplier: recipeMultiplier }, ...current]);
     setEditorAddon(null);
     toast("افزودنی و رسپی آن ذخیره شدند.");
   };
-  const addAddon = () => {
-    if (!addonName.trim() || Number(addonPrice) < 0) { toast("نام و قیمت معتبر وارد کنید."); return; }
-    setEditorAddon({ id: "addon-" + Date.now(), name: addonName.trim(), price: Math.max(0, Number(addonPrice) || 0), ingredients: [], active: false });
-    setAddonName(""); setAddonPrice("15000");
-  };
+  const addAddon = () => setEditorAddon({ id: "addon-" + Date.now(), name: "", price: 0, ingredients: [], active: false, profitMultiplier: 2.8, unit: "عدد" });
   const addTemplates = (categoryName?: string) => {
     const source = cafeStarterCatalog.filter(item => !categoryName || item.category === categoryName);
     const existing = new Set(items.map(item => item.id));
@@ -233,14 +252,14 @@ export function CafeMenuManagement({ items, setItems, addons, setAddons, invento
     </>}
 
     {tab === "addons" && <section className="cm-addon-view"><div className="cm-subhead"><div><span className="cm-kicker">MODIFIER CATALOG</span><h2>کتابخانه افزودنی‌ها</h2><p>هر افزودنی رسپی مستقل دارد و فقط هنگام انتخاب در سفارش مصرف می‌شود.</p></div><span className="cm-count-badge">{number(addons.length)} افزودنی</span></div>
-      <div className="cm-addon-create"><label><span>نام افزودنی جدید</span><input value={addonName} onChange={e => setAddonName(e.target.value)} placeholder="مثلاً شات اسپرسو اضافه"/></label><label><span>قیمت فروش (تومان)</span><input type="number" min="0" value={addonPrice} onChange={e => setAddonPrice(e.target.value)}/></label><button className="cm-button cm-button-primary" onClick={addAddon}><Plus size={16}/> ساخت افزودنی و تعریف رسپی</button></div>
+      <div className="cm-addon-create"><p>برای ثبت افزودنی، مشخصات، رسپی و قیمت‌گذاری را در همان فرایند سه‌مرحله‌ای کامل کن.</p><button className="cm-button cm-button-primary" onClick={addAddon}><Plus size={16}/> افزودنی جدید</button></div>
       {addons.length ? <div className="cm-addon-grid">{addons.map(addon => <article className="cm-addon-card" key={addon.id}><div className="cm-addon-card-head"><span className="cm-addon-symbol"><Layers3 size={18}/></span><button className={"cm-status-pill " + (addon.active === false ? "draft" : "active")} onClick={() => setAddons(current => current.map(item => item.id === addon.id ? { ...item, active: item.active === false } : item))}>{addon.active === false ? "غیرفعال" : "فعال"}</button></div><h3>{addon.name}</h3><b className="cm-addon-price">{money(addon.price)}</b><div className="cm-addon-recipe-status">{addon.ingredients.length ? <><CheckCircle2 size={14}/> {number(addon.ingredients.length)} ماده در رسپی</> : <><AlertTriangle size={14}/> رسپی ثبت نشده</>}</div><div className="cm-addon-actions"><button className="cm-button cm-button-quiet" onClick={() => setEditorAddon({ ...addon, ingredients: addon.ingredients.map(entry => ({ ...entry })) })}><Pencil size={14}/> ویرایش رسپی</button><button className="cm-icon-button danger" onClick={() => { if (window.confirm("افزودنی حذف شود؟")) setAddons(current => current.filter(item => item.id !== addon.id)); }}><Trash2 size={15}/></button></div></article>)}</div> : <div className="cm-empty"><Layers3 size={25}/><b>کتابخانه افزودنی‌ها خالی است</b><span>از فرم بالا اولین افزودنی را ایجاد کنید.</span></div>}
     </section>}
 
     {tab === "materials" && <div className="cm-materials-view">{materialsContent}</div>}
 
-    {editorItem && <RecipeEditor title={editorItem.id.startsWith("custom-") ? "محصول جدید" : "ویرایش محصول"} name={editorItem.name} setName={name => setEditorItem(current => current ? { ...current, name } : current)} ingredients={editorItem.ingredients} setIngredients={ingredients => setEditorItem(current => current ? { ...current, ingredients } : current)} inventory={inventoryItems} addons={addons} selectedAddonIds={editorItem.addons.map(item => item.id)} setSelectedAddonIds={ids => setEditorItem(current => current ? { ...current, addons: addons.filter(addon => ids.includes(addon.id)) } : current)} price={editorItem.price} setPrice={price => setEditorItem(current => current ? { ...current, price } : current)} category={editorItem.category} setCategory={category => setEditorItem(current => current ? { ...current, category } : current)} yieldQuantity={editorItem.recipeYieldQuantity} setYieldQuantity={recipeYieldQuantity => setEditorItem(current => current ? { ...current, recipeYieldQuantity } : current)} yieldUnit={editorItem.recipeYieldUnit || ""} setYieldUnit={recipeYieldUnit => setEditorItem(current => current ? { ...current, recipeYieldUnit } : current)} needsReview={Boolean(editorItem.recipeNeedsReview)} recipeSourceSheet={editorItem.recipeSourceSheet} active={editorItem.active} setActive={active => setEditorItem(current => current ? { ...current, active } : current)} description={editorItem.description} setDescription={description => setEditorItem(current => current ? { ...current, description } : current)} onClose={() => setEditorItem(null)} onSave={reviewed => saveItem(reviewed)}/>}
-    {editorAddon && <RecipeEditor title="تعریف رسپی افزودنی" name={editorAddon.name} setName={name => setEditorAddon(current => current ? { ...current, name } : current)} ingredients={editorAddon.ingredients} setIngredients={ingredients => setEditorAddon(current => current ? { ...current, ingredients } : current)} inventory={inventoryItems} addons={[]} selectedAddonIds={[]} setSelectedAddonIds={() => {}} price={editorAddon.price} setPrice={price => setEditorAddon(current => current ? { ...current, price } : current)} category="" setCategory={() => {}} yieldQuantity={undefined} setYieldQuantity={() => {}} yieldUnit="" setYieldUnit={() => {}} needsReview={false} active={editorAddon.active !== false} setActive={active => setEditorAddon(current => current ? { ...current, active } : current)} description="" setDescription={() => {}} onClose={() => setEditorAddon(null)} onSave={() => saveAddon()} isAddon/>}
+    {editorItem && <RecipeEditor title={editorItem.id.startsWith("custom-") ? "محصول جدید" : "ویرایش محصول"} name={editorItem.name} setName={name => setEditorItem(current => current ? { ...current, name } : current)} ingredients={editorItem.ingredients} setIngredients={ingredients => setEditorItem(current => current ? { ...current, ingredients } : current)} inventory={inventoryItems} addons={addons} selectedAddonIds={editorItem.addons.map(item => item.id)} setSelectedAddonIds={ids => setEditorItem(current => current ? { ...current, addons: addons.filter(addon => ids.includes(addon.id)) } : current)} price={editorItem.price} setPrice={price => setEditorItem(current => current ? { ...current, price } : current)} saleUnit={editorItem.unit || "عدد"} setSaleUnit={unit => setEditorItem(current => current ? { ...current, unit } : current)} profitMultiplier={editorItem.profitMultiplier ?? 2.8} setProfitMultiplier={profitMultiplier => setEditorItem(current => current ? { ...current, profitMultiplier } : current)} category={editorItem.category} setCategory={category => setEditorItem(current => current ? { ...current, category } : current)} yieldQuantity={editorItem.recipeYieldQuantity} setYieldQuantity={recipeYieldQuantity => setEditorItem(current => current ? { ...current, recipeYieldQuantity } : current)} yieldUnit={editorItem.recipeYieldUnit || ""} setYieldUnit={recipeYieldUnit => setEditorItem(current => current ? { ...current, recipeYieldUnit } : current)} needsReview={Boolean(editorItem.recipeNeedsReview)} recipeSourceSheet={editorItem.recipeSourceSheet} active={editorItem.active} setActive={active => setEditorItem(current => current ? { ...current, active } : current)} description={editorItem.description} setDescription={description => setEditorItem(current => current ? { ...current, description } : current)} onClose={() => setEditorItem(null)} onSave={(reviewed, multiplier) => saveItem(reviewed, multiplier)}/>}
+    {editorAddon && <RecipeEditor title="تعریف رسپی افزودنی" name={editorAddon.name} setName={name => setEditorAddon(current => current ? { ...current, name } : current)} ingredients={editorAddon.ingredients} setIngredients={ingredients => setEditorAddon(current => current ? { ...current, ingredients } : current)} inventory={inventoryItems} addons={[]} selectedAddonIds={[]} setSelectedAddonIds={() => {}} price={editorAddon.price} setPrice={price => setEditorAddon(current => current ? { ...current, price } : current)} saleUnit={editorAddon.unit || "عدد"} setSaleUnit={unit => setEditorAddon(current => current ? { ...current, unit } : current)} profitMultiplier={editorAddon.profitMultiplier ?? 2.8} setProfitMultiplier={profitMultiplier => setEditorAddon(current => current ? { ...current, profitMultiplier } : current)} category="" setCategory={() => {}} yieldQuantity={undefined} setYieldQuantity={() => {}} yieldUnit="" setYieldUnit={() => {}} needsReview={false} active={editorAddon.active !== false} setActive={active => setEditorAddon(current => current ? { ...current, active } : current)} description="" setDescription={() => {}} onClose={() => setEditorAddon(null)} onSave={(reviewed, multiplier) => saveAddon(reviewed, multiplier)} isAddon/>}
     {bulkOpen && <div className="cm-overlay" onMouseDown={() => setBulkOpen(false)}><section className="cm-bulk-dialog" onMouseDown={e => e.stopPropagation()}><header className="cm-editor-head"><div><span className="cm-kicker">BULK ACTIONS</span><h2>عملیات گروهی</h2><p>{number(selected.length)} محصول انتخاب شده است.</p></div><button className="cm-icon-button" onClick={() => setBulkOpen(false)}><X/></button></header><div className="cm-bulk-options">{[{value:"activate",label:"فعال‌سازی محصولات",desc:"نمایش در منو و صندوق"},{value:"draft",label:"انتقال به پیش‌نویس",desc:"خروج موقت از منوی قابل سفارش"},{value:"category",label:"تغییر دسته‌بندی",desc:"انتقال همه موارد به یک دسته"},{value:"increase",label:"افزایش قیمت",desc:"افزایش درصدی قیمت فعلی"},{value:"decrease",label:"کاهش قیمت",desc:"کاهش درصدی قیمت فعلی"}].map(option => <button key={option.value} className={bulkAction === option.value ? "selected" : ""} onClick={() => setBulkAction(option.value)}><span className="cm-radio-dot"/><span><b>{option.label}</b><small>{option.desc}</small></span></button>)}</div>{bulkAction === "category" ? <label className="cm-field"><span>دسته‌بندی مقصد</span><Select value={bulkCategory} onChange={setBulkCategory} options={cafeCategories.map(item => ({ label: item.name, value: item.name }))}/></label> : ["increase","decrease"].includes(bulkAction) ? <label className="cm-field"><span>درصد تغییر قیمت</span><input type="number" min="0" value={bulkValue} onChange={e => setBulkValue(e.target.value)}/></label> : null}<footer className="cm-editor-footer"><button className="cm-button cm-button-quiet" onClick={() => setBulkOpen(false)}>انصراف</button><button className="cm-button cm-button-primary" onClick={applyBulk}>اعمال روی {number(selected.length)} محصول</button></footer></section></div>}
   </section>;
 }
