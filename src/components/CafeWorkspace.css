@@ -472,3 +472,8 @@
 .cw-price-proposal-actions button{min-height:34px;padding:0 10px;border:1px solid var(--cw-border,#e6ddd3);background:transparent;color:var(--cw-text,#453b33);border-radius:7px;font:inherit;font-size:10px;cursor:pointer}
 .cw-price-proposal-actions button:first-child{background:var(--cw-accent,#547a68);border-color:var(--cw-accent,#547a68);color:#fff}
 @media(max-width:850px){.cw-price-proposal-row{grid-template-columns:repeat(2,minmax(0,1fr))}.cw-price-proposal-row>strong{justify-self:start}.cw-price-proposal-actions{grid-column:1/-1}}
+
+.cw-menu-workspace-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px;padding:8px;background:var(--cw-panel,rgba(128,128,128,.07));border:1px solid var(--cw-border,rgba(128,128,128,.14));border-radius:16px}
+.cw-menu-workspace-tabs button{display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:11px 16px;border:1px solid transparent;border-radius:11px;background:transparent;color:var(--cw-text,inherit);font:inherit;font-size:13px;font-weight:750;cursor:pointer;transition:background .18s,border-color .18s,color .18s}
+.cw-menu-workspace-tabs button.active{background:var(--cw-card,#fff);border-color:var(--cw-border,rgba(128,128,128,.16));color:var(--cw-accent,#416b50);box-shadow:0 3px 12px rgba(20,35,25,.06)}
+@media(max-width:640px){.cw-menu-workspace-tabs{display:grid;grid-template-columns:1fr}.cw-menu-workspace-tabs button{justify-content:flex-start}}
