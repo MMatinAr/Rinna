@@ -31,7 +31,7 @@ function Select({ value, options, onChange, placeholder = "انتخاب کنید
   </div>;
 }
 
-function RecipeEditor({ title, name, setName, ingredients, setIngredients, inventory, addons, selectedAddonIds, setSelectedAddonIds, price, setPrice, category, setCategory, active, setActive, description, setDescription, onClose, onSave, isAddon = false }: {
+function RecipeEditor({ title, name, setName, ingredients, setIngredients, inventory, addons, selectedAddonIds, setSelectedAddonIds, price, setPrice, category, setCategory, yieldQuantity, setYieldQuantity, yieldUnit, setYieldUnit, needsReview, recipeSourceSheet, active, setActive, description, setDescription, onClose, onSave, isAddon = false }: {
   title: string; name: string; setName: (v: string) => void; ingredients: CafeIngredient[]; setIngredients: (v: CafeIngredient[]) => void;
   inventory: StockItem[]; addons: CafeAddon[]; selectedAddonIds: string[]; setSelectedAddonIds: (v: string[]) => void;
   price: number; setPrice: (v: number) => void; category: string; setCategory: (v: string) => void;
