@@ -433,7 +433,10 @@ function InventoryPage({query,setQuery,canEdit,toast,emptyInitial=false,storageK
   const [stock,setStock] = useState<{name:string;unit:string;qty:number;min:number;unitPrice?:number}[]>(()=>{try{const saved=storageKey?localStorage.getItem(storageKey):null;if(saved)return JSON.parse(saved) as {name:string;unit:string;qty:number;min:number;unitPrice?:number}[];return emptyInitial?[]:[{name:"دانه قهوه اسپرسو",unit:"کیلوگرم",qty:0.8,min:2},{name:"شیر پرچرب",unit:"لیتر",qty:3,min:8},{name:"سیروپ وانیل",unit:"بطری",qty:0.45,min:1},{name:"پودر شکلات",unit:"کیلوگرم",qty:4.2,min:1},{name:"شکر",unit:"کیلوگرم",qty:8,min:2}];}catch{return [];}});
   useEffect(()=>{if(storageKey)localStorage.setItem(storageKey,JSON.stringify(stock));},[stock,storageKey]);
   const [filter,setFilter]=useState("all");
-  const [showAdd,setShowAdd]=useState(false);\n  const [materialStep,setMaterialStep]=useState<1|2|3>(1);\n  const [newPurchaseQty,setNewPurchaseQty]=useState("1");\n  const [newPurchaseTotal,setNewPurchaseTotal]=useState("");
+  const [showAdd,setShowAdd]=useState(false);
+  const [materialStep,setMaterialStep]=useState<1|2|3>(1);
+  const [newPurchaseQty,setNewPurchaseQty]=useState("1");
+  const [newPurchaseTotal,setNewPurchaseTotal]=useState("");
   const [newName,setNewName]=useState("");
   const [newUnit,setNewUnit]=useState("کیلوگرم");
   const [newQty,setNewQty]=useState("0");
