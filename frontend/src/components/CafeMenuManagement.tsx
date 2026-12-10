@@ -160,8 +160,6 @@ export function CafeMenuManagement({ items, setItems, addons, setAddons, invento
   const [bulkAction, setBulkAction] = useState("activate");
   const [bulkValue, setBulkValue] = useState("10");
   const [bulkCategory, setBulkCategory] = useState("اسپرسو بار");
-  const [addonName, setAddonName] = useState("");
-  const [addonPrice, setAddonPrice] = useState("15000");
 
   const visibleItems = useMemo(() => items.filter(item =>
     (category === "all" || item.category === category) &&
@@ -186,15 +184,11 @@ export function CafeMenuManagement({ items, setItems, addons, setAddons, invento
   const saveAddon = (_reviewed = true, recipeMultiplier = editorAddon?.profitMultiplier ?? 2.8) => {
     if (!editorAddon?.name.trim()) return;
     const ingredients = onRecipeSave(editorAddon.ingredients);
-    setAddons(current => current.some(item => item.id === editorAddon.id) ? current.map(item => item.id === editorAddon.id ? { ...editorAddon, name: editorAddon.name.trim(), ingredients, profitMultiplier: recipeMultiplier } : item) : [{ ...editorAddon, name: editorAddon.name.trim(), ingredients }, ...current]);
+    setAddons(current => current.some(item => item.id === editorAddon.id) ? current.map(item => item.id === editorAddon.id ? { ...editorAddon, name: editorAddon.name.trim(), ingredients, profitMultiplier: recipeMultiplier } : item) : [{ ...editorAddon, name: editorAddon.name.trim(), ingredients, profitMultiplier: recipeMultiplier }, ...current]);
     setEditorAddon(null);
     toast("افزودنی و رسپی آن ذخیره شدند.");
   };
-  const addAddon = () => {
-    if (!addonName.trim() || Number(addonPrice) < 0) { toast("نام و قیمت معتبر وارد کنید."); return; }
-    setEditorAddon({ id: "addon-" + Date.now(), name: addonName.trim(), price: Math.max(0, Number(addonPrice) || 0), ingredients: [], active: false });
-    setAddonName(""); setAddonPrice("15000");
-  };
+  const addAddon = () => setEditorAddon({ id: "addon-" + Date.now(), name: "", price: 0, ingredients: [], active: false, profitMultiplier: 2.8, unit: "عدد" });
   const addTemplates = (categoryName?: string) => {
     const source = cafeStarterCatalog.filter(item => !categoryName || item.category === categoryName);
     const existing = new Set(items.map(item => item.id));
