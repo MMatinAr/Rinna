@@ -141,7 +141,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   const [tables,setTables] = useState<CafeTable[]>(()=>{try{return JSON.parse(readScoped("rinna-cafe-tables","[]")||"[]") as CafeTable[];}catch{return [];}});
   const [shifts,setShifts] = useState<CafeShift[]>(()=>{try{return JSON.parse(readScoped("rinna-cafe-shifts","[]")||"[]") as CafeShift[];}catch{return [];}});
   const [pendingInvoiceSnapshot,setPendingInvoiceSnapshot] = useState<CafeSale[]>(()=>{try{return JSON.parse(readScoped("pending-invoices","[]")||"[]") as CafeSale[];}catch{return [];}});
-  const [inventorySnapshot,setInventorySnapshot] = useState<{id?:string;name:string;unit:string;qty:number;min:number}[]>(()=>{try{const saved=readScoped("inventory");return saved?JSON.parse(saved):tenantMode?[]:[{name:"دانه قهوه اسپرسو",unit:"کیلوگرم",qty:0.8,min:2},{name:"شیر پرچرب",unit:"لیتر",qty:3,min:8},{name:"سیروپ وانیل",unit:"بطری",qty:0.45,min:1}];}catch{return [];}});
+  const [inventorySnapshot,setInventorySnapshot] = useState<{id?:string;name:string;unit:string;qty:number;min:number;unitPrice?:number}[]>(()=>{try{const saved=readScoped("inventory");return saved?JSON.parse(saved):tenantMode?[]:[{name:"دانه قهوه اسپرسو",unit:"کیلوگرم",qty:0.8,min:2},{name:"شیر پرچرب",unit:"لیتر",qty:3,min:8},{name:"سیروپ وانیل",unit:"بطری",qty:0.45,min:1}];}catch{return [];}});
   useEffect(()=>{const sync=(event:Event)=>{const detail=(event as CustomEvent).detail;if(detail?.key===scopedKey("inventory"))setInventorySnapshot(detail.stock||[]);};const syncPending=(event:Event)=>{const detail=(event as CustomEvent).detail;if(detail?.key===scopedKey("pending-invoices"))setPendingInvoiceSnapshot(detail.invoices||[]);};const syncExpenses=(event:Event)=>{const detail=(event as CustomEvent).detail;if(detail?.key===scopedKey("rinna-cafe-expenses")){try{setExpenses(JSON.parse(localStorage.getItem(scopedKey("rinna-cafe-expenses"))||"[]"));}catch{setExpenses([]);}}};window.addEventListener("rinna-inventory-updated",sync);window.addEventListener("rinna-pending-invoices-updated",syncPending);window.addEventListener("rinna-cafe-expenses-updated",syncExpenses);return()=>{window.removeEventListener("rinna-inventory-updated",sync);window.removeEventListener("rinna-pending-invoices-updated",syncPending);window.removeEventListener("rinna-cafe-expenses-updated",syncExpenses);};},[]);
   const [invoiceItems, setInvoiceItems] = useState<{ id: string; name: string; price: number; qty: number }[]>([]);
   const [payment, setPayment] = useState("pos");
@@ -174,7 +174,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   ), [items, category, search, menuStatusFilter]);
 
   const registerRecipeMaterials = (recipes:CafeIngredient[]):CafeIngredient[] => {
-    const key=scopedKey("inventory");let stock:{id?:string;name:string;unit:string;qty:number;min:number}[]=[];
+    const key=scopedKey("inventory");let stock:{id?:string;name:string;unit:string;qty:number;min:number;unitPrice?:number}[]=[];
     try{stock=JSON.parse(localStorage.getItem(key)||"[]");}catch{stock=[];}
     const normalized=(value:string)=>value.trim().toLocaleLowerCase("fa-IR").replace(/\s+/g," ");
     let changed=false;
@@ -182,7 +182,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
     for(const recipe of recipes){
       const name=recipe.name.trim();if(!name)continue;
       const match=stock.find(entry=>normalized(entry.name)===normalized(name));
-      if(!match){stock.push({id:`material-${Date.now()}-${stock.length}`,name,unit:recipe.unit==="g"?"گرم":recipe.unit==="ml"?"میلی‌لیتر":recipe.unit,qty:0,min:0});changed=true;}
+      if(!match){const normalizedName=normalized(name);const stockUnit=normalizedName.includes("شیر")||normalizedName.includes("آب")||normalizedName.includes("سیروپ")||normalizedName.includes("سس")?"لیتر":normalizedName.includes("قهوه")||normalizedName.includes("دانه")||normalizedName.includes("پودر")||normalizedName.includes("شکر")||normalizedName.includes("آرد")?"کیلوگرم":recipe.unit==="g"?"گرم":recipe.unit==="ml"?"میلی‌لیتر":recipe.unit;stock.push({id:`material-${Date.now()}-${stock.length}`,name,unit:stockUnit,qty:0,min:0,unitPrice:0});changed=true;}
     }
     if(changed||recipes.length){localStorage.setItem(key,JSON.stringify(stock));setInventorySnapshot(stock);window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key,stock}}));}
     return recipes.map(recipe=>{const match=stock.find(entry=>normalized(entry.name)===normalized(recipe.name));return match?{...recipe,inventoryItemId:match.id}:recipe;});
@@ -430,7 +430,7 @@ function AccountingPage({sales,expenses,setExpenses,toast}:{sales:CafeSale[];exp
 }
 
 function InventoryPage({query,setQuery,canEdit,toast,emptyInitial=false,storageKey}:{query:string;setQuery:(value:string)=>void;canEdit:boolean;toast:(message:string)=>void;emptyInitial?:boolean;storageKey?:string}) {
-  const [stock,setStock] = useState<{name:string;unit:string;qty:number;min:number}[]>(()=>{try{const saved=storageKey?localStorage.getItem(storageKey):null;if(saved)return JSON.parse(saved) as {name:string;unit:string;qty:number;min:number}[];return emptyInitial?[]:[{name:"دانه قهوه اسپرسو",unit:"کیلوگرم",qty:0.8,min:2},{name:"شیر پرچرب",unit:"لیتر",qty:3,min:8},{name:"سیروپ وانیل",unit:"بطری",qty:0.45,min:1},{name:"پودر شکلات",unit:"کیلوگرم",qty:4.2,min:1},{name:"شکر",unit:"کیلوگرم",qty:8,min:2}];}catch{return [];}});
+  const [stock,setStock] = useState<{name:string;unit:string;qty:number;min:number;unitPrice?:number}[]>(()=>{try{const saved=storageKey?localStorage.getItem(storageKey):null;if(saved)return JSON.parse(saved) as {name:string;unit:string;qty:number;min:number;unitPrice?:number}[];return emptyInitial?[]:[{name:"دانه قهوه اسپرسو",unit:"کیلوگرم",qty:0.8,min:2},{name:"شیر پرچرب",unit:"لیتر",qty:3,min:8},{name:"سیروپ وانیل",unit:"بطری",qty:0.45,min:1},{name:"پودر شکلات",unit:"کیلوگرم",qty:4.2,min:1},{name:"شکر",unit:"کیلوگرم",qty:8,min:2}];}catch{return [];}});
   useEffect(()=>{if(storageKey)localStorage.setItem(storageKey,JSON.stringify(stock));},[stock,storageKey]);
   const [filter,setFilter]=useState("all");
   const [showAdd,setShowAdd]=useState(false);
@@ -449,14 +449,14 @@ function InventoryPage({query,setQuery,canEdit,toast,emptyInitial=false,storageK
   const addStock=()=>{
     if(!newName.trim()){toast("نام ماده اولیه را وارد کنید.");return;}
     if(stock.some(item=>item.name.trim()===newName.trim())){toast("این ماده اولیه قبلاً ثبت شده است.");return;}
-    setStock(current=>{const next=[{name:newName.trim(),unit:newUnit,qty:Math.max(0,Number(newQty)),min:Math.max(0,Number(newMin))},...current];window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});
+    setStock(current=>{const next=[{name:newName.trim(),unit:newUnit,qty:Math.max(0,Number(newQty)),min:Math.max(0,Number(newMin)),unitPrice:0},...current];window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});
     setNewName("");setNewQty("0");setNewMin("1");setShowAdd(false);toast("ماده اولیه به فهرست اضافه شد.");
   };
   const adjust=(name:string,delta:number)=>{setStock(current=>{const next=current.map(item=>item.name===name?{...item,qty:Math.max(0,Number((item.qty+delta).toFixed(2)))}:item);window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});toast("موجودی " + name + " به‌روزرسانی شد.");};
   const receivePurchase=()=>{
     const qty=Number(purchaseQty),unitPrice=Number(purchaseUnitPrice),target=stock.find(item=>item.name===purchaseTarget);
     if(!target||!(qty>0)||unitPrice<0||!Number.isFinite(qty)||!Number.isFinite(unitPrice)){toast("ماده، مقدار خرید و قیمت معتبر وارد کنید.");return;}
-    setStock(current=>{const next=current.map(item=>item.name===purchaseTarget?{...item,qty:Number((item.qty+qty).toFixed(3))}:item);window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});
+    setStock(current=>{const next=current.map(item=>{if(item.name!==purchaseTarget)return item;const oldPrice=Number(item.unitPrice||0);const historical=purchaseRecords.filter(record=>record.name===item.name);const historyQty=historical.reduce((sum,record)=>sum+record.quantity,0);const historyValue=historical.reduce((sum,record)=>sum+record.quantity*record.unitPrice,0);const knownQty=oldPrice>0?item.qty:historyQty;const knownValue=oldPrice>0?item.qty*oldPrice:historyValue;const averagePrice=(knownQty+qty)>0?(knownValue+qty*unitPrice)/(knownQty+qty):unitPrice;return {...item,qty:Number((item.qty+qty).toFixed(3)),unitPrice:Number(averagePrice.toFixed(4))};});window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});
     setPurchaseRecords(current=>[{id:"buy-"+Date.now(),name:target.name,quantity:qty,unit:target.unit,unitPrice,supplier:purchaseSupplier.trim(),createdAt:new Date().toISOString()},...current]);
     setPurchaseTarget("");setPurchaseQty("1");setPurchaseUnitPrice("0");setPurchaseSupplier("");toast("رسید خرید ثبت و موجودی ماده اولیه افزایش یافت.");
   };
