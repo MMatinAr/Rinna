@@ -113,7 +113,7 @@ function RecipeEditor({ title, name, setName, ingredients, setIngredients, inven
             {!isAddon && <label className="cm-field"><span>دسته‌بندی</span><Select value={category} onChange={setCategory} options={cafeCategories.map(item => ({label:item.name,value:item.name}))}/></label>}
             <label className="cm-field"><span>واحد {isAddon ? "افزودنی" : "فروش"}</span><Select value={saleUnit} onChange={v => setSaleUnit?.(v)} options={["عدد","لیوان","فنجان","بسته","پرس","کیلوگرم","لیتر"].map(v=>({label:v,value:v}))}/></label>
             {!isAddon && <label className="cm-field cm-field-wide"><span>توضیحات</span><textarea value={description} onChange={e=>setDescription(e.target.value)} placeholder="توضیح کوتاه برای منوی دیجیتال…"/></label>}
-            {!isAddon && }
+            
             {needsReview && <div className="cm-source-note"><AlertTriangle size={15}/><span><b>رسپی نیازمند بازبینی است</b><small>{recipeSourceSheet ? "منبع: فایل مرجع منو، شیت "+recipeSourceSheet : "الگوی نمونه است؛ پیش از انتشار آن را بررسی کنید."}</small></span></div>}
           </div>
         </section>}
