@@ -447,10 +447,13 @@ function InventoryPage({query,setQuery,canEdit,toast,emptyInitial=false,storageK
   useEffect(()=>{localStorage.setItem(purchaseStorageKey,JSON.stringify(purchaseRecords));},[purchaseRecords,purchaseStorageKey]);
   const visible=stock.filter(item=>item.name.includes(query) && (filter==="all" || (filter==="low" ? item.qty<=item.min : item.qty>item.min)));
   const addStock=()=>{
+    const purchaseQty=Number(newPurchaseQty),purchaseTotal=Number(newPurchaseTotal);
     if(!newName.trim()){toast("نام ماده اولیه را وارد کنید.");return;}
     if(stock.some(item=>item.name.trim()===newName.trim())){toast("این ماده اولیه قبلاً ثبت شده است.");return;}
-    setStock(current=>{const next=[{name:newName.trim(),unit:newUnit,qty:Math.max(0,Number(newQty)),min:Math.max(0,Number(newMin)),unitPrice:0},...current];window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});
-    setNewName("");setNewQty("0");setNewMin("1");setNewPurchaseQty("1");setNewPurchaseTotal("");setMaterialStep(1);setShowAdd(false);toast("ماده اولیه به فهرست اضافه شد.");
+    if(!(purchaseQty>0)||!(purchaseTotal>=0)||!Number.isFinite(purchaseQty)||!Number.isFinite(purchaseTotal)){toast("مقدار و قیمت خرید معتبر وارد کنید.");return;}
+    const unitPrice=purchaseTotal/purchaseQty;
+    setStock(current=>{const next=[{name:newName.trim(),unit:newUnit,qty:Math.max(0,Number(newQty)),min:Math.max(0,Number(newMin)),unitPrice},...current];window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});
+    setNewName("");setNewQty("0");setNewMin("1");setNewPurchaseQty("1");setNewPurchaseTotal("");setMaterialStep(1);setShowAdd(false);toast("ماده اولیه با قیمت خرید ثبت شد.");
   };
   const adjust=(name:string,delta:number)=>{setStock(current=>{const next=current.map(item=>item.name===name?{...item,qty:Math.max(0,Number((item.qty+delta).toFixed(2)))}:item);window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});toast("موجودی " + name + " به‌روزرسانی شد.");};
   const receivePurchase=()=>{
