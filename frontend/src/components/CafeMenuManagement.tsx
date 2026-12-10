@@ -7,7 +7,7 @@ import {
 import { cafeCategories, cafeStarterCatalog, type CafeAddon, type CafeIngredient, type CafeMenuItem } from "../data/cafeCatalog";
 import "./CafeMenuManagement.css";
 
-type StockItem = { id?: string; name: string; unit: string; qty: number; min: number };
+type StockItem = { id?: string; name: string; unit: string; qty: number; min: number; unitPrice?: number };
 type Tab = "products" | "addons" | "materials";
 type SelectOption = { label: string; value: string; description?: string };
 
@@ -15,6 +15,30 @@ const money = (value: number) => new Intl.NumberFormat("fa-IR").format(Math.roun
 const number = (value: number) => new Intl.NumberFormat("fa-IR").format(value);
 const units = ["g", "ml", "عدد", "کیلوگرم", "لیتر", "q"];
 const unitLabel: Record<string, string> = { g: "گرم", ml: "میلی‌لیتر", عدد: "عدد", کیلوگرم: "کیلوگرم", لیتر: "لیتر", q: "q · فایل مرجع" };
+const normalizedMaterialName = (value: string) => value.trim().toLocaleLowerCase("fa-IR").replace(/\\s+/g, " ");
+const recipeUnitForStock = (item: StockItem) => {
+  const unit = item.unit.trim().toLocaleLowerCase("fa-IR");
+  if (unit === "لیتر" || unit === "l" || unit === "liter") return "ml";
+  if (unit === "کیلوگرم" || unit === "kg" || unit === "کیلو") return "g";
+  if (unit === "گرم" || unit === "g") return "g";
+  if (unit === "میلی‌لیتر" || unit === "میلی لیتر" || unit === "ml") return "ml";
+  if (unit === "عدد" || unit === "بطری" || unit === "بسته") return "عدد";
+  return item.unit;
+};
+const recipeUnitPrice = (item: StockItem, recipeUnit: string) => {
+  const price = Number(item.unitPrice || 0);
+  const stockUnit = item.unit.trim().toLocaleLowerCase("fa-IR");
+  if ((stockUnit === "لیتر" || stockUnit === "l" || stockUnit === "liter") && recipeUnit === "ml") return price / 1000;
+  if ((stockUnit === "کیلوگرم" || stockUnit === "kg" || stockUnit === "کیلو") && recipeUnit === "g") return price / 1000;
+  return price;
+};
+const guessRecipeUnit = (name: string) => {
+  const value = name.toLocaleLowerCase("fa-IR");
+  if (value.includes("شیر") || value.includes("آب") || value.includes("سیروپ") || value.includes("سس")) return "ml";
+  if (value.includes("قهوه") || value.includes("دانه") || value.includes("پودر") || value.includes("شکر") || value.includes("آرد")) return "g";
+  return "عدد";
+};
+
 
 function Select({ value, options, onChange, placeholder = "انتخاب کنید" }: { value: string; options: SelectOption[]; onChange: (value: string) => void; placeholder?: string }) {
   const [open, setOpen] = useState(false);
@@ -46,7 +70,8 @@ function RecipeEditor({ title, name, setName, ingredients, setIngredients, inven
   const filteredStock = inventory.filter(item => item.name.toLowerCase().includes(materialSearch.toLowerCase()));
   const patch = (index: number, patchValue: Partial<CafeIngredient>) => setIngredients(ingredients.map((entry, i) => i === index ? { ...entry, ...patchValue } : entry));
   const addIngredient = () => setIngredients([...ingredients, { name: "", amount: 1, unit: "g", unitCost: 0 }]);
-  const addStockMaterial = (index: number, item: StockItem) => { patch(index, { name: item.name, unit: item.unit, inventoryItemId: item.id }); setShowMaterialPicker(null); setMaterialSearch(""); };
+  const updateMaterialName = (index: number, name: string) => { const match = inventory.find(item => normalizedMaterialName(item.name) === normalizedMaterialName(name)); if (match) { const unit = recipeUnitForStock(match); patch(index, { name, inventoryItemId: match.id, unit, unitCost: recipeUnitPrice(match, unit) }); } else { patch(index, { name, inventoryItemId: undefined, unit: guessRecipeUnit(name), unitCost: 0 }); } };
+  const addStockMaterial = (index: number, item: StockItem) => { const unit = recipeUnitForStock(item); patch(index, { name: item.name, unit, inventoryItemId: item.id, unitCost: recipeUnitPrice(item, unit) }); setShowMaterialPicker(null); setMaterialSearch(""); };
   return <div className="cm-overlay" onMouseDown={onClose}>
     <section className="cm-editor" onMouseDown={event => event.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
       <header className="cm-editor-head"><div><span className="cm-kicker">{isAddon ? "ADD-ON RECIPE" : "PRODUCT & RECIPE"}</span><h2>{title}</h2><p>مشخصات، وضعیت فروش و مواد مصرفی را یک‌جا مدیریت کنید.</p></div><button className="cm-icon-button" onClick={onClose} aria-label="بستن"><X/></button></header>
@@ -73,7 +98,7 @@ function RecipeEditor({ title, name, setName, ingredients, setIngredients, inven
           <div className="cm-ingredient-list">{ingredients.map((entry, index) => <div className="cm-ingredient-card" key={index}>
             <div className="cm-ingredient-top"><span>ماده {number(index + 1)}</span><button onClick={() => setIngredients(ingredients.filter((_, i) => i !== index))} aria-label="حذف ماده"><Trash2 size={15}/></button></div>
             <div className="cm-material-field">
-              <input value={entry.name} onFocus={() => { setShowMaterialPicker(index); setMaterialSearch(entry.name); }} onChange={e => { patch(index, { name: e.target.value, inventoryItemId: undefined }); setMaterialSearch(e.target.value); setShowMaterialPicker(index); }} placeholder="نام ماده اولیه را جست‌وجو کنید"/>
+              <input value={entry.name} onFocus={() => { setShowMaterialPicker(index); setMaterialSearch(entry.name); }} onChange={e => { updateMaterialName(index, e.target.value); setMaterialSearch(e.target.value); setShowMaterialPicker(index); }} placeholder="نام ماده اولیه را جست‌وجو کنید"/>
               {showMaterialPicker === index && <><button className="cm-picker-away" onClick={() => setShowMaterialPicker(null)} aria-label="بستن پیشنهادها"/><div className="cm-material-results">
                 {filteredStock.map(item => <button key={item.id || item.name} onClick={() => addStockMaterial(index, item)}><span><b>{item.name}</b><small>{number(item.qty)} {unitLabel[item.unit] || item.unit} موجود</small></span><Check size={14}/></button>)}
                 {materialSearch.trim() && !inventory.some(item => item.name.toLowerCase() === materialSearch.toLowerCase()) && <button className="cm-create-material" onClick={() => { patch(index, { name: materialSearch.trim(), inventoryItemId: undefined }); setShowMaterialPicker(null); }}><Plus size={14}/> استفاده از «{materialSearch}»؛ هنگام ذخیره در مواد اولیه ثبت می‌شود</button>}
@@ -183,7 +208,10 @@ export function CafeMenuManagement({ items, setItems, addons, setAddons, invento
   const editItem = (item: CafeMenuItem) => setEditorItem({ ...item, ingredients: item.ingredients.map(entry => ({ ...entry })), addons: [...item.addons] });
 
   return <section className="cm-workspace">
-    <div className="cm-hero"><div className="cm-hero-copy"><span className="cm-kicker">CAFE MENU WORKSPACE</span><h1>مدیریت منو</h1><p>محصول، افزودنی، رسپی و مواد اولیه؛ در یک جریان کاری منظم و متصل.</p><div className="cm-hero-meta"><span><CheckCircle2 size={14}/> {number(activeCount)} محصول فعال</span><span><BookOpen size={14}/> {number(recipeCount)} رسپی تعریف‌شده</span><span><Package size={14}/> {number(inventoryItems.length)} ماده اولیه</span></div></div><div className="cm-hero-actions"><button className="cm-button cm-button-quiet" onClick={onScanMenu}><ShoppingBag size={16}/> اسکن منو</button><button className="cm-button cm-button-primary" onClick={openNewItem}><Plus size={17}/> محصول جدید</button></div></div>
+    <header className="cm-page-heading">
+      <div><span className="cm-kicker">CAFE MENU</span><h1>مدیریت منو</h1><p>محصولات، افزودنی‌ها، رسپی و مواد اولیه کافه</p></div>
+      <div className="cm-page-actions"><button className="cm-button cm-button-quiet" onClick={onScanMenu}><ShoppingBag size={16}/> اسکن منو</button><button className="cm-button cm-button-primary" onClick={openNewItem}><Plus size={17}/> محصول جدید</button></div>
+    </header>
     <div className="cm-tabs" role="tablist" aria-label="مدیریت منو">
       <button role="tab" aria-selected={tab === "products"} className={tab === "products" ? "active" : ""} onClick={() => setTab("products")}><Utensils size={17}/><span>محصولات و رسپی‌ها</span><b>{number(items.length)}</b></button>
       <button role="tab" aria-selected={tab === "addons"} className={tab === "addons" ? "active" : ""} onClick={() => setTab("addons")}><Layers3 size={17}/><span>افزودنی‌ها</span><b>{number(addons.length)}</b></button>
@@ -197,7 +225,7 @@ export function CafeMenuManagement({ items, setItems, addons, setAddons, invento
         <article><span className="cm-stat-icon"><BookOpen/></span><div><small>رسپی تکمیل‌شده</small><b>{number(recipeCount)}</b><em>دارای مواد مصرفی</em></div></article>
         <article className={incompleteCount ? "attention" : ""}><span className="cm-stat-icon"><AlertTriangle/></span><div><small>نیازمند تکمیل رسپی</small><b>{number(incompleteCount)}</b><em>پیش از انتشار بررسی شود</em></div></article>
       </div>
-      <div className="cm-toolbar"><div className="cm-search"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="نام محصول یا دسته‌بندی را جست‌وجو کنید"/>{search && <button onClick={() => setSearch("")}><X size={15}/></button>}</div><Select value={category} onChange={setCategory} options={[{ label: "همه دسته‌ها", value: "all" }, ...cafeCategories.map(item => ({ label: item.name, value: item.name }))]}/><Select value={status} onChange={setStatus} options={[{ label: "همه وضعیت‌ها", value: "all" }, { label: "فعال", value: "active" }, { label: "پیش‌نویس", value: "draft" }]}/><Select value={sort} onChange={setSort} options={[{ label: "مرتب‌سازی: نام", value: "name" }, { label: "قیمت: کم به زیاد", value: "price" }, { label: "تازه‌ترها", value: "recent" }]}/></div>
+      <div className="cm-toolbar"><div className="cm-search"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="نام محصول را جست‌وجو کنید"/>{search && <button onClick={() => setSearch("")}><X size={15}/></button>}</div><Select value={status} onChange={setStatus} options={[{ label: "همه وضعیت‌ها", value: "all" }, { label: "فعال", value: "active" }, { label: "پیش‌نویس", value: "draft" }]}/><Select value={sort} onChange={setSort} options={[{ label: "مرتب‌سازی: نام", value: "name" }, { label: "قیمت: کم به زیاد", value: "price" }, { label: "تازه‌ترها", value: "recent" }]}/></div><div className="cm-category-chips" aria-label="فیلتر دسته‌بندی"><button className={category === "all" ? "active" : ""} onClick={() => setCategory("all")}>همه دسته‌ها</button>{cafeCategories.map(item => <button key={item.id} className={category === item.name ? "active" : ""} onClick={() => setCategory(item.name)}>{item.name}</button>)}</div>
       {selected.length > 0 && <div className="cm-bulk-bar"><div><CheckCircle2 size={17}/><b>{number(selected.length)} محصول انتخاب شده</b><small>عملیات روی موارد انتخاب‌شده</small></div><button className="cm-button cm-button-quiet" onClick={() => setBulkOpen(true)}><SlidersHorizontal size={15}/> عملیات گروهی</button><button className="cm-text-button" onClick={() => setSelected([])}>لغو انتخاب</button></div>}
       <div className="cm-list-head"><div><b>فهرست محصولات</b><span>{number(visibleItems.length)} مورد</span></div><button className="cm-text-button" onClick={() => setSelected(selected.length === visibleItems.length ? [] : visibleItems.map(item => item.id))}>{selected.length === visibleItems.length && visibleItems.length ? "لغو انتخاب همه" : "انتخاب همه نتایج"}</button></div>
       {visibleItems.length ? <div className="cm-product-grid">{visibleItems.map(item => <article className="cm-product-card" key={item.id}>
