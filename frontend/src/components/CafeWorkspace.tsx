@@ -308,6 +308,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
       </header>
 
       <div className="cw-content">
+        <input ref={fileInput} type="file" accept="image/*" capture="environment" hidden onChange={(event) => scanMenuImage(event.target.files?.[0])}/>
         {page === "home" && (role === "accountant" ? <AccountantHomePage cafeName={cafeName} onNavigate={changePage} sales={transactions} expenses={expenses} inventory={inventorySnapshot}/> : <HomePage cafeName={cafeName} onNavigate={changePage} toast={setToast} sales={transactions} pendingSales={pendingInvoiceSnapshot} expenses={expenses} inventory={inventorySnapshot} shifts={shifts} role={role}/>)}
         {page === "reports" && <ReportsPage toast={setToast} sales={transactions} expenses={expenses} shifts={shifts}/>}
         {page === "accounting" && <AccountingPage sales={transactions} expenses={expenses} setExpenses={setExpenses} toast={setToast}/> }
