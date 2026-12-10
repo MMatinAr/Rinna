@@ -90,31 +90,34 @@ function hasRecipeCycle(state: RecipeStudioState, rootId: string, proposed: Reci
   return walk(rootId);
 }
 
-export function explodeRecipe(state: RecipeStudioState, itemId: string, multiplier = 1): Map<string, number> {
+export function explodeRecipe(state: RecipeStudioState, itemId: string): Map<string, number> {
   const totals = new Map<string, number>();
-  const walk = (currentId: string, factor: number, stack: Set<string>) => {
+  const walk = (currentId: string, requestedQuantity: number, requestedUnit: string, stack: Set<string>) => {
     if (stack.has(currentId)) throw new Error("چرخه در ساختار رسپی شناسایی شد.");
     const recipe = state.recipes.find(entry => entry.itemId === currentId);
     const version = recipe?.versions.find(entry => entry.version === recipe.currentVersion && entry.status === "published")
       || recipe?.versions.find(entry => entry.version === recipe.currentVersion);
-    if (!version || version.outputQuantity <= 0) {
-      totals.set(currentId, (totals.get(currentId) || 0) + factor);
+    if (!version) {
+      const item = state.catalog.find(entry => entry.id === currentId);
+      if (item && item.baseUnit !== requestedUnit) throw new Error("واحد مصرف با واحد پایه آیتم هم‌خوانی ندارد.");
+      totals.set(currentId, (totals.get(currentId) || 0) + requestedQuantity);
       return;
     }
+    const output = unitToBase(version.outputQuantity, version.outputUnit);
+    const requested = unitToBase(requestedQuantity, requestedUnit as RecipeComponent["unit"]);
+    if (output.unit !== requested.unit || output.quantity <= 0) throw new Error("واحد مصرف جزء با خروجی رسپی زیرمجموعه سازگار نیست.");
+    const batchFactor = requested.quantity / output.quantity;
     const nextStack = new Set(stack);
     nextStack.add(currentId);
     for (const component of version.components) {
       if (component.role === "optional") continue;
       const normalized = unitToBase(component.quantity, component.unit);
-      const output = unitToBase(version.outputQuantity, version.outputUnit);
-      if (normalized.unit !== output.unit) {
-        totals.set(component.itemId, (totals.get(component.itemId) || 0) + factor * component.quantity / version.outputQuantity);
-        continue;
-      }
-      const amountPerOutput = normalized.quantity / output.quantity;
-      walk(component.itemId, factor * amountPerOutput, nextStack);
+      walk(component.itemId, normalized.quantity * batchFactor, normalized.unit, nextStack);
     }
   };
-  walk(itemId, multiplier, new Set());
+  const root = state.recipes.find(entry => entry.itemId === itemId);
+  const version = root?.versions.find(entry => entry.version === root.currentVersion);
+  if (!version) return totals;
+  walk(itemId, version.outputQuantity, version.outputUnit, new Set());
   return totals;
 }
