@@ -1,8 +1,8 @@
 import { useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import {
   Utensils, Plus, Package, Search, Pencil, Trash2, CheckCircle2, BookOpen,
-  Sparkles, SlidersHorizontal, X, Coffee, ShoppingBag, ChevronDown,
-  Check, AlertTriangle, Layers3, Power, Copy, ArrowUpDown
+  SlidersHorizontal, X, Coffee, ShoppingBag, ChevronDown,
+  Check, AlertTriangle, Layers3, Power, Copy
 } from "lucide-react";
 import { cafeCategories, cafeStarterCatalog, type CafeAddon, type CafeIngredient, type CafeMenuItem } from "../data/cafeCatalog";
 import "./CafeMenuManagement.css";
@@ -40,7 +40,6 @@ function RecipeEditor({ title, name, setName, ingredients, setIngredients, inven
 }) {
   const [materialSearch, setMaterialSearch] = useState("");
   const [showMaterialPicker, setShowMaterialPicker] = useState<number | null>(null);
-  const [newMaterial, setNewMaterial] = useState("");
   const cost = ingredients.reduce((sum, entry) => sum + entry.amount * entry.unitCost, 0);
   const filteredStock = inventory.filter(item => item.name.toLowerCase().includes(materialSearch.toLowerCase()));
   const patch = (index: number, patchValue: Partial<CafeIngredient>) => setIngredients(ingredients.map((entry, i) => i === index ? { ...entry, ...patchValue } : entry));
@@ -73,7 +72,7 @@ function RecipeEditor({ title, name, setName, ingredients, setIngredients, inven
               <input value={entry.name} onFocus={() => { setShowMaterialPicker(index); setMaterialSearch(entry.name); }} onChange={e => { patch(index, { name: e.target.value, inventoryItemId: undefined }); setMaterialSearch(e.target.value); setShowMaterialPicker(index); }} placeholder="نام ماده اولیه را جست‌وجو کنید"/>
               {showMaterialPicker === index && <><button className="cm-picker-away" onClick={() => setShowMaterialPicker(null)} aria-label="بستن پیشنهادها"/><div className="cm-material-results">
                 {filteredStock.map(item => <button key={item.id || item.name} onClick={() => addStockMaterial(index, item)}><span><b>{item.name}</b><small>{number(item.qty)} {unitLabel[item.unit] || item.unit} موجود</small></span><Check size={14}/></button>)}
-                {newMaterial.trim() && !inventory.some(item => item.name.toLowerCase() === newMaterial.toLowerCase()) && <button className="cm-create-material" onClick={() => { patch(index, { name: newMaterial.trim(), inventoryItemId: undefined }); setShowMaterialPicker(null); }}><Plus size={14}/> استفاده از «{newMaterial}»؛ هنگام ذخیره در مواد اولیه ثبت می‌شود</button>}
+                {materialSearch.trim() && !inventory.some(item => item.name.toLowerCase() === materialSearch.toLowerCase()) && <button className="cm-create-material" onClick={() => { patch(index, { name: materialSearch.trim(), inventoryItemId: undefined }); setShowMaterialPicker(null); }}><Plus size={14}/> استفاده از «{materialSearch}»؛ هنگام ذخیره در مواد اولیه ثبت می‌شود</button>}
                 {filteredStock.length === 0 && !newMaterial.trim() && <p>ماده‌ای پیدا نشد؛ نام جدید را تایپ کنید.</p>}
               </div></>}
             </div>
