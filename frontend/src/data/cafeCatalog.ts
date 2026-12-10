@@ -1,4 +1,4 @@
-export type CafeIngredient = { name: string; amount: number; unit: string; unitCost: number };
+export type CafeIngredient = { name: string; amount: number; unit: string; unitCost: number; inventoryItemId?: string };
 export type CafeAddon = { id: string; name: string; price: number; ingredients: CafeIngredient[]; active?: boolean };
 export type CafeMenuItem = {
   id: string; name: string; category: string; price: number; cost: number;
