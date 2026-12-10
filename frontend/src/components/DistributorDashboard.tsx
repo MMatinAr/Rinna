@@ -214,7 +214,7 @@ export default function DistributorDashboard() {
         const qty = grouped[p.id] || 0;
         return qty ? { ...p, stock: Math.max(0, p.stock - qty), reserved: Math.max(0, p.reserved - qty), updated: "همین الان" } : p;
       }));
-      const movements = Object.entries(grouped).map(([productId, qty]) => {
+      const movements = (Object.entries(grouped) as [string, number][]).map(([productId, qty]) => {
         const product = data.products.find((p: Product) => p.id === productId);
         if (!product) return null;
         return { id: "IM-" + Date.now() + "-" + productId, productId, productName: product.name, type: "shipment", quantity: -qty, before: product.stock, after: Math.max(0, product.stock - qty), reservedBefore: product.reserved, reservedAfter: Math.max(0, product.reserved - qty), reason: "کسر موجودی هنگام ثبت ارسال", reference: id, actor: role, at: new Date().toISOString() };
@@ -234,7 +234,7 @@ export default function DistributorDashboard() {
     if (released.length) {
       const grouped = released.reduce((acc: Record<string, number>, item: { productId: string; qty: number }) => ({ ...acc, [item.productId]: (acc[item.productId] || 0) + item.qty }), {});
       update("products", data.products.map((p: Product) => ({ ...p, reserved: Math.max(0, p.reserved - (grouped[p.id] || 0)) })));
-      const movements = Object.entries(grouped).map(([productId, qty]) => {
+      const movements = (Object.entries(grouped) as [string, number][]).map(([productId, qty]) => {
         const product = data.products.find((p: Product) => p.id === productId);
         if (!product) return null;
         return { id: "IM-" + Date.now() + "-" + productId, productId, productName: product.name, type: "reservation-release", quantity: 0, before: product.stock, after: product.stock, reservedBefore: product.reserved, reservedAfter: Math.max(0, product.reserved - qty), reason: "آزادسازی رزرو پس از لغو سفارش", reference: id, actor: role, at: new Date().toISOString() };

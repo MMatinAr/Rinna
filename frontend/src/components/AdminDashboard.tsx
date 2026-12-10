@@ -8,8 +8,9 @@ import {
 } from "lucide-react";
 import { readDemoNetwork, writeDemoNetwork, type DemoNetwork } from "../data/demoNetwork";
 import { createInvitationPreview, readInvitationPreviews, revokeInvitationPreview } from "../data/invitations";
-import { confirmAction, notifyMessage, notifySuccess } from "../utils/alerts";
+import { confirmAction, notifyError, notifyMessage, notifySuccess } from "../utils/alerts";
 import CafeAdminRequests from "./CafeAdminRequests";
+import RoasteryAdminRequests from "./RoasteryAdminRequests";
 import { readCafeRequests, ONBOARDING_EVENT } from "../data/cafeOnboarding";
 
 type ModuleItem = { id: string; label: string; group: string; icon: typeof LayoutDashboard; description: string };
@@ -21,6 +22,7 @@ const modules: ModuleItem[] = [
   {id:"buyers",label:"خریداران سازمانی",group:"مدیریت کاربران",icon:Building2,description:"کافه‌ها، رستوران‌ها و حساب‌های تجاری"},
   {id:"sellers",label:"فروشندگان",group:"تجارت و تأمین",icon:Store,description:"مدیریت فروشندگان شرکتی و محلی"},
   {id:"cafe-requests",label:"درخواست همکاری کافه",group:"تجارت و تأمین",icon:Bell,description:"بررسی درخواست‌های کافه‌دارها و ساخت دستی حساب صاحب کافه"},
+  {id:"roastery-requests",label:"درخواست همکاری رستری",group:"تجارت و تأمین",icon:Store,description:"بررسی درخواست‌های همکاری رستری‌ها"},
   {id:"business-onboarding",label:"ثبت کسب‌وکار و دعوت",group:"تجارت و تأمین",icon:Building2,description:"ثبت دستی مشخصات کسب‌وکار و آماده‌سازی دعوت مدیر آن"},
   {id:"seller-verify",label:"احراز هویت فروشندگان",group:"تجارت و تأمین",icon:ShieldCheck,description:"بررسی مدارک و تأیید حساب فروشنده"},
   {id:"seller-rating",label:"اعتبار و امتیاز فروشنده",group:"تجارت و تأمین",icon:Activity,description:"کیفیت، امتیازها، شکایت‌ها و عملکرد فروشندگان"},
@@ -95,7 +97,8 @@ export default function AdminDashboard(){
   const [businessInviteLink,setBusinessInviteLink]=useState("");
   const [invitationRevision,setInvitationRevision]=useState(0);
   const [pendingCafeRequests,setPendingCafeRequests]=useState(()=>readCafeRequests().filter(x=>x.status==="pending").length);
-  useEffect(()=>{const sync=()=>{setNetwork(readDemoNetwork());setRevision(v=>v+1);setPendingCafeRequests(readCafeRequests().filter(x=>x.status==="pending").length);};window.addEventListener("storage",sync);window.addEventListener("rinna-demo-network-updated",sync);window.addEventListener(ONBOARDING_EVENT,sync);return()=>{window.removeEventListener("storage",sync);window.removeEventListener("rinna-demo-network-updated",sync);window.removeEventListener(ONBOARDING_EVENT,sync);};},[]);
+  const [pendingRoasteryRequests,setPendingRoasteryRequests]=useState(()=>{try{return (JSON.parse(localStorage.getItem("rinna-business-role-requests-v1")||"[]") as Array<{role?:string;status?:string}>).filter(x=>x.role==="roastery"&&x.status==="pending").length;}catch{return 0;}});
+  useEffect(()=>{const sync=()=>{setNetwork(readDemoNetwork());setRevision(v=>v+1);setPendingCafeRequests(readCafeRequests().filter(x=>x.status==="pending").length);try{setPendingRoasteryRequests((JSON.parse(localStorage.getItem("rinna-business-role-requests-v1")||"[]") as Array<{role?:string;status?:string}>).filter(x=>x.role==="roastery"&&x.status==="pending").length);}catch{setPendingRoasteryRequests(0);}};window.addEventListener("storage",sync);window.addEventListener("rinna-demo-network-updated",sync);window.addEventListener(ONBOARDING_EVENT,sync);window.addEventListener("rinna-business-request-updated",sync);return()=>{window.removeEventListener("storage",sync);window.removeEventListener("rinna-demo-network-updated",sync);window.removeEventListener(ONBOARDING_EVENT,sync);window.removeEventListener("rinna-business-request-updated",sync);};},[]);
   const commerce=useMemo(()=>readJson("rinna-wholesale-v1",{cart:[],favorites:[],orders:[],reviews:[]}),[revision]);
   const orders=Array.isArray(commerce.orders)?commerce.orders:[];
   const reviews=Array.isArray(commerce.reviews)?commerce.reviews:[];
@@ -156,7 +159,7 @@ export default function AdminDashboard(){
       <aside className="admin-sidebar">
         <div className="admin-brand"><span className="admin-brand-mark">R</span><div><b>RINNA CONTROL</b><small>مرکز فرماندهی پلتفرم</small></div></div>
         <div className="admin-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="جست‌وجوی قابلیت یا داده..."/></div>
-        <nav>{Object.entries(grouped).map(([group,items])=><section key={group}><small className="admin-nav-group">{group}</small>{items.filter(item=>!query||visibleModules.some(v=>v.id===item.id)).map(item=><button key={item.id} className={section===item.id?"active":""} onClick={()=>setSection(item.id)}><item.icon size={16}/><span>{item.label}</span>{item.id==="orders"&&orders.length>0&&<i>{fa(orders.length)}</i>}{item.id==="cafe-requests"&&pendingCafeRequests>0&&<i>{fa(pendingCafeRequests)}</i>}</button>)}</section>)}</nav>
+        <nav>{Object.entries(grouped).map(([group,items])=><section key={group}><small className="admin-nav-group">{group}</small>{items.filter(item=>!query||visibleModules.some(v=>v.id===item.id)).map(item=><button key={item.id} className={section===item.id?"active":""} onClick={()=>setSection(item.id)}><item.icon size={16}/><span>{item.label}</span>{item.id==="orders"&&orders.length>0&&<i>{fa(orders.length)}</i>}{item.id==="cafe-requests"&&pendingCafeRequests>0&&<i>{fa(pendingCafeRequests)}</i>}{item.id==="roastery-requests"&&pendingRoasteryRequests>0&&<i>{fa(pendingRoasteryRequests)}</i>}</button>)}</section>)}</nav>
         <div className="admin-sidebar-foot"><span className="admin-live-dot"/> محیط نمایشی / Local data</div>
       </aside>
       <main className="admin-main">
@@ -168,7 +171,7 @@ export default function AdminDashboard(){
           <section className="admin-panel admin-module-directory"><div className="admin-panel-head"><div><h3>کتابخانه قابلیت‌ها</h3><p>{fa(modules.length)} ابزار و بخش مدیریتی در {fa(Object.keys(grouped).length)} گروه</p></div><span className="admin-count-pill">{fa(modules.length)} MODULES</span></div><div className="admin-module-grid">{modules.filter(x=>x.id!=="overview").map(item=><button key={item.id} onClick={()=>setSection(item.id)}><item.icon size={17}/><span>{item.label}</span><ChevronLeft size={14}/></button>)}</div></section>
         </>:<>
           <div className="admin-module-banner"><div className="admin-module-icon"><selected.icon size={24}/></div><div><h2>{selected.label}</h2><p>{selected.description}</p></div><span>{fa(modules.length)} ابزار فعال در پنل</span></div>
-          {section==="cafe-requests"?<CafeAdminRequests/>:section==="business-onboarding"?<div className="admin-onboarding-layout">
+          {section==="cafe-requests"?<CafeAdminRequests/>:section==="roastery-requests"?<RoasteryAdminRequests/>:section==="business-onboarding"?<div className="admin-onboarding-layout">
             <section className="admin-panel admin-data-panel">
               <div className="admin-panel-head"><div><h3>کسب‌وکارهای ثبت‌شده</h3><p>{fa(network.sellers.length)} کسب‌وکار در شبکه فعلی</p></div><button className="admin-export-btn" onClick={()=>{setShowBusinessForm(v=>!v);setBusinessInviteLink("");}}><Building2 size={14}/>{showBusinessForm?"بستن فرم":"ثبت کسب‌وکار جدید"}</button></div>
               <div className="admin-table-wrap"><table><thead><tr><th>نام کسب‌وکار</th><th>نوع</th><th>شهر</th><th>مسئول</th><th>شماره تماس</th><th>وضعیت</th><th>دعوت مدیر</th><th>فضای کاری</th></tr></thead><tbody>{network.sellers.map((seller:any)=><tr key={seller.id}><td>{seller.name}</td><td>{seller.type==="corporate"?"کارخانه / شرکتی":"فروشنده محلی"}</td><td>{seller.city}</td><td>{seller.ownerName||"—"}</td><td>{seller.phone||"—"}</td><td><span className={seller.active?"admin-pill-ok":"admin-pill-muted"}>{seller.active?"فعال":"غیرفعال"}</span></td><td><button className="admin-row-action" onClick={()=>createBusinessInvite(seller)}>ساخت لینک دعوت</button></td><td><a className="admin-row-action" href={"/business/"+seller.id}>مشاهده پنل</a></td></tr>)}</tbody></table></div>

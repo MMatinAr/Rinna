@@ -42,6 +42,7 @@ Distributor operations and café workspace/POS implementations are being develop
 Requirements: Node.js compatible with Vite 6 and npm.
 
 ```bash
+cd frontend
 npm ci
 npm run dev
 ```
@@ -66,18 +67,24 @@ If `VITE_API_BASE_URL` is not set, the frontend uses the default above. The repo
 
 There is currently no test script defined in `package.json`.
 
+## Repository layout
+
+- `frontend/` — تمام کد و فایل‌های اجرایی فرانت‌اند (React، TypeScript، Vite، فایل‌های public و package manifests).
+- `backend/` — پیاده‌سازی و تنظیمات بک‌اند.
+- `docs/` — قراردادها و اسناد مشترک محصول و بک‌اند.
+
 ## Application entry points
 
-- `src/main.tsx` — React entry point and Redux provider.
-- `src/App.tsx` — top-level page selection.
-- `src/components/` — landing page and manufacturer UI components.
-- `src/services/cafeApi.ts` — marketplace, supplier and lead API definitions.
-- `src/services/manufacturerApi.ts` — manufacturer API definitions and data types.
-- `src/store/` — Redux store, hooks and UI state.
-- `src/data/` — demo/reference data.
+- `frontend/src/main.tsx` — React entry point and Redux provider.
+- `frontend/src/App.tsx` — top-level page selection.
+- `frontend/src/components/` — landing page and manufacturer UI components.
+- `frontend/src/services/cafeApi.ts` — marketplace, supplier and lead API definitions.
+- `frontend/src/services/manufacturerApi.ts` — manufacturer API definitions and data types.
+- `frontend/src/store/` — Redux store, hooks and UI state.
+- `frontend/src/data/` — demo/reference data.
 - `docs/manufacturer-api.md` — proposed manufacturer API contract.
 
-The current top-level route handling is minimal: `/manufacturer` renders the manufacturer workspace and other paths render the public landing page. A full application router is still needed as more workspaces become integrated.
+مسیرهای پنل‌ها در `frontend/src/App.tsx` تعریف شده‌اند. مدیریت محصولات، افزودنی‌ها و مواد اولیه کافه در فضای یکپارچه «مدیریت منو» قرار دارد.
 
 ## API and data boundaries
 

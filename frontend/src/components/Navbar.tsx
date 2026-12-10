@@ -31,13 +31,14 @@ export default function Navbar() {
     <header className={`navbar ${scrolled ? "navbar-scrolled" : ""}`}>
       <div className="container nav-inner">
         <a className="brand" href="/" aria-label="صفحه اصلی RINNA" onClick={closeMenu}>
-          <img className="brand-logo" src="/logo.png" alt="RINNA" />
+          <img className="brand-logo" src="/rinna-logo-primary.svg" alt="RINNA" />
         </a>
 
         <nav className={`nav-links ${open ? "nav-open" : ""}`} aria-label="ناوبری اصلی">
           {links.map(([label, id]) => (
             <a key={id} href={sectionHref(id)} onClick={closeMenu}>{label}</a>
           ))}
+          <a href="/roastery/login" onClick={closeMenu}>همکاری رستری‌ها</a>
           <a className="mobile-only nav-mobile-login" href="/login" onClick={closeMenu}>ورود به حساب کاربری</a>
           <a className="mobile-only nav-mobile-cta" href={sectionHref("contact")} onClick={closeMenu}>شروع همکاری <ArrowLeft size={15}/></a>
         </nav>

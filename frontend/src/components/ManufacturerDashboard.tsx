@@ -152,7 +152,7 @@ export default function ManufacturerDashboard() {
       active: draft.active,
     };
     const latest = readDemoNetwork();
-    const nextNetwork = { ...latest, products: editingProductId ? latest.products.map((p) => p.id === id ? nextProduct : p) : [nextProduct, ...latest.products], notifications: editingProductId ? (latest.notifications || []) : [...(latest.notifications || []), ...latest.distributors.filter(d=>d.active).map(d=>({id:"PRODUCT-NEW-"+Date.now()+"-"+d.id,distributorId:d.id,productId:id,productName:draft.name.trim(),oldPrice:0,newPrice:draft.basePrice,scope:"محصول جدید",createdAt:new Date().toISOString(),read:false,kind:"product"}))] };
+    const nextNetwork = { ...latest, products: editingProductId ? latest.products.map((p) => p.id === id ? nextProduct : p) : [nextProduct, ...latest.products], notifications: editingProductId ? (latest.notifications || []) : [...(latest.notifications || []), ...latest.distributors.filter(d=>d.active).map(d=>({id:"PRODUCT-NEW-"+Date.now()+"-"+d.id,distributorId:d.id,productId:id,productName:draft.name.trim(),oldPrice:0,newPrice:draft.basePrice,scope:"محصول جدید",createdAt:new Date().toISOString(),read:false,kind:"product" as const}))] };
     setNetwork(nextNetwork);
     writeDemoNetwork(nextNetwork);
     setShowAdd(false);
@@ -353,7 +353,7 @@ export default function ManufacturerDashboard() {
                 <RinnaSelect className="rinna-select-blue" ariaLabel="انتخاب محصول" value={regionalProductId} placeholder="انتخاب محصول" onChange={(id) => { setRegionalProductId(id); const p = network.products.find((x) => x.id === id); const selectedDistributor = network.distributors.find((x) => x.id === regionalDistributorId); const area = regionalArea || (selectedDistributor ? getDistributorAreas(selectedDistributor)[0] || "" : ""); setRegionalPriceDraft(formatMoney(p?.regionalPrices?.[regionalDistributorId + "::" + area] ?? p?.basePrice ?? "")); }} options={network.products.filter((p) => p.active).map((p) => ({ value: p.id, label: p.name }))} />
               </label>
               <label>محدوده تحویل
-                <RinnaSelect className="rinna-select-blue" ariaLabel="انتخاب محدوده تحویل" value={regionalArea} placeholder="انتخاب محدوده" onChange={(area) => { setRegionalArea(area); const p = network.products.find((x) => x.id === regionalProductId); setRegionalPriceDraft(String(p?.regionalPrices?.[regionalDistributorId + "::" + area] ?? p?.basePrice ?? "")); }} options={network.distributors.flatMap((d) => d.id === regionalDistributorId ? getDistributorAreas(d).map((area) => ({ value: area, label: area })) : [])} />
+                <RinnaSelect className="rinna-select-blue" ariaLabel="انتخاب محدوده تحویل" value={regionalArea} placeholder="انتخاب محدوده" onChange={(area) => { setRegionalArea(area); const p = network.products.find((x) => x.id === regionalProductId); setRegionalPriceDraft(String(p?.regionalPrices?.[regionalDistributorId + "::" + area] ?? p?.basePrice ?? "")); }} options={network.distributors.flatMap((d) => d.id === regionalDistributorId ? getDistributorAreas(d).map((area:string) => ({ value: area, label: area })) : [])} />
               </label>
               <label>قیمت این محدوده (تومان)<MoneyInput value={regionalPriceDraft} onChange={setRegionalPriceDraft} placeholder="قیمت نهایی منطقه" /></label>
               <button className="manufacturer-button primary full" onClick={saveRegionalPrice}>ثبت و اعلام قیمت منطقه‌ای</button>
