@@ -62,8 +62,16 @@ export function validateRecipe(state: RecipeStudioState, itemId: string, version
   if (!(version.outputQuantity > 0)) errors.push("مقدار خروجی رسپی باید بیشتر از صفر باشد.");
   if (!version.components.length) errors.push("حداقل یک جزء برای رسپی ثبت کنید.");
   for (const component of version.components) {
-    if (!state.catalog.some(item => item.id === component.itemId)) errors.push("یکی از مواد یا اجزای رسپی حذف شده است.");
+    const referenced = state.catalog.find(item => item.id === component.itemId);
+    if (!referenced) errors.push("یکی از مواد یا اجزای رسپی حذف شده است.");
     if (!(component.quantity > 0) || !Number.isFinite(component.quantity)) errors.push("مقدار هر جزء باید عددی مثبت باشد.");
+    if (referenced) {
+      const componentBase = unitToBase(component.quantity, component.unit).unit;
+      const childRecipe = state.recipes.find(recipe => recipe.itemId === component.itemId);
+      const childVersion = childRecipe?.versions.find(entry => entry.version === childRecipe.currentVersion);
+      const expectedBase = childVersion ? unitToBase(childVersion.outputQuantity, childVersion.outputUnit).unit : referenced.baseUnit;
+      if (componentBase !== expectedBase) errors.push("واحد مصرف «" + referenced.name + "» با واحد پایه یا خروجی رسپی آن سازگار نیست.");
+    }
   }
   if (hasRecipeCycle(state, itemId, version.components)) errors.push("این ترکیب باعث ایجاد چرخه در رسپی‌ها می‌شود.");
   return errors;
