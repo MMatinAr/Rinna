@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, BookOpen, Check, ChevronDown, CircleAlert, FlaskConical, Layers3, Plus, Search, Trash2 } from "lucide-react";
 import {
-  emptyRecipeStudio, explodeRecipe, RECIPE_STUDIO_STORAGE_KEY, unitToBase, validateRecipe,
+  emptyRecipeStudio, explodeRecipe, RECIPE_STUDIO_STORAGE_KEY, validateRecipe,
   type CatalogItem, type CatalogKind, type ComponentRole, type Recipe, type RecipeComponent, type RecipeStudioState, type RecipeVersion
 } from "../data/recipeModel";
 import "./RecipeStudio.css";
@@ -79,8 +79,12 @@ export default function RecipeStudio() {
   const createIngredientInline = () => {
     if (!newIngredient.trim()) { setMessage("نام ماده اولیه را وارد کنید."); return; }
     const item: CatalogItem = { id: uid(), name: newIngredient.trim(), kind: "ingredient", category: "مواد اولیه", baseUnit: unitBase(componentUnit) as CatalogItem["baseUnit"], active: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-    const next = { ...state, catalog: [item, ...state.catalog] };
-    persist(next); setNewIngredient(""); addComponent(item.id);
+    if (!selected || !version) return;
+    const component: RecipeComponent = { id: uid(), itemId: item.id, quantity: Number(componentAmount) || 1, unit: componentUnit, role: componentRole };
+    const next: RecipeStudioState = { ...state, catalog: [item, ...state.catalog], recipes: state.recipes.map(entry => entry.itemId === selected.id ? { ...entry, versions: entry.versions.map(v => v.version === version.version ? { ...v, components: [...v.components, component] } : v) } : entry) };
+    const errors = validateRecipe(next, selected.id, next.recipes.find(entry => entry.itemId === selected.id)!.versions.find(v => v.version === version.version)!);
+    if (errors.some(error => error.includes("چرخه"))) { setMessage("این ماده باعث ایجاد چرخه در رسپی می‌شود."); return; }
+    persist(next); setNewIngredient(""); setMessage("ماده اولیه ساخته و به رسپی اضافه شد.");
   };
   const updateRecipe = (patch: Partial<RecipeVersion>) => {
     if (!selected || !version) return;
@@ -109,7 +113,7 @@ export default function RecipeStudio() {
       <aside className="rs-catalog">
         <div className="rs-search"><Search size={16}/><input value={query} onChange={event => setQuery(event.target.value)} placeholder="جست‌وجوی کاتالوگ"/></div>
         <div className="rs-filters"><button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>همه</button>{(Object.keys(kindLabels) as CatalogKind[]).map(kind => <button key={kind} className={filter === kind ? "active" : ""} onClick={() => setFilter(kind)}>{kindLabels[kind]}</button>)}</div>
-        <div className="rs-catalog-list">{visible.map(item => <button key={item.id} className={selectedId === item.id ? "selected" : ""} onClick={() => { setSelectedId(item.id); setMessage(""); }}><span className="rs-item-icon"><Layers3 size={16}/></span><span><b>{item.name}</b><small>{kindLabels[item.kind]} · {item.category}</small></span><ChevronDown size={15}/></button>)}{visible.length === 0 && <p className="rs-empty">آیتمی پیدا نشد. از دکمه افزودن آیتم شروع کنید.</p>}</div>
+        <div className="rs-catalog-list">{visible.map(item => <button key={item.id} className={selectedId === item.id ? "selected" : ""} onClick={() => { setSelectedId(item.id); const found = state.recipes.find(entry => entry.itemId === item.id); const current = found?.versions.find(entry => entry.version === found.currentVersion); setOutputQuantity(String(current?.outputQuantity ?? 1)); setOutputUnit(current?.outputUnit ?? "pcs"); setNotes(current?.preparationNotes ?? ""); setMessage(""); }}><span className="rs-item-icon"><Layers3 size={16}/></span><span><b>{item.name}</b><small>{kindLabels[item.kind]} · {item.category}</small></span><ChevronDown size={15}/></button>)}{visible.length === 0 && <p className="rs-empty">آیتمی پیدا نشد. از دکمه افزودن آیتم شروع کنید.</p>}</div>
         <button className="rs-create" onClick={() => setShowCreate(v => !v)}><Plus size={16}/> افزودن آیتم جدید</button>
         {showCreate && <div className="rs-create-form"><input value={draftName} onChange={e => setDraftName(e.target.value)} placeholder="نام آیتم"/><input value={draftCategory} onChange={e => setDraftCategory(e.target.value)} placeholder="دسته‌بندی"/><div className="rs-choice">{(Object.keys(kindLabels) as CatalogKind[]).map(kind => <button key={kind} className={draftKind === kind ? "active" : ""} onClick={() => setDraftKind(kind)}>{kindLabels[kind]}</button>)}</div><div className="rs-choice">{(["g","ml","pcs"] as const).map(unit => <button key={unit} className={draftUnit === unit ? "active" : ""} onClick={() => setDraftUnit(unit)}>{moneylessUnitLabels[unit]}</button>)}</div><button className="rs-primary" onClick={createItem}>ثبت آیتم</button></div>}
       </aside>
