@@ -144,8 +144,11 @@ export function CafeMenuManagement({ items, setItems, addons, setAddons, invento
     const existing = new Set(items.map(item => item.id));
     const fresh = source.filter(item => !existing.has(item.id)).map(item => ({ ...item, ingredients: item.ingredients.map(entry => ({ ...entry })), addons: [], active: false }));
     if (!fresh.length) { toast("الگوهای این دسته قبلاً اضافه شده‌اند."); return; }
-    setItems(current => [...fresh, ...current]);
-    toast(number(fresh.length) + " الگوی پیش‌نویس اضافه شد؛ رسپی‌های مرجع را قبل از انتشار بررسی کنید.");
+    const linkedIngredients = onRecipeSave(fresh.flatMap(item => item.ingredients));
+    let ingredientIndex = 0;
+    const prepared = fresh.map(item => ({ ...item, ingredients: item.ingredients.map(() => linkedIngredients[ingredientIndex++]) }));
+    setItems(current => [...prepared, ...current]);
+    toast(number(prepared.length) + " الگوی پیش‌نویس اضافه شد و مواد رسپی‌ها به فهرست مواد اولیه متصل شدند؛ قبل از انتشار رسپی‌ها را بررسی کنید.");
   };
   const toggleSelected = (id: string) => setSelected(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
   const applyBulk = () => {
