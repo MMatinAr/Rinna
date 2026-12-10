@@ -1,8 +1,11 @@
-from django.contrib.auth import get_user_model
-from rest_framework import generics, permissions, status
+from django.conf import settings
+from django.contrib.auth import get_user_model, login
+from django.http import Http404
+from rest_framework import permissions, status, viewsets
+from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.views import APIView
-from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from .serializers import (
     ChangePasswordSerializer,
@@ -18,8 +21,6 @@ User = get_user_model()
 
 def build_token_payload(user) -> dict:
     """Access + refresh tokens paired with the profile, so the client needs one call."""
-    from rest_framework_simplejwt.tokens import RefreshToken
-
     refresh = RefreshToken.for_user(user)
     return {
         "access": str(refresh.access_token),
@@ -28,66 +29,129 @@ def build_token_payload(user) -> dict:
     }
 
 
-class LoginView(TokenObtainPairView):
-    """POST /auth/login/ — username or phone plus password."""
+class UserViewSet(viewsets.ModelViewSet):
+    """Accounts API: registration, token login and the current profile.
 
-    permission_classes = [permissions.AllowAny]
-    authentication_classes = []
-    serializer_class = LoginSerializer
+    CRUD on the collection is reserved for staff. Every other route is an
+    action on this viewset so the whole app shares one set of permissions and
+    URL names.
+    """
 
-    def post(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        return Response(build_token_payload(serializer.validated_data["user"]))
+    queryset = User.objects.all().order_by("id")
+    serializer_class = UserSerializer
+    lookup_field = "pk"
 
+    STAFF_ONLY_ACTIONS = {"list", "retrieve", "update", "partial_update", "destroy"}
+    PUBLIC_ACTIONS = {"create", "login", "refresh", "session_login"}
 
-class RegisterView(generics.CreateAPIView):
-    permission_classes = [permissions.AllowAny]
-    authentication_classes = []
-    serializer_class = RegisterSerializer
+    def get_permissions(self):
+        if self.action in self.PUBLIC_ACTIONS:
+            return [permissions.AllowAny()]
+        if self.action in self.STAFF_ONLY_ACTIONS:
+            return [permissions.IsAdminUser()]
+        return [permissions.IsAuthenticated()]
+
+    def get_serializer_class(self):
+        if self.action == "create":
+            return RegisterSerializer
+        if self.action == "login":
+            return LoginSerializer
+        if self.action == "refresh":
+            return TokenRefreshSerializer
+        if self.action == "logout":
+            return LogoutSerializer
+        if self.action == "change_password":
+            return ChangePasswordSerializer
+        if self.action in {"update", "partial_update"}:
+            return ProfileUpdateSerializer
+        return UserSerializer
 
     def create(self, request, *args, **kwargs):
+        """POST /auth/ (and /auth/register/) — register and sign in at once."""
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
         return Response(build_token_payload(user), status=status.HTTP_201_CREATED)
 
+    @action(detail=False, methods=["post"], url_path="login", url_name="login")
+    def login(self, request):
+        """POST /auth/login/ — username or phone plus password."""
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return Response(build_token_payload(serializer.validated_data["user"]))
 
-class LogoutView(APIView):
-    """POST /auth/logout/ — blacklists the supplied refresh token."""
+    @action(detail=False, methods=["post"], url_path="refresh", url_name="refresh")
+    def refresh(self, request):
+        """POST /auth/refresh/ — rotate the refresh token and mint an access token."""
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return Response(serializer.validated_data)
 
-    def post(self, request, *args, **kwargs):
-        serializer = LogoutSerializer(data=request.data)
+    @action(detail=False, methods=["post"], url_path="logout", url_name="logout")
+    def logout(self, request):
+        """POST /auth/logout/ — blacklists the supplied refresh token."""
+        serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response({"detail": "از حساب خود خارج شدید."}, status=status.HTTP_200_OK)
 
+    @action(
+        detail=False,
+        methods=["get", "put", "patch"],
+        url_path="me",
+        url_name="me",
+    )
+    def me(self, request):
+        """GET /auth/me/ for the profile, PUT/PATCH to edit it."""
+        if request.method in {"PUT", "PATCH"}:
+            serializer = ProfileUpdateSerializer(
+                request.user,
+                data=request.data,
+                partial=request.method == "PATCH",
+                context=self.get_serializer_context(),
+            )
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+        return Response(UserSerializer(request.user).data)
 
-class RefreshTokenView(TokenRefreshView):
-    pass
-
-
-class MeView(generics.RetrieveUpdateAPIView):
-    """GET /auth/me/ for the profile, PATCH to edit it."""
-
-    http_method_names = ["get", "patch", "put"]
-
-    def get_object(self):
-        return self.request.user
-
-    def get_serializer_class(self):
-        if self.request.method in {"PUT", "PATCH"}:
-            return ProfileUpdateSerializer
-        return UserSerializer
-
-
-class ChangePasswordView(APIView):
-    def post(self, request, *args, **kwargs):
-        serializer = ChangePasswordSerializer(
-            data=request.data, context={"request": request}
-        )
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="change-password",
+    )
+    def change_password(self, request):
+        """POST /auth/change-password/ — the current password is required."""
+        serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(
             {"detail": "گذرواژه با موفقیت تغییر کرد."}, status=status.HTTP_200_OK
+        )
+
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="session-login",
+    )
+    def session_login(self, request):
+        """POST /auth/session-login/ — development-only plain Django session.
+
+        Temporary helper for manual testing: it sets a session cookie the DRF
+        browsable API can reuse. Guarded by settings.DEV_SESSION_AUTH.
+        """
+        if not settings.DEV_SESSION_AUTH:
+            raise Http404
+
+        serializer = LoginSerializer(
+            data=request.data, context=self.get_serializer_context()
+        )
+        serializer.is_valid(raise_exception=True)
+        user = serializer.validated_data["user"]
+        login(request, user)
+        return Response(
+            {
+                "detail": "نشست توسعه ساخته شد.",
+                "user": UserSerializer(user).data,
+            },
+            status=status.HTTP_200_OK,
         )

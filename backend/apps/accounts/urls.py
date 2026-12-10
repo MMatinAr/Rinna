@@ -1,19 +1,17 @@
-from django.urls import path
+from django.urls import include, path
+from rest_framework.routers import SimpleRouter
 
-from .views import (
-    ChangePasswordView,
-    LoginView,
-    LogoutView,
-    MeView,
-    RefreshTokenView,
-    RegisterView,
-)
+from .views import UserViewSet
+
+router = SimpleRouter()
+router.register("auth", UserViewSet, basename="auth")
 
 urlpatterns = [
-    path("auth/login/", LoginView.as_view(), name="auth-login"),
-    path("auth/register/", RegisterView.as_view(), name="auth-register"),
-    path("auth/refresh/", RefreshTokenView.as_view(), name="auth-refresh"),
-    path("auth/logout/", LogoutView.as_view(), name="auth-logout"),
-    path("auth/me/", MeView.as_view(), name="auth-me"),
-    path("auth/change-password/", ChangePasswordView.as_view(), name="auth-change-password"),
+    # The router exposes create at /auth/; keep the existing client path too.
+    path(
+        "auth/register/",
+        UserViewSet.as_view({"post": "create"}),
+        name="auth-register",
+    ),
+    path("", include(router.urls)),
 ]

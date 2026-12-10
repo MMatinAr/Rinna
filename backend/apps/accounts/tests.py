@@ -77,3 +77,32 @@ class ProfileTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password("Br4nd-new-pass-19"))
+
+
+class DevSessionLoginTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="dev_tester", password="Dev-pass-2024", phone="09351234567"
+        )
+
+    def test_session_login_sets_cookie_and_authenticates_requests(self):
+        response = self.client.post(
+            reverse("auth-session-login"),
+            {"username": "dev_tester", "password": "Dev-pass-2024"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("sessionid", response.cookies)
+
+        profile = self.client.get(reverse("auth-me"))
+        self.assertEqual(profile.status_code, status.HTTP_200_OK)
+        self.assertEqual(profile.data["username"], "dev_tester")
+
+    def test_session_login_is_unavailable_when_disabled(self):
+        with self.settings(DEV_SESSION_AUTH=False):
+            response = self.client.post(
+                reverse("auth-session-login"),
+                {"username": "dev_tester", "password": "Dev-pass-2024"},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)

@@ -30,6 +30,10 @@ SECRET_KEY = env(
 
 DEBUG = env_bool("DJANGO_DEBUG", True)
 
+# Development-only plain Django session login (accounts.views.UserViewSet.
+# session_login). Delete this flag and that endpoint once the helper is dropped.
+DEV_SESSION_AUTH = env_bool("DEV_SESSION_AUTH", DEBUG)
+
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
 
 INSTALLED_APPS = [
@@ -125,10 +129,16 @@ CORS_ALLOWED_ORIGINS = env_list(
 )
 CORS_ALLOW_CREDENTIALS = True
 
+# Session auth only backs the development session helper and the browsable API;
+# production stays on JWT alone.
+AUTHENTICATION_CLASSES = ["rest_framework_simplejwt.authentication.JWTAuthentication"]
+if DEV_SESSION_AUTH:
+    AUTHENTICATION_CLASSES.append(
+        "rest_framework.authentication.SessionAuthentication"
+    )
+
 REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
-    ),
+    "DEFAULT_AUTHENTICATION_CLASSES": tuple(AUTHENTICATION_CLASSES),
     # Protected by default; public endpoints opt in with AllowAny.
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
