@@ -5,6 +5,7 @@ class Lead(models.Model):
     class Role(models.TextChoices):
         CAFE = "cafe", "Cafe"
         SUPPLIER = "supplier", "Supplier"
+        ROASTERY = "roastery", "Roastery"
 
     class Status(models.TextChoices):
         NEW = "new", "New"

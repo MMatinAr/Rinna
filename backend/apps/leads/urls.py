@@ -1,7 +1,7 @@
 from django.urls import path
 
-from .views import LeadCreateView
+from .views import LeadViewSet
 
 urlpatterns = [
-    path("leads/", LeadCreateView.as_view(), name="lead-create"),
+    path("leads/", LeadViewSet.as_view({"post": "create"}), name="lead-create"),
 ]

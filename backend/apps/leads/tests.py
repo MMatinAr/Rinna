@@ -52,3 +52,13 @@ class LeadCreateApiTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("role", response.json())
+
+    def test_roastery_role_is_accepted(self):
+        response = self.client.post(
+            self.url,
+            {"name": "رستری نمونه", "phone": "09121234567", "role": "roastery"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Lead.objects.get().role, Lead.Role.ROASTERY)

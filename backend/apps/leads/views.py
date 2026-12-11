@@ -1,11 +1,11 @@
-from rest_framework import generics, permissions, status
+from rest_framework import permissions, status, viewsets
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
 from .serializers import LeadCreateSerializer
 
 
-class LeadCreateView(generics.CreateAPIView):
+class LeadViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
     serializer_class = LeadCreateSerializer

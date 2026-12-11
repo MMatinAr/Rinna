@@ -1,11 +1,11 @@
 from django.db.models import Q
-from rest_framework import generics, permissions
+from rest_framework import permissions, viewsets
 
 from .models import Product, Supplier
 from .serializers import ProductSerializer, SupplierSerializer
 
 
-class PublicListView(generics.ListAPIView):
+class PublicModelViewSet(viewsets.ModelViewSet):
     """Public catalog endpoints return raw arrays, not paginated envelopes."""
 
     permission_classes = [permissions.AllowAny]
@@ -13,7 +13,7 @@ class PublicListView(generics.ListAPIView):
     pagination_class = None
 
 
-class ProductListView(PublicListView):
+class ProductViewSet(PublicModelViewSet):
     serializer_class = ProductSerializer
 
     def get_queryset(self):
@@ -33,7 +33,7 @@ class ProductListView(PublicListView):
         return queryset
 
 
-class SupplierListView(PublicListView):
+class SupplierViewSet(PublicModelViewSet):
     serializer_class = SupplierSerializer
 
     def get_queryset(self):
