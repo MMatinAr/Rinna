@@ -5,22 +5,26 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from .api_errors import run_service
 from .models import (
     Roastery,
     RoasteryEmployee,
     RoasteryProduct,
     RoasteryProductVariant,
+    RoasteryPurchaseOrder,
     RoasteryShippingMethod,
 )
 from .serializers import (
     RoasteryEmployeeCreateSerializer,
     RoasteryEmployeeSerializer,
+    RoasteryOrderStatusSerializer,
     RoasteryProductSerializer,
     RoasteryProductVariantSerializer,
+    RoasteryPurchaseOrderSerializer,
     RoasterySerializer,
     RoasteryShippingMethodSerializer,
 )
-from .services import archive_product
+from .services import advance_order_status, archive_product
 
 BLOCKED_MESSAGES = {
     Roastery.Status.REJECTED: (
@@ -171,3 +175,43 @@ class RoasteryShippingMethodViewSet(RoasteryAccessMixin, viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(roastery=self.membership.roastery)
+
+
+class RoasteryOrderViewSet(RoasteryAccessMixin, viewsets.ModelViewSet):
+    """Incoming orders; only the roastery manager may change their status."""
+
+    serializer_class = RoasteryPurchaseOrderSerializer
+
+    def get_queryset(self):
+        queryset = (
+            RoasteryPurchaseOrder.objects.filter(roastery=self.membership.roastery)
+            .select_related("roastery")
+            .prefetch_related("items")
+        )
+        status_value = self.request.query_params.get("status")
+        if status_value:
+            queryset = queryset.filter(order_status=status_value)
+        search = self.request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                Q(order_number__icontains=search)
+                | Q(recipient_name__icontains=search)
+                | Q(recipient_phone__icontains=search)
+            )
+        return queryset
+
+    def get_serializer_class(self):
+        if self.action == "set_status":
+            return RoasteryOrderStatusSerializer
+        return RoasteryPurchaseOrderSerializer
+
+    @action(detail=True, methods=["post"], url_path="status")
+    def set_status(self, request, pk=None):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        order = run_service(
+            advance_order_status,
+            order=self.get_object(),
+            new_status=serializer.validated_data["status"],
+        )
+        return Response(RoasteryPurchaseOrderSerializer(order).data)

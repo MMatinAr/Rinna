@@ -159,6 +159,9 @@ REST_FRAMEWORK = {
     ),
     "DEFAULT_THROTTLE_RATES": {
         "leads": env("LEADS_THROTTLE_RATE", "20/hour"),
+        "partnership-requests": env(
+            "PARTNERSHIP_REQUESTS_THROTTLE_RATE", "10/hour"
+        ),
     },
 }
 

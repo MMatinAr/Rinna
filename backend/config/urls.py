@@ -5,9 +5,14 @@ from django.urls import include, path
 
 # Each app is mounted at its own root prefix; there is no shared api/v1 prefix.
 urlpatterns = [
+    # The admin site's catch-all view would swallow these paths and redirect
+    # them to its login page, so the admin API has to be matched first.
+    path("admin/", include("apps.roasteries.admin_urls")),
     path("admin/", admin.site.urls),
     path("", include("apps.accounts.urls")),
     path("roastery/", include("apps.roasteries.urls")),
+    path("market/", include("apps.roasteries.public_urls")),
+    path("market/", include("apps.roasteries.buyer_urls")),
     path("", include("apps.marketplace.urls")),
     path("", include("apps.leads.urls")),
 ]

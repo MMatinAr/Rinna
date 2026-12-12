@@ -6,6 +6,8 @@ from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils import timezone
 
+from apps.accounts.models import Customer
+
 
 def validate_roast_date_not_in_future(value):
     if value > timezone.localdate():
@@ -248,3 +250,250 @@ class RoasteryShippingMethod(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+
+class RoasteryPartnershipRequest(models.Model):
+    """A roastery's application to join; no tenant exists until it is approved."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "در انتظار بررسی"
+        APPROVED = "approved", "تأییدشده"
+        REJECTED = "rejected", "ردشده"
+
+    roastery_name = models.CharField(max_length=180)
+    manager_full_name = models.CharField(max_length=150)
+    phone = models.CharField(max_length=20)
+    city = models.CharField(max_length=120)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PENDING
+    )
+    roastery = models.ForeignKey(
+        Roastery,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="partnership_requests",
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="reviewed_partnership_requests",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    decision_reason = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                # A decision always carries its reviewer, its time and, for an
+                # approval, the roastery it created.
+                condition=(
+                    models.Q(
+                        status="pending",
+                        roastery__isnull=True,
+                        reviewed_by__isnull=True,
+                        reviewed_at__isnull=True,
+                    )
+                    | models.Q(
+                        status="rejected",
+                        roastery__isnull=True,
+                        reviewed_by__isnull=False,
+                        reviewed_at__isnull=False,
+                    )
+                    | models.Q(
+                        status="approved",
+                        roastery__isnull=False,
+                        reviewed_by__isnull=False,
+                        reviewed_at__isnull=False,
+                    )
+                ),
+                name="chk_partnership_request_decision_state",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["status", "created_at"],
+                name="idx_partnership_status_created",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.roastery_name} — {self.get_status_display()}"
+
+
+class RoasteryCart(models.Model):
+    """One active cart per roastery and buyer; the cafe buyer is added with the cafe section."""
+
+    class Status(models.TextChoices):
+        ACTIVE = "active", "فعال"
+        CONVERTED = "converted", "تبدیل‌شده به سفارش"
+        ABANDONED = "abandoned", "رهاشده"
+
+    roastery = models.ForeignKey(
+        Roastery, on_delete=models.PROTECT, related_name="carts"
+    )
+    customer = models.ForeignKey(
+        Customer, on_delete=models.PROTECT, related_name="roastery_carts"
+    )
+    created_by_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="created_roastery_carts",
+    )
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.ACTIVE
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["roastery", "customer"],
+                condition=models.Q(status="active"),
+                name="uq_active_cart_per_roastery_customer",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"سبد {self.roastery} — {self.customer}"
+
+
+class RoasteryCartItem(models.Model):
+    cart = models.ForeignKey(
+        RoasteryCart, on_delete=models.CASCADE, related_name="items"
+    )
+    roastery_product_variant = models.ForeignKey(
+        RoasteryProductVariant, on_delete=models.PROTECT, related_name="cart_items"
+    )
+    quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    # The price when the item was added; the order re-validates it at checkout.
+    unit_price = models.DecimalField(max_digits=14, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cart", "roastery_product_variant"],
+                name="uq_roastery_cart_variant",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="chk_roastery_cart_item_quantity_positive",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(unit_price__gte=0),
+                name="chk_roastery_cart_item_price_nonnegative",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.roastery_product_variant} × {self.quantity}"
+
+
+class RoasteryPurchaseOrder(models.Model):
+    class Status(models.TextChoices):
+        REGISTERED = "registered", "ثبت‌شده"
+        PROCESSING = "processing", "در حال آماده‌سازی"
+        SHIPPED = "shipped", "ارسال‌شده"
+        DELIVERED = "delivered", "تحویل‌شده"
+        CANCELLED = "cancelled", "لغوشده"
+
+    roastery = models.ForeignKey(
+        Roastery, on_delete=models.PROTECT, related_name="purchase_orders"
+    )
+    customer = models.ForeignKey(
+        Customer, on_delete=models.PROTECT, related_name="roastery_purchase_orders"
+    )
+    created_by_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="created_roastery_purchase_orders",
+    )
+    order_number = models.CharField(max_length=60)
+    shipping_method = models.ForeignKey(
+        RoasteryShippingMethod, on_delete=models.PROTECT, related_name="purchase_orders"
+    )
+    shipping_method_name = models.CharField(max_length=120, blank=True)
+    shipping_cost = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    recipient_name = models.CharField(max_length=180, blank=True)
+    recipient_phone = models.CharField(max_length=32, blank=True)
+    province = models.CharField(max_length=120)
+    city = models.CharField(max_length=120)
+    postal_code = models.CharField(max_length=20, blank=True)
+    delivery_address = models.TextField()
+    order_status = models.CharField(
+        max_length=40, choices=Status.choices, default=Status.REGISTERED
+    )
+    # Left free on purpose: the payment rules are not decided yet.
+    payment_status = models.CharField(max_length=40, blank=True)
+    payment_method = models.CharField(max_length=40, blank=True)
+    subtotal = models.DecimalField(max_digits=14, decimal_places=2)
+    total_price = models.DecimalField(max_digits=14, decimal_places=2)
+    notes = models.TextField(blank=True)
+    inventory_deducted_at = models.DateTimeField(null=True, blank=True)
+    inventory_returned_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["roastery", "order_number"],
+                name="uq_roastery_order_number",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(shipping_cost__gte=0)
+                    & models.Q(subtotal__gte=0)
+                    & models.Q(total_price__gte=0)
+                ),
+                name="chk_roastery_order_amounts_nonnegative",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.order_number} — {self.roastery}"
+
+
+class RoasteryPurchaseOrderItem(models.Model):
+    order = models.ForeignKey(
+        RoasteryPurchaseOrder, on_delete=models.CASCADE, related_name="items"
+    )
+    roastery_product_variant = models.ForeignKey(
+        RoasteryProductVariant, on_delete=models.PROTECT, related_name="order_items"
+    )
+    product_name = models.CharField(max_length=180)
+    package_size = models.CharField(max_length=80)
+    unit_price = models.DecimalField(max_digits=14, decimal_places=2)
+    quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    total_price = models.DecimalField(max_digits=14, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="chk_roastery_order_item_quantity_positive",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(unit_price__gte=0) & models.Q(total_price__gte=0),
+                name="chk_roastery_order_item_amounts_nonnegative",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.product_name} — {self.package_size} × {self.quantity}"
