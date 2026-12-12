@@ -1,8 +1,15 @@
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.utils import timezone
+
+
+def validate_roast_date_not_in_future(value):
+    if value > timezone.localdate():
+        raise ValidationError("تاریخ رست نمی‌تواند بعد از امروز باشد.")
 
 
 class Roastery(models.Model):
@@ -94,7 +101,11 @@ class RoasteryProduct(models.Model):
     product_code = models.CharField(max_length=80, null=True, blank=True)
     coffee_type = models.CharField(max_length=100, blank=True)
     roast_level = models.CharField(max_length=20, choices=RoastLevel.choices, blank=True)
-    roasted_at = models.DateField(null=True, blank=True)
+    roasted_at = models.DateField(
+        null=True,
+        blank=True,
+        validators=[validate_roast_date_not_in_future],
+    )
     description = models.TextField(blank=True)
     publication_status = models.CharField(
         max_length=20,

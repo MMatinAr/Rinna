@@ -1,3 +1,4 @@
+from datetime import timedelta
 from io import BytesIO
 
 from django.contrib.auth import get_user_model
@@ -6,6 +7,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
 from django.urls import reverse
+from django.utils import timezone
 from PIL import Image
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -170,6 +172,41 @@ class ProductTests(RoasteryApiTestCase):
             RoasteryProductVariant.objects.get(pk=variant_response.data["id"]).stock_quantity,
             12,
         )
+
+    def test_future_roast_date_is_rejected(self):
+        self.authenticate(self.owner)
+
+        response = self.client.post(
+            reverse("roastery-product-list"),
+            {
+                "name": "بلند فردا",
+                "roasted_at": (timezone.localdate() + timedelta(days=1)).isoformat(),
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("roasted_at", response.data)
+
+    def test_today_and_past_roast_dates_are_accepted(self):
+        self.authenticate(self.owner)
+
+        today_response = self.client.post(
+            reverse("roastery-product-list"),
+            {"name": "بلند امروز", "roasted_at": timezone.localdate().isoformat()},
+            format="json",
+        )
+        past_response = self.client.post(
+            reverse("roastery-product-list"),
+            {
+                "name": "بلند دیروز",
+                "roasted_at": (timezone.localdate() - timedelta(days=1)).isoformat(),
+            },
+            format="json",
+        )
+
+        self.assertEqual(today_response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(past_response.status_code, status.HTTP_201_CREATED)
 
     def test_pending_roastery_cannot_publish(self):
         self.roastery.status = Roastery.Status.PENDING
