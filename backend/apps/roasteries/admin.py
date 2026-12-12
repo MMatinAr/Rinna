@@ -83,8 +83,8 @@ class RoasteryProductVariantAdmin(admin.ModelAdmin):
 
 @admin.register(RoasteryShippingMethod)
 class RoasteryShippingMethodAdmin(admin.ModelAdmin):
-    list_display = ["name", "roastery", "shipping_cost", "is_active"]
-    list_filter = ["is_active", "roastery"]
+    list_display = ["name", "roastery", "method_type", "shipping_cost", "is_active"]
+    list_filter = ["method_type", "is_active", "roastery"]
     search_fields = ["name", "roastery__name"]
     readonly_fields = ["created_at", "updated_at"]
 

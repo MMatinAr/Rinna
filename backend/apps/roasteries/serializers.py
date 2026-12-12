@@ -189,11 +189,16 @@ class RoasteryProductSerializer(serializers.ModelSerializer):
 
 
 class RoasteryShippingMethodSerializer(serializers.ModelSerializer):
+    method_type = serializers.ChoiceField(
+        choices=RoasteryShippingMethod.MethodType.choices
+    )
+
     class Meta:
         model = RoasteryShippingMethod
         fields = [
             "id",
             "name",
+            "method_type",
             "description",
             "shipping_cost",
             "estimated_delivery",
@@ -239,6 +244,19 @@ class PublicRoasteryProductSerializer(serializers.ModelSerializer):
             "image",
             "roastery",
             "variants",
+        ]
+
+
+class PublicRoasteryShippingMethodSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = RoasteryShippingMethod
+        fields = [
+            "id",
+            "name",
+            "method_type",
+            "description",
+            "shipping_cost",
+            "estimated_delivery",
         ]
 
 
@@ -403,6 +421,7 @@ class RoasteryPurchaseOrderSerializer(serializers.ModelSerializer):
             "payment_method",
             "shipping_method",
             "shipping_method_name",
+            "shipping_method_type",
             "shipping_cost",
             "recipient_name",
             "recipient_phone",

@@ -280,6 +280,7 @@ def place_order(
         created_by_user=user,
         shipping_method=method,
         shipping_method_name=method.name,
+        shipping_method_type=method.method_type,
         shipping_cost=method.shipping_cost,
         subtotal=subtotal,
         total_price=subtotal + method.shipping_cost,

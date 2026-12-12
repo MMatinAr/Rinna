@@ -522,7 +522,12 @@ class ShippingMethodTests(RoasteryApiTestCase):
 
         create_response = self.client.post(
             reverse("roastery-shipping-method-list"),
-            {"name": "پیک شهری", "shipping_cost": "45000.00", "estimated_delivery": "همان روز"},
+            {
+                "name": "پیک شهری",
+                "method_type": "courier",
+                "shipping_cost": "45000.00",
+                "estimated_delivery": "همان روز",
+            },
             format="json",
         )
         method_id = create_response.data["id"]
@@ -541,12 +546,62 @@ class ShippingMethodTests(RoasteryApiTestCase):
 
         response = self.client.post(
             reverse("roastery-shipping-method-list"),
-            {"name": "پست", "shipping_cost": "-1000.00"},
+            {"name": "پست", "method_type": "post", "shipping_cost": "-1000.00"},
             format="json",
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("shipping_cost", response.data)
+
+    def test_owner_creates_methods_with_a_type(self):
+        self.authenticate(self.owner)
+
+        for method_type, name in (("courier", "پیک شهری"), ("post", "ارسال با پست")):
+            with self.subTest(method_type=method_type):
+                response = self.client.post(
+                    reverse("roastery-shipping-method-list"),
+                    {"name": name, "method_type": method_type, "shipping_cost": "65000.00"},
+                    format="json",
+                )
+
+                self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+                self.assertEqual(response.data["method_type"], method_type)
+        self.assertEqual(
+            RoasteryShippingMethod.objects.filter(
+                roastery=self.roastery, method_type="post"
+            ).count(),
+            1,
+        )
+
+    def test_method_type_is_required_and_must_be_known(self):
+        self.authenticate(self.owner)
+
+        missing = self.client.post(
+            reverse("roastery-shipping-method-list"),
+            {"name": "پیک شهری"},
+            format="json",
+        )
+        responses = {
+            "drone": self.client.post(
+                reverse("roastery-shipping-method-list"),
+                {"name": "پیک شهری", "method_type": "drone"},
+                format="json",
+            ),
+            # In-person purchase is not part of the product yet.
+            "pickup": self.client.post(
+                reverse("roastery-shipping-method-list"),
+                {"name": "خرید حضوری", "method_type": "pickup"},
+                format="json",
+            ),
+        }
+
+        self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("method_type", missing.data)
+        for method_type, response in responses.items():
+            with self.subTest(method_type=method_type):
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("method_type", response.data)
+        self.assertFalse(RoasteryShippingMethod.objects.exists())
 
 
 class PublicCatalogTests(RoasteryApiTestCase):
@@ -705,6 +760,97 @@ class PublicCatalogTests(RoasteryApiTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("roastery", response.data)
+
+
+class PublicShippingMethodTests(RoasteryApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.courier = RoasteryShippingMethod.objects.create(
+            roastery=self.roastery,
+            name="پیک شهری",
+            method_type=RoasteryShippingMethod.MethodType.COURIER,
+            shipping_cost="45000.00",
+            estimated_delivery="همان روز",
+        )
+        self.post = RoasteryShippingMethod.objects.create(
+            roastery=self.roastery,
+            name="ارسال با پست",
+            method_type=RoasteryShippingMethod.MethodType.POST,
+            description="پست پیشتاز",
+            shipping_cost="30000.00",
+        )
+        RoasteryShippingMethod.objects.create(
+            roastery=self.roastery, name="روش غیرفعال", is_active=False
+        )
+
+    def list_methods(self, **params):
+        return self.client.get(
+            reverse("market-roastery-shipping-method-list"), params
+        )
+
+    def test_anonymous_buyer_sees_active_methods_with_their_type(self):
+        response = self.list_methods(roastery_slug="sample-roastery")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 2)
+        methods = {item["name"]: item for item in response.data["results"]}
+        self.assertEqual(set(methods), {"پیک شهری", "ارسال با پست"})
+        self.assertEqual(
+            methods["پیک شهری"],
+            {
+                "id": self.courier.id,
+                "name": "پیک شهری",
+                "method_type": "courier",
+                "description": "",
+                "shipping_cost": "45000.00",
+                "estimated_delivery": "همان روز",
+            },
+        )
+        self.assertEqual(methods["ارسال با پست"]["method_type"], "post")
+        self.assertEqual(methods["ارسال با پست"]["description"], "پست پیشتاز")
+
+    def test_methods_are_listed_by_roastery_id(self):
+        response = self.list_methods(roastery=self.roastery.id)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            {item["id"] for item in response.data["results"]},
+            {self.courier.id, self.post.id},
+        )
+
+    def test_methods_of_other_roasteries_are_hidden(self):
+        other_owner = User.objects.create_user(
+            username="other_owner", password="Other-pass-2026"
+        )
+        other = Roastery.objects.create(
+            owner=other_owner,
+            name="رستری دیگر",
+            slug="other-roastery",
+            status=Roastery.Status.ACTIVE,
+        )
+        RoasteryShippingMethod.objects.create(roastery=other, name="پست رستری دیگر")
+
+        response = self.list_methods(roastery_slug="sample-roastery")
+
+        self.assertEqual(response.data["count"], 2)
+
+    def test_methods_of_unapproved_roasteries_are_hidden(self):
+        self.roastery.status = Roastery.Status.SUSPENDED
+        self.roastery.save(update_fields=["status"])
+
+        response = self.list_methods(roastery_slug="sample-roastery")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 0)
+
+    def test_missing_or_non_numeric_roastery_filter_is_rejected(self):
+        missing = self.list_methods()
+        non_numeric = self.list_methods(roastery="abc")
+
+        self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("roastery", missing.data)
+        self.assertEqual(non_numeric.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("roastery", non_numeric.data)
 
 
 class PartnershipRequestSubmissionTests(RoasteryApiTestCase):
@@ -1035,6 +1181,7 @@ class RoasteryCommerceTestCase(APITestCase):
         self.shipping_method = RoasteryShippingMethod.objects.create(
             roastery=self.roastery,
             name="پیک شهری",
+            method_type=RoasteryShippingMethod.MethodType.COURIER,
             shipping_cost=Decimal("45000.00"),
         )
         self.cart = add_to_cart(user=self.buyer, roastery_product_variant=self.variant, quantity=2)
@@ -1064,6 +1211,7 @@ class RoasteryCommerceTestCase(APITestCase):
         method = RoasteryShippingMethod.objects.create(
             roastery=roastery,
             name="پست پیشتاز",
+            method_type=RoasteryShippingMethod.MethodType.POST,
             shipping_cost=Decimal("30000.00"),
         )
         return roastery, variant, method
@@ -1265,6 +1413,8 @@ class CheckoutTests(RoasteryCommerceTestCase):
         self.assertEqual(order.notes, "در ساعات اداری")
         self.assertEqual(order.shipping_method, self.shipping_method)
         self.assertEqual(order.shipping_method_name, "پیک شهری")
+        self.assertEqual(order.shipping_method_type, "courier")
+        self.assertEqual(response.data["shipping_method_type"], "courier")
         self.assertEqual(order.shipping_cost, Decimal("45000.00"))
         self.assertEqual(order.subtotal, Decimal("1280000.00"))
         self.assertEqual(order.total_price, Decimal("1325000.00"))
@@ -1300,6 +1450,19 @@ class CheckoutTests(RoasteryCommerceTestCase):
         self.assertEqual(order.shipping_method_name, "پیک ویژه")
         self.assertEqual(order.shipping_cost, Decimal("60000.00"))
         self.assertEqual(order.items.get().unit_price, Decimal("700000.00"))
+
+    def test_order_keeps_its_shipping_type_when_the_method_changes(self):
+        response = self.checkout()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        order = RoasteryPurchaseOrder.objects.get()
+        self.assertEqual(order.shipping_method_type, "courier")
+
+        self.shipping_method.method_type = RoasteryShippingMethod.MethodType.POST
+        self.shipping_method.save(update_fields=["method_type"])
+
+        order.refresh_from_db()
+        self.assertEqual(order.shipping_method_type, "courier")
 
     def test_checkout_rejects_stock_that_dropped_below_the_cart(self):
         self.variant.stock_quantity = 1

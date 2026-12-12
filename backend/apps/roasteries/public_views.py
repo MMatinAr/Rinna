@@ -3,8 +3,10 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
+from .models import Roastery, RoasteryShippingMethod
 from .serializers import (
     PublicRoasteryProductSerializer,
+    PublicRoasteryShippingMethodSerializer,
     RoasteryPartnershipRequestCreateSerializer,
 )
 from .services import buyer_visible_products
@@ -39,6 +41,31 @@ class PublicRoasteryProductViewSet(viewsets.ReadOnlyModelViewSet):
         if roastery_slug:
             queryset = queryset.filter(roastery__slug=roastery_slug)
 
+        return queryset
+
+
+class PublicRoasteryShippingMethodViewSet(viewsets.ReadOnlyModelViewSet):
+    """Active shipping methods of one active roastery, for the buyer's checkout."""
+
+    serializer_class = PublicRoasteryShippingMethodSerializer
+    permission_classes = [permissions.AllowAny]
+
+    def get_queryset(self):
+        params = self.request.query_params
+        roastery = params.get("roastery")
+        roastery_slug = params.get("roastery_slug")
+        if not roastery and not roastery_slug:
+            raise ValidationError({"roastery": "شناسه یا نامک رستری را مشخص کنید."})
+
+        queryset = RoasteryShippingMethod.objects.filter(
+            is_active=True, roastery__status=Roastery.Status.ACTIVE
+        )
+        if roastery:
+            if not roastery.isdigit():
+                raise ValidationError({"roastery": "شناسهٔ رستری باید عدد باشد."})
+            queryset = queryset.filter(roastery_id=roastery)
+        if roastery_slug:
+            queryset = queryset.filter(roastery__slug=roastery_slug)
         return queryset
 
 

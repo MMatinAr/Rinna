@@ -223,10 +223,17 @@ def to_base_unit(quantity, unit):
 
 
 class RoasteryShippingMethod(models.Model):
+    class MethodType(models.TextChoices):
+        COURIER = "courier", "پیک"
+        POST = "post", "پست"
+
     roastery = models.ForeignKey(
         Roastery, on_delete=models.PROTECT, related_name="shipping_methods"
     )
     name = models.CharField(max_length=120)
+    method_type = models.CharField(
+        max_length=20, choices=MethodType.choices, default=MethodType.COURIER
+    )
     description = models.TextField(blank=True)
     shipping_cost = models.DecimalField(
         max_digits=14,
@@ -422,6 +429,9 @@ class RoasteryPurchaseOrder(models.Model):
         RoasteryShippingMethod, on_delete=models.PROTECT, related_name="purchase_orders"
     )
     shipping_method_name = models.CharField(max_length=120, blank=True)
+    shipping_method_type = models.CharField(
+        max_length=20, choices=RoasteryShippingMethod.MethodType.choices, blank=True
+    )
     shipping_cost = models.DecimalField(
         max_digits=14,
         decimal_places=2,
