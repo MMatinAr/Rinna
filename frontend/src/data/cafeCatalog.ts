@@ -10,6 +10,7 @@ export type CafeMenuItem = {
   recipeSourceSheet?: string;
   profitMultiplier?: number;
   unit?: string;
+  companionPriceModelVersion?: number;
 };
 
 const categorySeeds = [
