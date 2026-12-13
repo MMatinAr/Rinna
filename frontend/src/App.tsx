@@ -14,6 +14,7 @@ import AdminDashboard from "./components/AdminDashboard";
 import BusinessDashboard from "./components/BusinessDashboard";
 import CafeWorkspace from "./components/CafeWorkspace";
 import CafePortal from "./components/CafePortal";
+import PublicCafeMenu from "./components/PublicCafeMenu";
 import InvitationLanding from "./components/InvitationLanding";
 import ProductDetail from "./components/ProductDetail";
 import WholesaleMarketplace from "./components/WholesaleMarketplace";
@@ -32,6 +33,7 @@ export default function App() {
   if (path === "/roastery/login") return <RoasteryAuthPage />;
   if (path === "/roastery" || path.startsWith("/roastery/")) return <RoasteryDashboard />;
   if (path === "/admin" || path.startsWith("/admin/")) return <AdminDashboard />;
+  if (path.startsWith("/menu/")) return <PublicCafeMenu />;
   if (path === "/cafe" || path.startsWith("/cafe/")) return <CafeWorkspace />;
   if (path.startsWith("/invite/")) return <InvitationLanding />;
   if (path.startsWith("/business/")) return <BusinessDashboard />;
@@ -40,7 +42,7 @@ export default function App() {
   if (path.startsWith("/products/")) return <ProductDetail />;
   if (path.startsWith("/sellers/")) return <SellerStore />;
   const pathSegments = path.split("/").filter(Boolean);
-  const reservedCafeRouteRoots = ["admin","cafe","invite","business","manufacturer","distributor","products","sellers","marketplace","coffeeMarket","roastery","verify-otp","cart","checkout","orders","login","register","contact","about","privacy","terms","support"];
+  const reservedCafeRouteRoots = ["admin","cafe","menu","invite","business","manufacturer","distributor","products","sellers","marketplace","coffeeMarket","roastery","verify-otp","cart","checkout","orders","login","register","contact","about","privacy","terms","support"];
   if (pathSegments.length === 2 && !reservedCafeRouteRoots.includes(pathSegments[0])) return <CafePortal />;
   if (["/marketplace", "/cart", "/checkout", "/orders"].includes(path) || path.startsWith("/orders/")) return <WholesaleMarketplace />;
   if (path === "/login") return <AccountPage mode="login" />;
