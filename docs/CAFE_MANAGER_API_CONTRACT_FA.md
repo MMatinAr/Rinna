@@ -1,0 +1,504 @@
+# قرارداد کامل API پنل مدیر کافه RINNA
+
+**نسخه:** 1.0  
+**مخاطب:** توسعه‌دهنده بک‌اند  
+**وضعیت:** قرارداد پیشنهادی برای تکمیل پنل مدیر کافه؛ موارد «موجود» از کد فعلی شاخه backend استخراج شده‌اند و موارد «نیازمند پیاده‌سازی» هنوز در بک‌اند فعلی وجود ندارند.
+
+> نکته مهم: بک‌اند فعلی هنوز API عملیاتی منو، رسپی، انبار، خرید، فروش، گزارش و تنظیمات پنل مدیر کافه را ندارد. مسیرهای این سند برای این ماژول‌ها قرارداد تحویل هستند، نه ادعای وجود endpoint پیاده‌سازی‌شده.
+
+---
+
+## 1. اصول عمومی و قرارداد مشترک
+
+### 1.1 پیشوند و شناسایی کافه
+
+مسیر استاندارد جدید:
+
+`/api/v1/cafes/{cafeSlug}/...`
+
+- `cafeSlug` فقط برای پیدا کردن tenant در URL است؛ مجوز از عضویت احراز‌شده کاربر استخراج شود.
+- هر Query و Mutation باید به همان کافه محدود باشد.
+- شناسه tenant از body یا query string پذیرفته نشود.
+- کاربر عضو کافه دیگر نباید با تغییر slug به اطلاعات آن دسترسی پیدا کند.
+- مسیرهای فعلی `/cafe/{slug}/...` تا زمان مهاجرت فرانت‌اند حفظ شوند و سپس deprecated شوند.
+- تمام updateهای جزئی با `PATCH` انجام شوند. `PUT` در API این محصول پشتیبانی نشود.
+
+### 1.2 احراز هویت و مجوزها
+
+- تمام مسیرهای پنل مدیر نیازمند Access Token معتبر هستند.
+- مدیر کافه: دسترسی مدیریتی به منو، رسپی، مواد، خرید، کارکنان، میزها، گزارش و تنظیمات.
+- حسابدار: دسترسی مالی و گزارش/موجودی طبق Permission؛ بدون ویرایش منو و رسپی.
+- صندوق‌دار: فروش، فاکتور، پرداخت و شیفت؛ بدون مشاهده بهای خرید و رسپی.
+- نقش و مجوز از عضویت سمت سرور خوانده شود؛ نقش داخل URL یا LocalStorage قابل اعتماد نیست.
+- پاسخ‌های خطا ساختار ثابت داشته باشند:
+  `{ "code": "VALIDATION_ERROR", "detail": "...", "fields": {} }`
+- فهرست‌ها صفحه‌بندی استاندارد داشته باشند: `count, next, previous, results`.
+- تاریخ‌ها ISO-8601 با timezone کافه باشند. بازه گزارش‌ها نیمه‌باز `[from,to)` باشد.
+- مبلغ‌های نمایشی به تومان و به‌صورت عدد صحیح ذخیره/ارسال شوند؛ مقادیر محاسباتی واحد و بهای میانگین می‌توانند Decimal با دقت مشخص باشند.
+- مقادیر محاسباتی قیمت، تخفیف، موجودی و بهای رسپی باید در سرور دوباره محاسبه شوند؛ مقدار ارسالی فرانت‌اند مرجع مالی نیست.
+
+### 1.3 هم‌زمانی و ثبت عملیات
+
+- هر عملیات حساس مالی/انبار باید transaction دیتابیس داشته باشد.
+- برای پرداخت، ثبت رسید خرید، checkout، refund و close-shift هدر `Idempotency-Key` الزامی باشد.
+- اسناد قطعی حذف نشوند؛ اصلاح با سند معکوس یا رویداد اصلاحی انجام شود.
+- تغییر قیمت یا رسپی نباید فاکتورهای قدیمی را تغییر دهد.
+- همه عملیات تغییر نقش، تغییر قیمت، انتشار رسپی، خرید، اصلاح موجودی، پرداخت، ابطال و مرجوعی Audit شوند.
+
+---
+
+## 2. نقشه وضعیت API فعلی بک‌اند
+
+این مسیرها در شاخه فعلی `backend` وجود دارند. مسیرهای فعلی هنوز پیشوند `/api/v1` ندارند.
+
+### 2.1 حساب و احراز هویت — موجود
+
+| متد | مسیر فعلی | کاربرد |
+|---|---|---|
+| POST | `/auth/` | ثبت‌نام کاربر و دریافت توکن |
+| POST | `/auth/register/` | alias ثبت‌نام |
+| POST | `/auth/login/` | ورود با نام کاربری/تلفن و رمز |
+| POST | `/auth/refresh/` | تمدید Access Token |
+| POST | `/auth/logout/` | ابطال Refresh Token |
+| GET | `/auth/me/` | پروفایل کاربر جاری |
+| PATCH | `/auth/me/` | ویرایش جزئی پروفایل |
+| POST | `/auth/change-password/` | تغییر رمز با رمز فعلی |
+
+### 2.2 پروفایل کافه — موجود
+
+| متد | مسیر فعلی | مجوز |
+|---|---|---|
+| GET | `/cafe/{slug}/me/` | عضو فعال کافه |
+| PATCH | `/cafe/{slug}/me/` | فقط مدیر کافه |
+
+فیلدهای فعلی کافه: `name, description, logo, brand_color, slug, address_text, city, is_active`. فعال/غیرفعال‌کردن کافه در اختیار مدیر سامانه است و مدیر کافه نباید بتواند `is_active` را تغییر دهد.
+
+### 2.3 کارکنان — موجود، اما ناقص نسبت به فرانت‌اند
+
+| متد | مسیر فعلی | مجوز |
+|---|---|---|
+| GET | `/cafe/{slug}/employees/` | عضو کافه |
+| POST | `/cafe/{slug}/employees/` | فقط مدیر |
+| GET | `/cafe/{slug}/employees/{employeeId}/` | عضو کافه |
+| PATCH | `/cafe/{slug}/employees/{employeeId}/` | فقط مدیر |
+| DELETE | `/cafe/{slug}/employees/{employeeId}/` | فقط مدیر |
+
+**محدودیت‌های فعلی:**
+- POST فقط یک username از قبل موجود را به کافه متصل می‌کند؛ حساب جدید یا دعوت‌نامه ایجاد نمی‌کند.
+- نقش‌های مدل فعلی `manager, cashier, employee` هستند و نقش `accountant` وجود ندارد؛ این با فرانت‌اند که `accountant/cashier` می‌خواهد ناسازگار است.
+- حذف عضو در کد فعلی حذف واقعی Membership است؛ برای تاریخچه بهتر است به غیرفعال‌سازی/لغو دسترسی تبدیل شود.
+- ساخت حساب و ارسال credential باید از API امن دعوت/فعال‌سازی انجام شود، نه رمز ثابت یا رمز خام در پاسخ.
+
+### 2.4 میزها — موجود
+
+| متد | مسیر فعلی | مجوز |
+|---|---|---|
+| GET | `/cafe/{slug}/tables/` | عضو کافه |
+| POST | `/cafe/{slug}/tables/` | فقط مدیر |
+| GET | `/cafe/{slug}/tables/{tableId}/` | عضو کافه |
+| PATCH | `/cafe/{slug}/tables/{tableId}/` | فقط مدیر |
+| DELETE | `/cafe/{slug}/tables/{tableId}/` | فقط مدیر؛ در عمل soft-deactivate |
+
+شماره میز در هر کافه یکتا است. حذف میز باید آن را غیرفعال کند تا ارجاع فاکتورهای قدیمی حفظ شود.
+
+### 2.5 درخواست همکاری کافه و API مدیر سامانه — موجود، خارج از پنل مدیر کافه
+
+| متد | مسیر فعلی | کاربرد |
+|---|---|---|
+| POST | `/cafe/partnership-requests/` | ثبت عمومی درخواست همکاری |
+| GET | `/admin/cafe-partnership-requests/` | فهرست درخواست‌ها؛ مدیر سامانه |
+| GET | `/admin/cafe-partnership-requests/{id}/` | جزئیات؛ مدیر سامانه |
+| POST | `/admin/cafe-partnership-requests/{id}/approve/` | تأیید درخواست؛ مدیر سامانه |
+| POST | `/admin/cafe-partnership-requests/{id}/reject/` | رد درخواست؛ مدیر سامانه |
+
+این مسیرهای admin را با API مدیر کافه اشتباه نگیرید.
+
+---
+
+## 3. داشبورد و گزارش‌ها — نیازمند پیاده‌سازی
+
+| متد | مسیر پیشنهادی | کاربرد |
+|---|---|---|
+| GET | `/api/v1/cafes/{slug}/dashboard/?from=&to=` | داشبورد مدیر |
+| GET | `/api/v1/cafes/{slug}/reports/sales/?from=&to=&groupBy=day|week|month` | گزارش فروش |
+| GET | `/api/v1/cafes/{slug}/reports/products/?from=&to=&sort=quantity|revenue` | فروش محصولات |
+| GET | `/api/v1/cafes/{slug}/reports/profitability/?from=&to=` | بهای تمام‌شده و سود ناخالص |
+| GET | `/api/v1/cafes/{slug}/reports/inventory/?from=&to=` | گردش و ارزش موجودی |
+| GET | `/api/v1/cafes/{slug}/reports/shifts/?from=&to=&cashierId=` | گزارش شیفت‌ها |
+| GET | `/api/v1/cafes/{slug}/reports/payments/?from=&to=` | تفکیک روش پرداخت |
+| GET | `/api/v1/cafes/{slug}/reports/expenses/?from=&to=&categoryId=` | گزارش هزینه‌ها |
+
+داشبورد حداقل این موارد را برگرداند:
+- فروش پرداخت‌شده امروز، تعداد فاکتور پرداخت‌شده و میانگین مبلغ فاکتور
+- تعداد فاکتورهای باز/در انتظار پرداخت (جدا از فروش قطعی)
+- هزینه‌های امروز و سود ناخالص تخمینی/قطعی با تعریف شفاف
+- تفکیک روش پرداخت
+- محصولات پرفروش
+- هشدار کمبود موجودی
+- آخرین فاکتورها
+
+فاکتور در انتظار پرداخت نباید در درآمد قطعی شمرده شود. timezone کافه و مرز روز در سرور تعیین شود.
+
+---
+
+## 4. دسته‌بندی، کاتالوگ و مدیریت منو — نیازمند پیاده‌سازی
+
+### 4.1 دسته‌بندی‌ها
+
+| متد | مسیر | کاربرد |
+|---|---|---|
+| GET | `/api/v1/cafes/{slug}/menu-categories/` | فهرست دسته‌ها |
+| POST | `/api/v1/cafes/{slug}/menu-categories/` | ساخت دسته |
+| PATCH | `/api/v1/cafes/{slug}/menu-categories/{categoryId}/` | ویرایش نام/ترتیب/وضعیت |
+| DELETE | `/api/v1/cafes/{slug}/menu-categories/{categoryId}/` | آرشیو دسته؛ فقط اگر محصول فعال وابسته ندارد |
+
+### 4.2 محصولات و کاتالوگ واحد
+
+| متد | مسیر | کاربرد |
+|---|---|---|
+| GET | `/api/v1/cafes/{slug}/menu-items/?q=&categoryId=&status=&page=` | جست‌وجو و فهرست محصولات |
+| POST | `/api/v1/cafes/{slug}/menu-items/` | ایجاد محصول |
+| GET | `/api/v1/cafes/{slug}/menu-items/{itemId}/` | جزئیات محصول |
+| PATCH | `/api/v1/cafes/{slug}/menu-items/{itemId}/` | ویرایش جزئی |
+| DELETE | `/api/v1/cafes/{slug}/menu-items/{itemId}/` | آرشیو، نه حذف فیزیکی |
+| POST | `/api/v1/cafes/{slug}/menu-items/bulk-actions/` | عملیات گروهی |
+| GET | `/api/v1/cafes/{slug}/catalog-library/?q=&category=` | کتابخانه مرکزی/الگوهای آماده |
+| POST | `/api/v1/cafes/{slug}/catalog-library/import/` | واردکردن الگو به کافه |
+
+مدل کاتالوگ باید یک شناسه canonical برای هر ماده/محصول/افزودنی داشته باشد. نقش‌ها از هم جدا باشند: `ingredient, preparation, product, companion, modifier`. نام مشابه نباید باعث ایجاد رکورد تکراری شود؛ نرمال‌سازی نام فقط برای پیشنهاد تشابه است و اتصال قطعی با ID انجام می‌شود.
+
+ورود الگوی آماده باید به‌صورت پیش‌نویس باشد. رسپی تأییدنشده نباید خودکار به‌عنوان دستور قطعی منتشر شود. مواد رسپی باید با همان شناسه‌های کاتالوگ/انبار وارد شوند؛ موجودی اولیه صفر است مگر رسید خرید/موجودی افتتاحیه جداگانه ثبت شده باشد.
+
+### 4.3 قیمت‌گذاری محصول
+
+فیلدهای محصول:
+- `name, categoryId, description, saleUnit, isActive`
+- `recipeId/currentRecipeVersion`
+- `profitMultiplier`
+- `manualFinalPrice` یا `finalPrice`
+- `priceCalculationSnapshot`
+
+فرمول پیشنهادی رابط:
+`suggestedBasePrice = round(recipeCost × profitMultiplier)`
+`suggestedFinalPrice = suggestedBasePrice + sum(requiredCompanionPrices)`
+
+- قیمت نهایی قابل override است.
+- اقلام همراه اجباری خارج از ضریب سود محاسبه می‌شوند.
+- قیمت خرید، بهای رسپی و قیمت فروش سه مفهوم جدا هستند.
+- بک‌اند قیمت پیشنهادی و هزینه را محاسبه و برگرداند؛ فرانت‌اند فقط پیش‌نمایش کند.
+
+---
+
+## 5. رسپی و نسخه‌بندی — نیازمند پیاده‌سازی
+
+| متد | مسیر | کاربرد |
+|---|---|---|
+| GET | `/api/v1/cafes/{slug}/menu-items/{itemId}/recipe/` | رسپی فعال و اجزای آن |
+| POST | `/api/v1/cafes/{slug}/menu-items/{itemId}/recipe-versions/` | ساخت نسخه پیش‌نویس |
+| PATCH | `/api/v1/cafes/{slug}/menu-items/{itemId}/recipe-versions/{versionId}/` | ویرایش نسخه پیش‌نویس |
+| POST | `/api/v1/cafes/{slug}/menu-items/{itemId}/recipe-versions/{versionId}/validate/` | اعتبارسنجی |
+| POST | `/api/v1/cafes/{slug}/menu-items/{itemId}/recipe-versions/{versionId}/publish/` | انتشار نسخه |
+| GET | `/api/v1/cafes/{slug}/menu-items/{itemId}/recipe-cost-preview/` | محاسبه هزینه جاری |
+| GET | `/api/v1/cafes/{slug}/menu-items/{itemId}/consumption-preview/?quantity=2` | پیش‌نمایش مصرف مواد |
+| GET | `/api/v1/cafes/{slug}/catalog-items/{componentId}/usage/` | محصولات وابسته به ماده |
+| GET | `/api/v1/cafes/{slug}/recipes/{recipeId}/history/` | تاریخچه نسخه‌ها |
+
+قواعد:
+- رسپی هر محصول یا افزودنی از اجزای canonical با `componentItemId, quantity, unitId, role` تشکیل شود.
+- قیمت واحد مصرفی در فرم از کاربر گرفته نشود؛ از آخرین میانگین موزون رسیدهای خرید و تبدیل واحد محاسبه شود.
+- واحدهای مجاز پایه: g, kg, ml, L, pcs؛ تبدیل kg↔g و L↔ml دقیق و خودکار است.
+- تبدیل جرم↔حجم بدون چگالی معتبر ممنوع است.
+- مقدار مصرف باید مثبت باشد؛ واحد مصرف باید با واحد پایه ماده سازگار باشد.
+- انتشار رسپی با جزء تکراری، ماده غیرفعال، واحد ناسازگار یا چرخه وابستگی رد شود.
+- نسخه رسپی منتشرشده immutable باشد؛ تغییر بعدی نسخه جدید بسازد.
+- Snapshot رسپی و مصرف هر فاکتور قطعی نگهداری شود.
+
+---
+
+## 6. افزودنی‌ها و اقلام همراه اجباری — نیازمند پیاده‌سازی
+
+در RINNA اصطلاح «اقلام همراه اجباری» با افزودنی انتخابی مشتری یکی نیست. محصول می‌تواند یک یا چند قلم را همیشه همراه خود داشته باشد؛ مانند کوکی همراه یک نوشیدنی.
+
+| متد | مسیر | کاربرد |
+|---|---|---|
+| GET | `/api/v1/cafes/{slug}/companions/?q=&status=` | فهرست اقلام همراه |
+| POST | `/api/v1/cafes/{slug}/companions/` | ایجاد قلم همراه با رسپی |
+| GET | `/api/v1/cafes/{slug}/companions/{companionId}/` | جزئیات |
+| PATCH | `/api/v1/cafes/{slug}/companions/{companionId}/` | ویرایش |
+| DELETE | `/api/v1/cafes/{slug}/companions/{companionId}/` | آرشیو |
+| GET | `/api/v1/cafes/{slug}/menu-items/{itemId}/companions/` | اقلام همراه متصل به محصول |
+| PUT | **استفاده نشود** | برای سازگاری با سیاست عدم پشتیبانی PUT |
+| POST | `/api/v1/cafes/{slug}/menu-items/{itemId}/companions/` | اتصال قلم همراه |
+| PATCH | `/api/v1/cafes/{slug}/menu-items/{itemId}/companions/{relationId}/` | تغییر ترتیب/تعداد/وضعیت |
+| DELETE | `/api/v1/cafes/{slug}/menu-items/{itemId}/companions/{relationId}/` | قطع اتصال |
+
+قواعد:
+- قلم همراه اجباری در POS از مشتری سؤال نمی‌شود و امکان حذف تصادفی ندارد.
+- مبلغ قلم همراه به قیمت محصول اضافه می‌شود و **داخل ضریب سود محصول ضرب نمی‌شود**.
+- قیمت پایه محصول، جمع قیمت اقلام همراه و قیمت نهایی در پاسخ جداگانه باشند.
+- مصرف رسپی قلم همراه هنگام فروش به تعداد محصول × تعداد قلم همراه محاسبه شود.
+- اگر یک قلم همراه غیرفعال شود، محصول وابسته باید هشدار بگیرد و انتشار/فروش طبق سیاست مشخص کنترل شود.
+- اگر بعداً افزودنی انتخابی مشتری لازم شد، آن را با `optional modifiers` جداگانه مدل کنید؛ آن را با companion اجباری مخلوط نکنید.
+
+---
+
+## 7. مواد اولیه، موجودی و خرید — نیازمند پیاده‌سازی
+
+### 7.1 مواد و مانده انبار
+
+| متد | مسیر | کاربرد |
+|---|---|---|
+| GET | `/api/v1/cafes/{slug}/inventory/items/?q=&lowStock=&page=` | جست‌وجوی مواد؛ با query خالی همه موارد |
+| POST | `/api/v1/cafes/{slug}/inventory/items/` | ایجاد ماده |
+| GET | `/api/v1/cafes/{slug}/inventory/items/{itemId}/` | جزئیات ماده و بهای میانگین |
+| PATCH | `/api/v1/cafes/{slug}/inventory/items/{itemId}/` | ویرایش نام/واحد/حداقل موجودی |
+| DELETE | `/api/v1/cafes/{slug}/inventory/items/{itemId}/` | آرشیو؛ اگر در رسپی یا گردش استفاده شده حذف فیزیکی ممنوع |
+| GET | `/api/v1/cafes/{slug}/inventory/balances/` | مانده به تفکیک انبار |
+| GET | `/api/v1/cafes/{slug}/inventory/movements/?itemId=&from=&to=&type=` | دفتر گردش |
+| POST | `/api/v1/cafes/{slug}/inventory/adjustments/` | اصلاح موجودی با علت |
+| GET | `/api/v1/cafes/{slug}/inventory/low-stock/` | هشدار مواد زیر حداقل |
+
+در فیلد جست‌وجوی فرانت‌اند، خالی بودن query باید تمام مواد فعال را برگرداند. ایجاد ماده جدید از UI باید یک رکورد canonical ایجاد کند و سپس همان ID در رسپی ذخیره شود.
+
+### 7.2 تأمین‌کننده و رسید خرید
+
+| متد | مسیر | کاربرد |
+|---|---|---|
+| GET | `/api/v1/cafes/{slug}/suppliers/?q=` | فهرست تأمین‌کنندگان |
+| POST | `/api/v1/cafes/{slug}/suppliers/` | ایجاد تأمین‌کننده |
+| PATCH | `/api/v1/cafes/{slug}/suppliers/{supplierId}/` | ویرایش |
+| GET | `/api/v1/cafes/{slug}/purchase-receipts/?from=&to=&supplierId=` | فهرست رسیدها |
+| POST | `/api/v1/cafes/{slug}/purchase-receipts/` | ثبت رسید خرید |
+| GET | `/api/v1/cafes/{slug}/purchase-receipts/{receiptId}/` | جزئیات رسید |
+| POST | `/api/v1/cafes/{slug}/purchase-receipts/{receiptId}/void/` | ابطال با سند معکوس |
+
+ساختار POST رسید خرید:
+```json
+{
+  "supplierId": "uuid-or-null",
+  "purchasedAt": "2026-12-13T10:00:00+03:30",
+  "lines": [
+    {
+      "inventoryItemId": "uuid",
+      "quantity": "1",
+      "unitId": "liter",
+      "lineTotal": 50000
+    }
+  ],
+  "note": ""
+}
+```
+
+- کاربر مقدار خرید، واحد خرید و **مبلغ کل ردیف** را وارد می‌کند؛ قیمت هر واحد دستی وارد نمی‌شود.
+- بک‌اند `unitCost = lineTotal / normalizedQuantity` را محاسبه می‌کند.
+- موجودی به همان canonical inventory item افزایش یابد.
+- بهای میانگین موزون با مقدار و ارزش موجودی قبلی محاسبه شود.
+- اگر مقدار خرید ۱ لیتر و مبلغ کل ۵۰٬۰۰۰ تومان باشد، قیمت محاسباتی هر ml برابر ۵۰ تومان است؛ این عدد صرفاً خروجی محاسبه است، نه فیلد ورودی.
+- رسید و گردش موجودی در یک تراکنش ثبت شوند.
+- ایجاد ماده در فرم رسپی بدون خرید، موجودی صفر و قیمت نامشخص/صفر داشته باشد؛ خرید واقعی باید رسید مستقل بسازد.
+
+### 7.3 اتصال مواد رسپی به انبار
+
+| متد | مسیر | کاربرد |
+|---|---|---|
+| POST | `/api/v1/cafes/{slug}/inventory/recipe-materials/sync/` | اتصال/ایجاد idempotent مواد رسپی به کاتالوگ |
+| GET | `/api/v1/cafes/{slug}/inventory/items/{itemId}/recipe-usage/` | مشاهده محل مصرف ماده |
+
+Sync باید بر اساس شناسه انجام شود، نه فقط نام. اگر نام مشابه موجود است، پیشنهاد تطبیق داده شود و بدون تأیید یا قاعده قطعی رکورد تکراری ساخته نشود.
+
+---
+
+## 8. کارکنان و دسترسی‌ها — نیازمند تکمیل
+
+مسیرهای فعلی `/cafe/{slug}/employees/` صرفاً Membership ایجاد می‌کنند. برای فرانت‌اند RINNA، جریان دعوت/فعال‌سازی لازم است.
+
+| متد | مسیر پیشنهادی | کاربرد |
+|---|---|---|
+| GET | `/api/v1/cafes/{slug}/staff/` | فهرست کارکنان |
+| POST | `/api/v1/cafes/{slug}/staff/invitations/` | دعوت حسابدار/صندوق‌دار |
+| GET | `/api/v1/cafes/{slug}/staff/{staffId}/` | جزئیات |
+| PATCH | `/api/v1/cafes/{slug}/staff/{staffId}/` | ویرایش نام/نقش/وضعیت |
+| POST | `/api/v1/cafes/{slug}/staff/{staffId}/resend-invitation/` | ارسال مجدد دعوت |
+| POST | `/api/v1/cafes/{slug}/staff/{staffId}/revoke-sessions/` | ابطال نشست‌ها |
+| DELETE | `/api/v1/cafes/{slug}/staff/{staffId}/` | غیرفعال‌سازی عضویت |
+| GET | `/api/v1/cafes/{slug}/roles/` | نقش‌ها و مجوزها |
+| GET | `/api/v1/cafes/{slug}/audit-logs/?actorId=&action=&from=&to=` | سوابق عملیات برای مدیر مجاز |
+
+- نقش‌های مورد نیاز حداقل `manager, accountant, cashier` هستند؛ نقش‌های مدل و API فعلی باید با این‌ها همسان شوند.
+- دعوت‌نامه کوتاه‌عمر و یک‌بارمصرف باشد؛ رمز عبور خام در API یا SMS ارسال نشود.
+- حداقل یک مدیر فعال در هر کافه حفظ شود.
+- حذف کارمند بهتر است soft deactivate باشد؛ فاکتور و Audit قبلی حفظ شوند.
+- Permissionهای دقیق باید در سرور اعمال شوند.
+
+---
+
+## 9. میزها — موجود، تکمیل‌های پیشنهادی
+
+مسیرهای فعلی در بخش 2.4 هستند. برای QR میز و وضعیت سفارش، این‌ها اضافه شوند:
+
+| متد | مسیر | کاربرد |
+|---|---|---|
+| POST | `/api/v1/cafes/{slug}/tables/{tableId}/qr/rotate/` | تعویض توکن QR |
+| GET | `/api/v1/cafes/{slug}/tables/{tableId}/open-invoices/` | فاکتورهای باز میز |
+
+QR token محرمانه و غیرقابل حدس باشد. تغییر شماره میز نباید فاکتورهای تاریخی را بازنویسی کند.
+
+---
+
+## 10. صندوق، فاکتور و پرداخت — نیازمند پیاده‌سازی
+
+| متد | مسیر | کاربرد |
+|---|---|---|
+| GET | `/api/v1/cafes/{slug}/invoices/?status=&from=&to=&cashierId=&q=` | فهرست و جست‌وجوی فاکتورها |
+| POST | `/api/v1/cafes/{slug}/invoices/` | ایجاد فاکتور باز |
+| GET | `/api/v1/cafes/{slug}/invoices/{invoiceId}/` | جزئیات |
+| PATCH | `/api/v1/cafes/{slug}/invoices/{invoiceId}/` | ویرایش فقط تا قبل از پرداخت |
+| POST | `/api/v1/cafes/{slug}/invoices/{invoiceId}/items/` | افزودن ردیف |
+| PATCH | `/api/v1/cafes/{slug}/invoices/{invoiceId}/items/{lineId}/` | تغییر تعداد/یادداشت |
+| DELETE | `/api/v1/cafes/{slug}/invoices/{invoiceId}/items/{lineId}/` | حذف ردیف از فاکتور باز |
+| POST | `/api/v1/cafes/{slug}/invoices/{invoiceId}/payments/` | ثبت پرداخت |
+| POST | `/api/v1/cafes/{slug}/invoices/{invoiceId}/checkout/` | نهایی‌سازی اتمیک |
+| POST | `/api/v1/cafes/{slug}/invoices/{invoiceId}/void/` | ابطال |
+| POST | `/api/v1/cafes/{slug}/invoices/{invoiceId}/refunds/` | مرجوعی کامل/جزئی |
+| GET | `/api/v1/cafes/{slug}/customers/?q=` | autocomplete مشتری |
+| GET | `/api/v1/cafes/{slug}/payment-methods/` | روش‌های پرداخت فعال |
+
+### قواعد مهم فروش
+
+- مبلغ نهایی، قیمت هر ردیف، تخفیف و مالیات در سرور محاسبه شوند.
+- تخفیف درصدی بین ۰ تا ۱۰۰ و تخفیف مبلغی حداکثر برابر subtotal باشد.
+- اقلام همراه اجباری در سرور به هر واحد محصول متصل شوند؛ فرانت‌اند نباید بتواند آن‌ها را حذف کند.
+- مبلغ اقلام همراه در قیمت نهایی محصول لحاظ شود؛ برای گزارش تفصیلی می‌توان آن را در breakdown جدا نشان داد.
+- مصرف مواد محصول و اقلام همراه به تعداد فروش ضرب شود.
+- checkout باید با یک تراکنش: قفل فاکتور، اعتبارسنجی شیفت، محاسبه مبلغ، ثبت پرداخت، snapshot رسپی، گردش انبار و تغییر وضعیت را انجام دهد.
+- پرداخت تکراری با Idempotency-Key نباید دوباره ثبت شود.
+- فاکتور pending درآمد قطعی نیست و تا رویداد قطعی فروش موجودی را مصرف نکند، مگر سیاست رزرو جداگانه فعال باشد.
+- قیمت/رسپی فعلی نباید تاریخچه فاکتور را تغییر دهد.
+- ابطال/مرجوعی باید گردش معکوس موجودی و سند مالی معکوس ایجاد کند.
+
+---
+
+## 11. شیفت صندوق‌دار — نیازمند پیاده‌سازی
+
+| متد | مسیر | کاربرد |
+|---|---|---|
+| GET | `/api/v1/cafes/{slug}/shifts/current/` | شیفت فعال کاربر |
+| GET | `/api/v1/cafes/{slug}/shifts/?from=&to=&status=&cashierId=` | فهرست شیفت‌ها |
+| POST | `/api/v1/cafes/{slug}/shifts/` | شروع شیفت |
+| GET | `/api/v1/cafes/{slug}/shifts/{shiftId}/` | جزئیات و تجمیع پرداخت |
+| POST | `/api/v1/cafes/{slug}/shifts/{shiftId}/close/` | درخواست بستن شیفت |
+| POST | `/api/v1/cafes/{slug}/shifts/{shiftId}/finalize/` | تأیید نهایی توسط نقش مجاز |
+
+شروع شیفت: مبلغ افتتاحیه، صندوق/دستگاه و زمان سرور. بستن شیفت: مبلغ نقد شمارش‌شده، مبالغ/شناسه batch کارت‌خوان، انتقال‌ها، یادداشت و اعلام صندوق‌دار. مبلغ مورد انتظار را سرور از پرداخت‌های ثبت‌شده محاسبه کند؛ مقدار کلاینت مرجع نباشد. اختلاف باید ذخیره و در صورت نیاز تأیید مدیر بخواهد.
+
+---
+
+## 12. هزینه‌ها و حسابداری — نیازمند پیاده‌سازی
+
+| متد | مسیر | کاربرد |
+|---|---|---|
+| GET | `/api/v1/cafes/{slug}/expense-categories/` | دسته‌های هزینه |
+| POST | `/api/v1/cafes/{slug}/expense-categories/` | ایجاد دسته |
+| GET | `/api/v1/cafes/{slug}/expenses/?from=&to=&categoryId=` | فهرست هزینه‌ها |
+| POST | `/api/v1/cafes/{slug}/expenses/` | ثبت هزینه |
+| GET | `/api/v1/cafes/{slug}/expenses/{expenseId}/` | جزئیات |
+| PATCH | `/api/v1/cafes/{slug}/expenses/{expenseId}/` | ویرایش پیش از قطعی‌شدن |
+| POST | `/api/v1/cafes/{slug}/expenses/{expenseId}/void/` | ابطال با سند معکوس |
+| GET | `/api/v1/cafes/{slug}/accounting/accounts/` | سرفصل‌ها |
+| GET | `/api/v1/cafes/{slug}/accounting/journal-entries/?from=&to=` | اسناد دفتر |
+| GET | `/api/v1/cafes/{slug}/accounting/journal-entries/{entryId}/` | جزئیات سند |
+| POST | `/api/v1/cafes/{slug}/accounting/periods/{periodId}/close/` | بستن دوره؛ فقط مجاز |
+
+سند قطعی باید تراز باشد. سند قطعی حذف یا ویرایش مستقیم نشود. دسترسی حسابدار به منو و رسپی داده نشود مگر مجوز مستقل تعریف شده باشد.
+
+---
+
+## 13. منوی دیجیتال و انتشار عمومی — نیازمند پیاده‌سازی
+
+| متد | مسیر | کاربرد |
+|---|---|---|
+| GET | `/api/v1/cafes/{slug}/digital-menu/settings/` | تنظیمات و وضعیت انتشار |
+| PATCH | `/api/v1/cafes/{slug}/digital-menu/settings/` | قالب/نمایش قیمت/رنگ سازمانی |
+| POST | `/api/v1/cafes/{slug}/digital-menu/publication/` | انتشار نسخه |
+| POST | `/api/v1/cafes/{slug}/digital-menu/unpublish/` | عدم انتشار |
+| GET | `/api/v1/cafes/{slug}/digital-menu/preview/` | پیش‌نمایش |
+| GET | `/api/v1/public/cafes/{slug}/menu/` | منوی عمومی فقط خواندنی |
+
+- فقط محصولات فعال و منتشرشده به مشتری نمایش داده شوند.
+- پاسخ عمومی شامل محصول فعال، ترتیب دسته، توضیحات، قیمت نهایی، وضعیت موجودی/در دسترس بودن و تم مجاز باشد.
+- QR باید URL پایدار منوی عمومی را encode کند؛ رنگ QR فقط تنظیم ظاهری خروجی است و نباید محتوای منو را تغییر دهد.
+- تنظیمات مدیریتی خصوصی در API عمومی برگردانده نشوند.
+
+---
+
+## 14. ورود اکسل و کتابخانه رسپی — نیازمند پیاده‌سازی
+
+| متد | مسیر | کاربرد |
+|---|---|---|
+| POST | `/api/v1/cafes/{slug}/imports/recipe-workbooks/` | بارگذاری فایل |
+| GET | `/api/v1/cafes/{slug}/imports/{jobId}/` | وضعیت پردازش |
+| GET | `/api/v1/cafes/{slug}/imports/{jobId}/rows/` | ردیف‌های استخراج‌شده |
+| PATCH | `/api/v1/cafes/{slug}/imports/{jobId}/rows/{rowId}/` | اصلاح ردیف |
+| POST | `/api/v1/cafes/{slug}/imports/{jobId}/validate/` | اعتبارسنجی |
+| POST | `/api/v1/cafes/{slug}/imports/{jobId}/commit/` | ورود تأییدشده |
+
+رسپی ناقص یا مبهم باید با وضعیت نیازمند بازبینی وارد شود؛ سیستم نباید مواد یا مقدار مصرف گمشده را حدس بزند. خروجی/بازده دسته‌ای اگر در فایل موجود است نگهداری شود؛ اما فرم ساده ثبت محصول فعلی نباید کاربر را مجبور به ورود خروجی رسپی کند.
+
+---
+
+## 15. موارد نقص/ناسازگاری کشف‌شده در کد فعلی
+
+1. **ماژول عملیاتی مدیر کافه هنوز در بک‌اند وجود ندارد:** APIهای dashboard, menu, recipe, inventory, purchase, invoice, shift, expenses, digital menu و reports پیاده‌سازی نشده‌اند.
+2. **ناهماهنگی نقش‌ها:** مدل فعلی `CafeEmployee.Role` نقش‌های `manager, cashier, employee` دارد؛ فرانت‌اند نقش `accountant` هم دارد. باید مدل، serializer، permission و migration هم‌زمان اصلاح شوند.
+3. **ساخت حساب کارمند ناقص است:** endpoint فعلی کاربر موجود را به کافه وصل می‌کند؛ invitation/activation لازم است. رمز ثابت/خام نباید صادر شود.
+4. **حذف عضو:** endpoint فعلی Membership را hard-delete می‌کند؛ پیشنهاد: غیرفعال‌سازی و حفظ audit.
+5. **قیمت مواد اولیه:** ورودی API خرید باید مقدار + واحد + مبلغ کل باشد؛ بهای هر واحد فقط خروجی سرور است.
+6. **شناسه canonical:** اتصال رسپی به موجودی با نام متنی کافی نیست؛ هر component باید inventory/catalog ID داشته باشد.
+7. **اقلام همراه اجباری:** باید رابطه مستقل از optional modifier باشد؛ قیمت آن خارج از ضریب سود محصول اضافه شود و مصرف آن در checkout ثبت گردد.
+8. **قفل فاکتور و Snapshot:** API فروش باید snapshot نسخه رسپی و قیمت زمان فروش را ذخیره کند.
+9. **رسید خرید و میانگین موزون:** افزایش موجودی، ثبت receipt، محاسبه average cost و movement باید یک تراکنش واحد باشند.
+10. **عدم پشتیبانی PUT:** کلاینت و مستندات فقط PATCH برای ویرایش جزئی استفاده کنند.
+11. **مدل دسترسی فعلی:** همه writeهای `CafeAccessMixin` فقط به نقش manager اجازه داده می‌شود؛ نقش‌های accountant/cashier باید permissionهای دقیق endpoint به endpoint داشته باشند.
+12. **صفحه‌بندی و فیلترها:** همه فهرست‌ها باید pagination، جست‌وجو و sort پایدار داشته باشند؛ لیست مواد با query خالی باید همه موارد مجاز را نشان دهد.
+
+---
+
+## 16. ترتیب پیشنهادی پیاده‌سازی بک‌اند
+
+### فاز 1 — ضروری برای اتصال اولیه فرانت‌اند
+1. نسخه‌بندی API و permission/tenant mixin مشترک
+2. نقش‌های manager/accountant/cashier و staff invitation
+3. catalog items + categories + menu items
+4. inventory items + units + purchase receipts + weighted average cost
+5. recipe drafts/versions + validation/publish + companion relation
+6. قراردادهای OpenAPI و تست tenant isolation
+
+### فاز 2 — عملیات روزانه
+7. invoices + line items + payments + checkout transaction
+8. shifts + closeout
+9. dashboard + reports
+10. expenses + accounting
+11. tables و digital menu publication
+
+### فاز 3 — تکمیلی
+12. Excel import workflow
+13. audit logs و notifications
+14. public menu/QR و customer autocomplete
+15. اتصال به marketplace و سفارش تأمین‌کننده در صورت تأیید جریان تجاری
+
+---
+
+## 17. معیار پذیرش نهایی
+
+- کاربر عضو کافه A با تغییر slug به کافه B دسترسی نگیرد.
+- حسابدار و صندوق‌دار نتوانند APIهای خارج از نقش خود را فراخوانی کنند.
+- ثبت خرید یک ماده همان موجودی canonical را افزایش دهد و ماده تکراری نسازد.
+- قیمت رسپی از مقدار مصرف × میانگین موزون خرید با تبدیل واحد معتبر محاسبه شود.
+- تغییر رسپی جدید فاکتورهای قدیمی را تغییر ندهد.
+- اقلام همراه اجباری در هر فروش به‌درستی به تعداد محصول محاسبه و مصرف شوند و قیمتشان خارج از ضریب سود بماند.
+- checkout تکراری به‌علت Retry/دوبار کلیک، فروش یا مصرف تکراری نسازد.
+- فاکتور pending فروش قطعی و مصرف قطعی ایجاد نکند.
+- ابطال/مرجوعی سند معکوس مالی و انباری داشته باشد.
+- بستن شیفت از روی پرداخت‌های واقعی سرور محاسبه شود.
+- همه مسیرهای ویرایش با PATCH کار کنند و PUT پشتیبانی نشود.
+- برای هر endpoint تست موفقیت، validation، عدم احراز هویت، نقش غیرمجاز و tenant isolation وجود داشته باشد.
