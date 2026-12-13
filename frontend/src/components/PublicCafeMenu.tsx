@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { AlertCircle, ArrowRight, Coffee, LoaderCircle, Search, Store } from "lucide-react";
 import type { CafeMenuItem } from "../data/cafeCatalog";
 import "./PublicCafeMenu.css";
@@ -26,7 +26,7 @@ function localMenu(slug: string): PublicMenuPayload | null {
       settings,
       items: items.map(item => ({
         id: item.id, name: item.name, category: item.category, description: item.description,
-        price: Number(item.price || 0) + (item.addons || []).reduce((sum, addon) => sum + Number(addon.price || 0), 0),
+        price: Number(item.price || 0),
         available: item.active,
         companions: (item.addons || []).map(addon => ({ id: addon.id, name: addon.name, price: addon.price }))
       }))
@@ -79,7 +79,7 @@ export default function PublicCafeMenu() {
   if (loading) return <main className="public-menu-shell" dir="rtl"><div className="public-menu-loading"><LoaderCircle className="public-menu-spin" size={28}/><span>در حال دریافت منوی کافه…</span></div></main>;
   if (failed || !payload) return <main className="public-menu-shell" dir="rtl"><div className="public-menu-unavailable"><span><Store size={25}/></span><h1>منو در دسترس نیست</h1><p>این کافه هنوز منوی دیجیتال خود را منتشر نکرده یا سرویس منوی عمومی در دسترس نیست.</p><a href="/">بازگشت به RINNA</a></div></main>;
 
-  return <main className="public-menu-shell" dir="rtl" style={{ "--public-accent": accent } as React.CSSProperties}>
+  return <main className="public-menu-shell" dir="rtl" style={{ "--public-accent": accent } as CSSProperties}>
     <div className={`public-menu-page theme-${theme}`}>
       <header className="public-menu-header">
         <span className="public-menu-logo">{payload.cafe.name.slice(0,1)}</span>
