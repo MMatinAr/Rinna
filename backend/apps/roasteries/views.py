@@ -75,17 +75,15 @@ class RoasteryViewSet(RoasteryAccessMixin, viewsets.ModelViewSet):
 
     @action(
         detail=False,
-        methods=["get", "put", "patch"],
+        methods=["get", "patch"],
         url_path="me",
         url_name="me",
     )
     def me(self, request):
-        """GET /roastery/me/ for the profile, PUT/PATCH to edit it."""
+        """GET /roastery/me/ for the profile, PATCH to edit it."""
         roastery = self.membership.roastery
-        if request.method in {"PUT", "PATCH"}:
-            serializer = self.get_serializer(
-                roastery, data=request.data, partial=request.method == "PATCH"
-            )
+        if request.method == "PATCH":
+            serializer = self.get_serializer(roastery, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save()
             return Response(serializer.data)

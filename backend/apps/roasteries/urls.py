@@ -1,5 +1,6 @@
 from django.urls import include, path
-from rest_framework.routers import SimpleRouter
+
+from config.routers import NoPutRouter
 
 from .public_views import PublicRoasteryPartnershipRequestViewSet
 from .views import (
@@ -11,7 +12,7 @@ from .views import (
     RoasteryViewSet,
 )
 
-router = SimpleRouter()
+router = NoPutRouter()
 router.register("products", RoasteryProductViewSet, basename="roastery-product")
 router.register(
     "shipping-methods",
@@ -23,7 +24,7 @@ router.register("employees", RoasteryEmployeeViewSet, basename="roastery-employe
 urlpatterns = [
     path(
         "me/",
-        RoasteryViewSet.as_view({"get": "me", "put": "me", "patch": "me"}),
+        RoasteryViewSet.as_view({"get": "me", "patch": "me"}),
         name="roastery-me",
     ),
     path(
@@ -36,7 +37,6 @@ urlpatterns = [
         RoasteryProductVariantViewSet.as_view(
             {
                 "get": "retrieve",
-                "put": "update",
                 "patch": "partial_update",
                 "delete": "destroy",
             }

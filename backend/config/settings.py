@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     "rest_framework_simplejwt.token_blacklist",
     "apps.accounts",
     "apps.roasteries",
+    "apps.cafes",
     "apps.marketplace",
     "apps.leads",
 ]
@@ -161,6 +162,9 @@ REST_FRAMEWORK = {
         "leads": env("LEADS_THROTTLE_RATE", "20/hour"),
         "partnership-requests": env(
             "PARTNERSHIP_REQUESTS_THROTTLE_RATE", "10/hour"
+        ),
+        "cafe-partnership-requests": env(
+            "CAFE_PARTNERSHIP_REQUESTS_THROTTLE_RATE", "10/hour"
         ),
     },
 }

@@ -41,7 +41,7 @@ class UserViewSet(viewsets.ModelViewSet):
     serializer_class = UserSerializer
     lookup_field = "pk"
 
-    STAFF_ONLY_ACTIONS = {"list", "retrieve", "update", "partial_update", "destroy"}
+    STAFF_ONLY_ACTIONS = {"list", "retrieve", "partial_update", "destroy"}
     PUBLIC_ACTIONS = {"create", "login", "refresh", "session_login"}
 
     def get_permissions(self):
@@ -62,7 +62,7 @@ class UserViewSet(viewsets.ModelViewSet):
             return LogoutSerializer
         if self.action == "change_password":
             return ChangePasswordSerializer
-        if self.action in {"update", "partial_update"}:
+        if self.action == "partial_update":
             return ProfileUpdateSerializer
         return UserSerializer
 
@@ -97,17 +97,17 @@ class UserViewSet(viewsets.ModelViewSet):
 
     @action(
         detail=False,
-        methods=["get", "put", "patch"],
+        methods=["get", "patch"],
         url_path="me",
         url_name="me",
     )
     def me(self, request):
-        """GET /auth/me/ for the profile, PUT/PATCH to edit it."""
-        if request.method in {"PUT", "PATCH"}:
+        """GET /auth/me/ for the profile, PATCH to edit it."""
+        if request.method == "PATCH":
             serializer = ProfileUpdateSerializer(
                 request.user,
                 data=request.data,
-                partial=request.method == "PATCH",
+                partial=True,
                 context=self.get_serializer_context(),
             )
             serializer.is_valid(raise_exception=True)

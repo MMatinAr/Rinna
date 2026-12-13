@@ -1,9 +1,10 @@
 from django.urls import include, path
-from rest_framework.routers import SimpleRouter
+
+from config.routers import NoPutRouter
 
 from .views import UserViewSet
 
-router = SimpleRouter()
+router = NoPutRouter()
 router.register("auth", UserViewSet, basename="auth")
 
 urlpatterns = [
