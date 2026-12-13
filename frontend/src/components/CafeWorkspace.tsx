@@ -478,13 +478,15 @@ function InventoryPage({query,setQuery,canEdit,toast,emptyInitial=false,storageK
     if(stock.some(item=>item.name.trim()===newName.trim())){toast("این ماده اولیه قبلاً ثبت شده است.");return;}
     if(!(purchaseQty>0)||!(purchaseTotal>=0)||!Number.isFinite(purchaseQty)||!Number.isFinite(purchaseTotal)){toast("مقدار و قیمت خرید معتبر وارد کنید.");return;}
     const unitPrice=purchaseTotal/purchaseQty;
-    setStock(current=>{const next=[{name:newName.trim(),unit:newUnit,qty:Math.max(0,Number(newQty)),min:Math.max(0,Number(newMin)),unitPrice},...current];window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});
+    const openingQty=Math.max(0,Number(newQty));
+    setStock(current=>{const next=[{name:newName.trim(),unit:newUnit,qty:Number((openingQty+purchaseQty).toFixed(3)),min:Math.max(0,Number(newMin)),unitPrice},...current];window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});
+    setPurchaseRecords(current=>[{id:"buy-"+Date.now(),name:newName.trim(),quantity:purchaseQty,unit:newUnit,unitPrice,supplier:"",createdAt:new Date().toISOString()},...current]);
     setNewName("");setNewQty("0");setNewMin("1");setNewPurchaseQty("1");setNewPurchaseTotal("");setMaterialStep(1);setShowAdd(false);toast("ماده اولیه با قیمت خرید ثبت شد.");
   };
   const adjust=(name:string,delta:number)=>{setStock(current=>{const next=current.map(item=>item.name===name?{...item,qty:Math.max(0,Number((item.qty+delta).toFixed(2)))}:item);window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});toast("موجودی " + name + " به‌روزرسانی شد.");};
   const receivePurchase=()=>{
-    const qty=Number(purchaseQty),unitPrice=Number(purchaseUnitPrice),target=stock.find(item=>item.name===purchaseTarget);
-    if(!target||!(qty>0)||unitPrice<0||!Number.isFinite(qty)||!Number.isFinite(unitPrice)){toast("ماده، مقدار خرید و قیمت معتبر وارد کنید.");return;}
+    const qty=Number(purchaseQty),total=Number(purchaseTotal),unitPrice=qty>0?total/qty:0,target=stock.find(item=>item.name===purchaseTarget);
+    if(!target||!(qty>0)||total<0||!Number.isFinite(qty)||!Number.isFinite(total)||!Number.isFinite(unitPrice)){toast("ماده، مقدار خرید و قیمت کل معتبر وارد کنید.");return;}
     setStock(current=>{const next=current.map(item=>{if(item.name!==purchaseTarget)return item;const oldPrice=Number(item.unitPrice||0);const historical=purchaseRecords.filter(record=>record.name===item.name);const historyQty=historical.reduce((sum,record)=>sum+record.quantity,0);const historyValue=historical.reduce((sum,record)=>sum+record.quantity*record.unitPrice,0);const knownQty=oldPrice>0?item.qty:historyQty;const knownValue=oldPrice>0?item.qty*oldPrice:historyValue;const averagePrice=(knownQty+qty)>0?(knownValue+qty*unitPrice)/(knownQty+qty):unitPrice;return {...item,qty:Number((item.qty+qty).toFixed(3)),unitPrice:Number(averagePrice.toFixed(4))};});window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});
     setPurchaseRecords(current=>[{id:"buy-"+Date.now(),name:target.name,quantity:qty,unit:target.unit,unitPrice,supplier:purchaseSupplier.trim(),createdAt:new Date().toISOString()},...current]);
     setPurchaseTarget("");setPurchaseQty("1");setPurchaseTotal("");setPurchaseSupplier("");toast("رسید خرید ثبت و موجودی ماده اولیه افزایش یافت.");
