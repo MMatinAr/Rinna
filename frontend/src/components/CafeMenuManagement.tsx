@@ -13,7 +13,6 @@ type SelectOption = { label: string; value: string; description?: string };
 
 const money = (value: number) => new Intl.NumberFormat("fa-IR").format(Math.round(value)) + " تومان";
 const number = (value: number) => new Intl.NumberFormat("fa-IR").format(value);
-const units = ["g", "ml", "عدد", "کیلوگرم", "لیتر"];
 const unitLabel: Record<string, string> = { g: "گرم", ml: "میلی‌لیتر", عدد: "عدد", کیلوگرم: "کیلوگرم", لیتر: "لیتر" };
 const normalizedMaterialName = (value: string) => value.trim().toLocaleLowerCase("fa-IR").replace(/\s+/g, " ");
 const recipeUnitForStock = (item: StockItem) => {
@@ -32,7 +31,6 @@ const recipeUnitPrice = (item: StockItem, recipeUnit: string) => {
   if ((stockUnit === "کیلوگرم" || stockUnit === "kg" || stockUnit === "کیلو") && recipeUnit === "g") return price / 1000;
   if ((stockUnit === "گرم" || stockUnit === "g") && (recipeUnit === "کیلوگرم" || recipeUnit === "kg" || recipeUnit === "کیلو")) return price * 1000;
   if ((stockUnit === "میلی‌لیتر" || stockUnit === "میلی لیتر" || stockUnit === "ml") && (recipeUnit === "لیتر" || recipeUnit === "l")) return price * 1000;
-  if ((stockUnit === "لیتر" || stockUnit === "l" || stockUnit === "liter") && recipeUnit === "ml") return price / 1000;
   return price;
 };
 const guessRecipeUnit = (name: string) => {
@@ -80,7 +78,7 @@ function RecipeEditor({ title, name, setName, ingredients, setIngredients, inven
   const cost = ingredients.reduce((sum, entry) => sum + entry.amount * entry.unitCost, 0);
   const attachedAddonsTotal = isAddon ? 0 : addons.filter(addon => selectedAddonIds.includes(addon.id)).reduce((sum, addon) => sum + addon.price, 0);
   const suggestedPrice = Math.round(cost * Math.max(0, profitMultiplier) / 1000) * 1000 + attachedAddonsTotal;
-  useEffect(() => { if (!priceManuallyEdited) setPrice(suggestedPrice); }, [suggestedPrice, priceManuallyEdited]);
+  useEffect(() => { if (!priceManuallyEdited) setPrice(Math.max(0, suggestedPrice - attachedAddonsTotal)); }, [suggestedPrice, priceManuallyEdited]);
   const filteredStock = inventory.filter(item => item.name.toLocaleLowerCase("fa-IR").includes(materialSearch.toLocaleLowerCase("fa-IR")));
   const patch = (index: number, patchValue: Partial<CafeIngredient>) => setIngredients(ingredients.map((entry, i) => i === index ? { ...entry, ...patchValue } : entry));
   const addIngredient = () => { const next = [...ingredients, { name: "", amount: 1, unit: "g", unitCost: 0 }]; setIngredients(next); setExpandedIndex(next.length - 1); setNewMaterialIndex(null); };
@@ -140,7 +138,7 @@ function RecipeEditor({ title, name, setName, ingredients, setIngredients, inven
           <div className="cm-wizard-intro"><span className="cm-step">۳</span><div><h3>قیمت‌گذاری و انتشار</h3><p>قیمت پیشنهادی را ببین و در صورت نیاز تغییر بده.</p></div></div>
           {!isAddon && <div className="cm-addon-picker"><b className="cm-field-label">اقلام همراه اجباری</b><p className="cm-muted">این موارد همیشه همراه محصول سرو می‌شوند و قیمتشان جدا از ضریب سود به قیمت محصول اضافه می‌شود.</p>{addons.filter(a=>a.active!==false).map(addon=><button type="button" key={addon.id} className={"cm-addon-chip "+(selectedAddonIds.includes(addon.id)?"selected":"")} onClick={()=>setSelectedAddonIds(selectedAddonIds.includes(addon.id)?selectedAddonIds.filter(id=>id!==addon.id):[...selectedAddonIds,addon.id])}><span className="cm-chip-check">{selectedAddonIds.includes(addon.id)?<Check size={12}/>:<Plus size={12}/>}</span><span>{addon.name}</span><small>{money(addon.price)}</small></button>)}{!addons.some(a=>a.active!==false)&&<p className="cm-muted">افزودنی فعالی ثبت نشده است.</p>}<div className="cm-addon-total"><span>جمع قیمت اقلام همراه (خارج از ضریب سود)</span><b>{money(attachedAddonsTotal)}</b></div></div>}
           <label className="cm-switch-row"><span><b>قابل سفارش باشد</b><small>با غیرفعال‌کردن، در منوی مشتری و صندوق نمایش داده نمی‌شود.</small></span><button type="button" className={"cm-switch "+(active?"on":"")} onClick={()=>setActive(!active)} aria-pressed={active}><i/></button></label>
-          <div className="cm-pricing-grid"><label className="cm-field"><span>ضریب سود</span><input type="number" min="0" step="0.1" value={profitMultiplier} onChange={e=>setProfitMultiplier?.(Math.max(0,Number(e.target.value)||0))}/></label><div className="cm-suggested-price"><small>قیمت پیشنهادی نهایی</small><b>{money(suggestedPrice)}</b><span>هزینه رسپی × ضریب + قیمت اقلام همراه</span></div><label className="cm-field"><span>قیمت نهایی (قابل ویرایش)</span><input type="number" min="0" value={price} onChange={e=>{setPriceManuallyEdited(true);setPrice(Math.max(0,Number(e.target.value)||0));}}/></label></div>
+          <div className="cm-pricing-grid"><label className="cm-field"><span>ضریب سود</span><input type="number" min="0" step="0.1" value={profitMultiplier} onChange={e=>setProfitMultiplier?.(Math.max(0,Number(e.target.value)||0))}/></label><div className="cm-suggested-price"><small>قیمت پیشنهادی نهایی</small><b>{money(suggestedPrice)}</b><span>هزینه رسپی × ضریب + قیمت اقلام همراه</span></div><label className="cm-field"><span>قیمت نهایی با اقلام همراه (قابل ویرایش)</span><input type="number" min="0" value={price+attachedAddonsTotal} onChange={e=>{setPriceManuallyEdited(true);setPrice(Math.max(0,(Number(e.target.value)||0)-attachedAddonsTotal));}}/></label></div>
           {needsReview && <label className="cm-review-confirm"><input type="checkbox" checked={recipeReviewed} onChange={e=>setRecipeReviewed(e.target.checked)}/><span>رسپی را با دستور واقعی کافه تطبیق داده‌ام.</span></label>}
         </section>}
       </div>
