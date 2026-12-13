@@ -181,7 +181,7 @@ export function CafeMenuManagement({ items, setItems, addons, setAddons, invento
     const ingredients = onRecipeSave(editorItem.ingredients);
     const cost = ingredients.reduce((sum, ingredient) => sum + ingredient.amount * ingredient.unitCost, 0);
     const hasIncompleteRecipe = !ingredients.length || ingredients.some(ingredient => !ingredient.name.trim() || !(ingredient.amount > 0) || !ingredient.unit);
-    const updated = { ...editorItem, name: editorItem.name.trim(), ingredients, cost, profitMultiplier: recipeMultiplier, recipeNeedsReview: editorItem.recipeNeedsReview ? (!recipeReviewed || hasIncompleteRecipe) : false };
+    const updated = { ...editorItem, name: editorItem.name.trim(), ingredients, cost, profitMultiplier: recipeMultiplier, companionPriceModelVersion: 2, recipeNeedsReview: editorItem.recipeNeedsReview ? (!recipeReviewed || hasIncompleteRecipe) : false };
     setItems(current => current.some(item => item.id === updated.id) ? current.map(item => item.id === updated.id ? updated : item) : [updated, ...current]);
     setEditorItem(null);
     toast("محصول و رسپی ذخیره شدند؛ مواد جدید به فهرست مواد اولیه متصل شدند.");
