@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
 
@@ -507,3 +507,39 @@ class RoasteryPurchaseOrderItem(models.Model):
 
     def __str__(self) -> str:
         return f"{self.product_name} — {self.package_size} × {self.quantity}"
+
+
+class RoasteryProductReview(models.Model):
+    """One buyer's rating and comment on a product they received."""
+
+    # A review describes its product, so it cannot outlive it.
+    roastery_product = models.ForeignKey(
+        RoasteryProduct, on_delete=models.CASCADE, related_name="reviews"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="roastery_product_reviews",
+    )
+    rating = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(5)]
+    )
+    comment = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["roastery_product", "user"],
+                name="uq_product_review_user",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(rating__gte=1) & models.Q(rating__lte=5),
+                name="chk_roastery_review_rating_range",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.roastery_product} — {self.rating} از ۵"

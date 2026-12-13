@@ -3,7 +3,8 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Prefetch, QuerySet
+from django.db.models import Avg, Count, Prefetch, Q, QuerySet
+from django.db.models.functions import Round
 from django.utils import timezone
 from django.utils.text import slugify
 
@@ -16,6 +17,7 @@ from .models import (
     RoasteryEmployee,
     RoasteryPartnershipRequest,
     RoasteryProduct,
+    RoasteryProductReview,
     RoasteryProductVariant,
     RoasteryPurchaseOrder,
     RoasteryPurchaseOrderItem,
@@ -58,8 +60,23 @@ def ensure_owner_membership(roastery: Roastery) -> RoasteryEmployee:
     return membership
 
 
+def buyer_visible_roasteries() -> QuerySet[Roastery]:
+    """Active roasteries a buyer may browse, with product count and rating summary."""
+    return Roastery.objects.filter(status=Roastery.Status.ACTIVE).annotate(
+        product_count=Count(
+            "products",
+            filter=Q(
+                products__publication_status=RoasteryProduct.PublicationStatus.PUBLISHED
+            ),
+            distinct=True,
+        ),
+        rating_average=Round(Avg("products__reviews__rating"), 2),
+        rating_count=Count("products__reviews", distinct=True),
+    )
+
+
 def buyer_visible_products() -> QuerySet[RoasteryProduct]:
-    """Published products of active roasteries, each with only its active variants."""
+    """Published products of active roasteries, with only active variants and rating summary."""
     return (
         RoasteryProduct.objects.filter(
             publication_status=RoasteryProduct.PublicationStatus.PUBLISHED,
@@ -72,6 +89,10 @@ def buyer_visible_products() -> QuerySet[RoasteryProduct]:
                 queryset=RoasteryProductVariant.objects.filter(is_active=True),
                 to_attr="active_variants",
             )
+        )
+        .annotate(
+            rating_average=Round(Avg("reviews__rating"), 2),
+            rating_count=Count("reviews", distinct=True),
         )
     )
 
@@ -366,3 +387,30 @@ def _cancel(order: RoasteryPurchaseOrder) -> None:
     order.save(
         update_fields=["order_status", "inventory_returned_at", "updated_at"]
     )
+
+
+def add_review(
+    *, user, product: RoasteryProduct, rating: int, comment: str = ""
+) -> RoasteryProductReview:
+    """Only a buyer with a delivered order of this product may rate it, and only once."""
+    delivered = RoasteryPurchaseOrderItem.objects.filter(
+        order__customer__user=user,
+        order__order_status=RoasteryPurchaseOrder.Status.DELIVERED,
+        roastery_product_variant__roastery_product=product,
+    ).exists()
+    if not delivered:
+        raise ValidationError(
+            "ثبت نظر فقط برای خریدارانی که سفارش تحویل‌شده از این محصول دارند ممکن است."
+        )
+    if RoasteryProductReview.objects.filter(roastery_product=product, user=user).exists():
+        raise ValidationError("شما قبلاً برای این محصول نظر ثبت کرده‌اید؛ آن را ویرایش کنید.")
+    return RoasteryProductReview.objects.create(
+        roastery_product=product, user=user, rating=rating, comment=comment
+    )
+
+
+def update_review(*, review: RoasteryProductReview, **fields) -> RoasteryProductReview:
+    for field, value in fields.items():
+        setattr(review, field, value)
+    review.save(update_fields=[*fields, "updated_at"])
+    return review

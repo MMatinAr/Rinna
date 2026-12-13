@@ -11,6 +11,7 @@ from .models import (
     RoasteryEmployee,
     RoasteryPartnershipRequest,
     RoasteryProduct,
+    RoasteryProductReview,
     RoasteryProductVariant,
     RoasteryPurchaseOrder,
     RoasteryPurchaseOrderItem,
@@ -215,6 +216,39 @@ class PublicRoasterySummarySerializer(serializers.ModelSerializer):
         fields = ["id", "name", "slug", "city"]
 
 
+class RatingSummaryField(serializers.SerializerMethodField):
+    """Reads the rating annotations the public querysets add."""
+
+    def to_representation(self, value):
+        return {"average": value.rating_average, "count": value.rating_count}
+
+
+class PublicRoasterySerializer(serializers.ModelSerializer):
+    product_count = serializers.IntegerField(read_only=True)
+    rating = RatingSummaryField()
+
+    class Meta:
+        model = Roastery
+        fields = [
+            "id",
+            "name",
+            "slug",
+            "city",
+            "bio",
+            "avatar",
+            "product_count",
+            "rating",
+        ]
+
+
+class PublicRoasteryDetailSerializer(PublicRoasterySerializer):
+    class Meta(PublicRoasterySerializer.Meta):
+        fields = PublicRoasterySerializer.Meta.fields + [
+            "landline_phone",
+            "mobile_phone",
+        ]
+
+
 class PublicRoasteryProductVariantSerializer(serializers.ModelSerializer):
     class Meta:
         model = RoasteryProductVariant
@@ -226,6 +260,7 @@ class PublicRoasteryProductSerializer(serializers.ModelSerializer):
     variants = PublicRoasteryProductVariantSerializer(
         many=True, read_only=True, source="active_variants"
     )
+    rating = RatingSummaryField()
 
     class Meta:
         model = RoasteryProduct
@@ -244,6 +279,7 @@ class PublicRoasteryProductSerializer(serializers.ModelSerializer):
             "image",
             "roastery",
             "variants",
+            "rating",
         ]
 
 
@@ -483,3 +519,25 @@ class RoasteryOrderCreateSerializer(serializers.Serializer):
 
 class RoasteryOrderStatusSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=RoasteryPurchaseOrder.Status.choices)
+
+
+class RoasteryProductReviewSerializer(serializers.ModelSerializer):
+    author = serializers.CharField(source="user.username", read_only=True)
+
+    class Meta:
+        model = RoasteryProductReview
+        fields = ["id", "author", "rating", "comment", "created_at", "updated_at"]
+        read_only_fields = fields
+
+
+class RoasteryProductReviewWriteSerializer(serializers.Serializer):
+    rating = serializers.IntegerField(
+        min_value=1,
+        max_value=5,
+        error_messages={
+            "min_value": "امتیاز باید عددی بین ۱ تا ۵ باشد.",
+            "max_value": "امتیاز باید عددی بین ۱ تا ۵ باشد.",
+            "invalid": "امتیاز باید عدد صحیح باشد.",
+        },
+    )
+    comment = serializers.CharField(required=False, allow_blank=True, default="")
