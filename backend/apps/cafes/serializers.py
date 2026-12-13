@@ -1,9 +1,20 @@
+from decimal import Decimal
+
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
 from apps.roasteries.serializers import normalize_iran_mobile
 
-from .models import Cafe, CafeEmployee, CafePartnershipRequest, CafeTable
+from .models import (
+    Addon,
+    Cafe,
+    CafeEmployee,
+    CafePartnershipRequest,
+    CafeProduct,
+    CafeProductAddon,
+    CafeTable,
+    ProductCategory,
+)
 
 
 class CafeSerializer(serializers.ModelSerializer):
@@ -151,3 +162,180 @@ class CafePartnershipRequestApproveSerializer(serializers.Serializer):
 
 class CafePartnershipRequestRejectSerializer(serializers.Serializer):
     reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class ProductCategorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ProductCategory
+        fields = [
+            "id",
+            "name",
+            "description",
+            "sort_order",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    def validate(self, attrs):
+        # The cafe is not a serializer field, so the unique pair has to be
+        # checked here instead of by a generated validator.
+        cafe = self.context["cafe"]
+        name = attrs.get("name", getattr(self.instance, "name", None))
+        duplicates = ProductCategory.objects.filter(cafe=cafe, name=name)
+        if self.instance is not None:
+            duplicates = duplicates.exclude(pk=self.instance.pk)
+        if duplicates.exists():
+            raise serializers.ValidationError(
+                {"name": "این نام دسته‌بندی قبلاً در این کافه ثبت شده است."}
+            )
+        return attrs
+
+
+class CafeProductAddonSerializer(serializers.ModelSerializer):
+    addon_name = serializers.CharField(source="addon.name", read_only=True)
+    addon_price = serializers.DecimalField(
+        source="addon.price", max_digits=14, decimal_places=2, read_only=True
+    )
+    addon_status = serializers.CharField(source="addon.status", read_only=True)
+
+    class Meta:
+        model = CafeProductAddon
+        fields = ["id", "addon", "addon_name", "addon_price", "addon_status"]
+        read_only_fields = ["id"]
+
+    def validate(self, attrs):
+        product = self.context["cafe_product"]
+        addon = attrs["addon"]
+        if addon.cafe_id != product.cafe_id:
+            raise serializers.ValidationError(
+                {"addon": "این افزودنی متعلق به این کافه نیست."}
+            )
+        if CafeProductAddon.objects.filter(cafe_product=product, addon=addon).exists():
+            raise serializers.ValidationError(
+                {"addon": "این افزودنی قبلاً به این محصول وصل شده است."}
+            )
+        return attrs
+
+
+class CafeProductSerializer(serializers.ModelSerializer):
+    price = serializers.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        min_value=0,
+        error_messages={"min_value": "قیمت نمی‌تواند منفی باشد."},
+    )
+    category_name = serializers.SerializerMethodField()
+    addons = CafeProductAddonSerializer(
+        source="addon_links", many=True, read_only=True
+    )
+
+    class Meta:
+        model = CafeProduct
+        fields = [
+            "id",
+            "category",
+            "category_name",
+            "name",
+            "description",
+            "image",
+            "price",
+            "status",
+            "addons",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    def get_category_name(self, obj):
+        return obj.category.name if obj.category else None
+
+    def validate_category(self, value):
+        if value.cafe_id != self.context["cafe"].id:
+            raise serializers.ValidationError("این دسته‌بندی متعلق به این کافه نیست.")
+        return value
+
+
+class AddonSerializer(serializers.ModelSerializer):
+    price = serializers.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        min_value=0,
+        default=Decimal("0"),
+        error_messages={"min_value": "قیمت نمی‌تواند منفی باشد."},
+    )
+
+    class Meta:
+        model = Addon
+        fields = [
+            "id",
+            "name",
+            "description",
+            "price",
+            "status",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+
+class PublicMenuAddonSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Addon
+        fields = ["id", "name", "description", "price"]
+
+
+class PublicMenuProductSerializer(serializers.ModelSerializer):
+    is_orderable = serializers.SerializerMethodField()
+    addons = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CafeProduct
+        fields = [
+            "id",
+            "name",
+            "description",
+            "image",
+            "price",
+            "status",
+            "is_orderable",
+            "addons",
+        ]
+
+    def get_is_orderable(self, obj):
+        return obj.status == CafeProduct.Status.PUBLISHED
+
+    def get_addons(self, obj):
+        return PublicMenuAddonSerializer(
+            [link.addon for link in obj.menu_addons], many=True
+        ).data
+
+
+class PublicMenuCategorySerializer(serializers.ModelSerializer):
+    products = PublicMenuProductSerializer(source="menu_products", many=True)
+
+    class Meta:
+        model = ProductCategory
+        fields = ["id", "name", "description", "sort_order", "products"]
+
+
+class PublicMenuCafeSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Cafe
+        fields = [
+            "id",
+            "name",
+            "slug",
+            "description",
+            "logo",
+            "brand_color",
+            "address_text",
+            "city",
+        ]
+
+
+class PublicCafeMenuSerializer(serializers.Serializer):
+    cafe = PublicMenuCafeSerializer()
+    categories = PublicMenuCategorySerializer(many=True)
+    uncategorized_products = PublicMenuProductSerializer(many=True)

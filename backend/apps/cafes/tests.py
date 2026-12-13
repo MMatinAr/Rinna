@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
@@ -7,7 +9,16 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from .models import Cafe, CafeEmployee, CafePartnershipRequest, CafeTable
+from .models import (
+    Addon,
+    Cafe,
+    CafeEmployee,
+    CafePartnershipRequest,
+    CafeProduct,
+    CafeProductAddon,
+    CafeTable,
+    ProductCategory,
+)
 
 User = get_user_model()
 
@@ -708,3 +719,740 @@ class PartnershipRequestAdminTests(CafeApiTestCase):
                 reviewed_by=self.admin_user,
                 reviewed_at=timezone.now(),
             )
+
+
+class CategoryTests(CafeApiTestCase):
+    def test_manager_creates_category(self):
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-category-list"),
+            {"name": "قهوه گرم", "sort_order": 2},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        category = ProductCategory.objects.get(cafe=self.cafe, name="قهوه گرم")
+        self.assertEqual(response.data["id"], category.id)
+        self.assertEqual(category.sort_order, 2)
+        self.assertTrue(category.is_active)
+
+    def test_duplicate_name_is_rejected(self):
+        ProductCategory.objects.create(cafe=self.cafe, name="قهوه گرم")
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-category-list"), {"name": "قهوه گرم"}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("name", response.data)
+
+    def test_same_name_in_another_cafe_is_allowed(self):
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        ProductCategory.objects.create(cafe=other_cafe, name="قهوه گرم")
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-category-list"), {"name": "قهوه گرم"}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_category_list_shows_only_this_cafe_sorted_by_order(self):
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        ProductCategory.objects.create(cafe=other_cafe, name="قهوه سرد")
+        second = ProductCategory.objects.create(
+            cafe=self.cafe, name="قهوه گرم", sort_order=2
+        )
+        first = ProductCategory.objects.create(
+            cafe=self.cafe, name="دسر", sort_order=1
+        )
+        self.authenticate(self.staff)
+
+        response = self.client.get(self.url("cafe-category-list"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["id"] for item in response.data["results"]],
+            [first.id, second.id],
+        )
+
+    def test_manager_edits_category(self):
+        category = ProductCategory.objects.create(cafe=self.cafe, name="قهوه گرم")
+        self.authenticate(self.manager)
+
+        response = self.client.patch(
+            self.url("cafe-category-detail", pk=category.pk),
+            {"name": "قهوه گرم و سرد", "is_active": False},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        category.refresh_from_db()
+        self.assertEqual(category.name, "قهوه گرم و سرد")
+        self.assertFalse(category.is_active)
+
+    def test_renaming_to_an_existing_name_is_rejected(self):
+        ProductCategory.objects.create(cafe=self.cafe, name="قهوه گرم")
+        category = ProductCategory.objects.create(cafe=self.cafe, name="دسر")
+        self.authenticate(self.manager)
+
+        response = self.client.patch(
+            self.url("cafe-category-detail", pk=category.pk),
+            {"name": "قهوه گرم"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("name", response.data)
+        category.refresh_from_db()
+        self.assertEqual(category.name, "دسر")
+
+    def test_empty_category_is_deleted(self):
+        category = ProductCategory.objects.create(cafe=self.cafe, name="دسر")
+        self.authenticate(self.manager)
+
+        response = self.client.delete(self.url("cafe-category-detail", pk=category.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(ProductCategory.objects.filter(pk=category.pk).exists())
+
+    def test_category_with_products_is_not_deleted(self):
+        category = ProductCategory.objects.create(cafe=self.cafe, name="قهوه گرم")
+        CafeProduct.objects.create(
+            cafe=self.cafe, category=category, name="اسپرسو", price=85000
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.delete(self.url("cafe-category-detail", pk=category.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(ProductCategory.objects.filter(pk=category.pk).exists())
+
+    def test_category_of_another_cafe_is_not_reachable(self):
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        other_category = ProductCategory.objects.create(cafe=other_cafe, name="دسر")
+        self.authenticate(self.manager)
+
+        response = self.client.get(
+            self.url("cafe-category-detail", pk=other_category.pk)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_employee_cannot_write(self):
+        self.authenticate(self.staff)
+
+        response = self.client.post(
+            self.url("cafe-category-list"), {"name": "دسر"}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_anonymous_request_is_rejected(self):
+        response = self.client.get(self.url("cafe-category-list"))
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_database_rejects_duplicate_name(self):
+        ProductCategory.objects.create(cafe=self.cafe, name="قهوه گرم")
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ProductCategory.objects.create(cafe=self.cafe, name="قهوه گرم")
+
+
+class ProductTests(CafeApiTestCase):
+    def test_manager_creates_product(self):
+        category = ProductCategory.objects.create(cafe=self.cafe, name="قهوه گرم")
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-product-list"),
+            {"name": "اسپرسو", "category": category.id, "price": "85000"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        product = CafeProduct.objects.get(cafe=self.cafe, name="اسپرسو")
+        self.assertEqual(response.data["id"], product.id)
+        self.assertEqual(response.data["category_name"], "قهوه گرم")
+        self.assertEqual(product.price, Decimal("85000.00"))
+        self.assertEqual(product.status, CafeProduct.Status.DRAFT)
+
+    def test_product_without_category_is_created(self):
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-product-list"),
+            {"name": "چای", "price": "0"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertIsNone(response.data["category"])
+        self.assertIsNone(response.data["category_name"])
+
+    def test_category_of_another_cafe_is_rejected(self):
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        other_category = ProductCategory.objects.create(cafe=other_cafe, name="دسر")
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-product-list"),
+            {"name": "اسپرسو", "category": other_category.id, "price": "85000"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("category", response.data)
+        self.assertFalse(CafeProduct.objects.exists())
+
+    def test_negative_price_is_rejected(self):
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-product-list"),
+            {"name": "اسپرسو", "price": "-1000"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("price", response.data)
+        self.assertFalse(CafeProduct.objects.exists())
+
+    def test_unknown_status_is_rejected(self):
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-product-list"),
+            {"name": "اسپرسو", "price": "85000", "status": "sold_out"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("status", response.data)
+
+    def test_manager_publishes_product(self):
+        product = CafeProduct.objects.create(
+            cafe=self.cafe, name="اسپرسو", price=85000
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.patch(
+            self.url("cafe-product-detail", pk=product.pk),
+            {"status": CafeProduct.Status.PUBLISHED},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        product.refresh_from_db()
+        self.assertEqual(product.status, CafeProduct.Status.PUBLISHED)
+
+    def test_product_list_shows_only_this_cafe(self):
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        CafeProduct.objects.create(cafe=other_cafe, name="چای", price=40000)
+        product = CafeProduct.objects.create(
+            cafe=self.cafe, name="اسپرسو", price=85000
+        )
+        self.authenticate(self.staff)
+
+        response = self.client.get(self.url("cafe-product-list"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["id"] for item in response.data["results"]], [product.id]
+        )
+
+    def test_product_carries_its_addons(self):
+        product = CafeProduct.objects.create(
+            cafe=self.cafe, name="اسپرسو", price=85000
+        )
+        addon = Addon.objects.create(cafe=self.cafe, name="شیر", price=15000)
+        link = CafeProductAddon.objects.create(cafe_product=product, addon=addon)
+        self.authenticate(self.staff)
+
+        response = self.client.get(self.url("cafe-product-detail", pk=product.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data["addons"],
+            [
+                {
+                    "id": link.id,
+                    "addon": addon.id,
+                    "addon_name": "شیر",
+                    "addon_price": "15000.00",
+                    "addon_status": "active",
+                }
+            ],
+        )
+
+    def test_deleting_a_product_archives_it(self):
+        product = CafeProduct.objects.create(
+            cafe=self.cafe, name="اسپرسو", price=85000
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.delete(self.url("cafe-product-detail", pk=product.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        product.refresh_from_db()
+        self.assertEqual(product.status, CafeProduct.Status.ARCHIVED)
+
+    def test_product_of_another_cafe_is_not_reachable(self):
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        other_product = CafeProduct.objects.create(
+            cafe=other_cafe, name="چای", price=40000
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.get(self.url("cafe-product-detail", pk=other_product.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_employee_cannot_write(self):
+        self.authenticate(self.staff)
+
+        response = self.client.post(
+            self.url("cafe-product-list"),
+            {"name": "اسپرسو", "price": "85000"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_database_rejects_negative_price(self):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CafeProduct.objects.create(cafe=self.cafe, name="اسپرسو", price=-1)
+
+
+class AddonTests(CafeApiTestCase):
+    def test_manager_creates_addon(self):
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-addon-list"), {"name": "شیر"}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        addon = Addon.objects.get(cafe=self.cafe, name="شیر")
+        self.assertEqual(response.data["id"], addon.id)
+        self.assertEqual(addon.price, Decimal("0.00"))
+        self.assertEqual(addon.status, Addon.Status.ACTIVE)
+
+    def test_manager_creates_addon_with_price(self):
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-addon-list"),
+            {"name": "شیر", "price": "15000", "description": "شیر تازه"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["price"], "15000.00")
+
+    def test_negative_price_is_rejected(self):
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-addon-list"),
+            {"name": "شیر", "price": "-1000"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("price", response.data)
+        self.assertFalse(Addon.objects.exists())
+
+    def test_manager_deactivates_addon(self):
+        addon = Addon.objects.create(cafe=self.cafe, name="شیر", price=15000)
+        self.authenticate(self.manager)
+
+        response = self.client.patch(
+            self.url("cafe-addon-detail", pk=addon.pk),
+            {"status": Addon.Status.INACTIVE},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        addon.refresh_from_db()
+        self.assertEqual(addon.status, Addon.Status.INACTIVE)
+
+    def test_addon_list_shows_only_this_cafe(self):
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        Addon.objects.create(cafe=other_cafe, name="عسل")
+        addon = Addon.objects.create(cafe=self.cafe, name="شیر")
+        self.authenticate(self.staff)
+
+        response = self.client.get(self.url("cafe-addon-list"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["id"] for item in response.data["results"]], [addon.id]
+        )
+
+    def test_deleting_an_addon_deactivates_it(self):
+        addon = Addon.objects.create(cafe=self.cafe, name="شیر")
+        self.authenticate(self.manager)
+
+        response = self.client.delete(self.url("cafe-addon-detail", pk=addon.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        addon.refresh_from_db()
+        self.assertEqual(addon.status, Addon.Status.INACTIVE)
+
+    def test_addon_of_another_cafe_is_not_reachable(self):
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        other_addon = Addon.objects.create(cafe=other_cafe, name="عسل")
+        self.authenticate(self.manager)
+
+        response = self.client.get(self.url("cafe-addon-detail", pk=other_addon.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_employee_cannot_write(self):
+        self.authenticate(self.staff)
+
+        response = self.client.post(
+            self.url("cafe-addon-list"), {"name": "شیر"}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_database_rejects_negative_price(self):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Addon.objects.create(cafe=self.cafe, name="شیر", price=-1)
+
+
+class ProductAddonLinkTests(CafeApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.product = CafeProduct.objects.create(
+            cafe=self.cafe, name="اسپرسو", price=85000
+        )
+        self.addon = Addon.objects.create(cafe=self.cafe, name="شیر", price=15000)
+
+    def test_manager_attaches_addon(self):
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-product-addon-list", product_pk=self.product.pk),
+            {"addon": self.addon.id},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        link = CafeProductAddon.objects.get(
+            cafe_product=self.product, addon=self.addon
+        )
+        self.assertEqual(response.data["id"], link.id)
+        self.assertEqual(response.data["addon_name"], "شیر")
+        self.assertEqual(response.data["addon_price"], "15000.00")
+
+    def test_duplicate_link_is_rejected(self):
+        CafeProductAddon.objects.create(
+            cafe_product=self.product, addon=self.addon
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-product-addon-list", product_pk=self.product.pk),
+            {"addon": self.addon.id},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("addon", response.data)
+        self.assertEqual(CafeProductAddon.objects.count(), 1)
+
+    def test_addon_of_another_cafe_is_rejected(self):
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        other_addon = Addon.objects.create(cafe=other_cafe, name="عسل")
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-product-addon-list", product_pk=self.product.pk),
+            {"addon": other_addon.id},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("addon", response.data)
+        self.assertFalse(CafeProductAddon.objects.exists())
+
+    def test_link_list_shows_only_this_product(self):
+        other_product = CafeProduct.objects.create(
+            cafe=self.cafe, name="لاته", price=110000
+        )
+        other_addon = Addon.objects.create(cafe=self.cafe, name="عسل")
+        link = CafeProductAddon.objects.create(
+            cafe_product=self.product, addon=self.addon
+        )
+        CafeProductAddon.objects.create(
+            cafe_product=other_product, addon=other_addon
+        )
+        self.authenticate(self.staff)
+
+        response = self.client.get(
+            self.url("cafe-product-addon-list", product_pk=self.product.pk)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["id"] for item in response.data["results"]], [link.id]
+        )
+
+    def test_manager_detaches_addon(self):
+        CafeProductAddon.objects.create(
+            cafe_product=self.product, addon=self.addon
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.delete(
+            self.url(
+                "cafe-product-addon-detail",
+                product_pk=self.product.pk,
+                addon_pk=self.addon.pk,
+            )
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(CafeProductAddon.objects.exists())
+        self.assertTrue(Addon.objects.filter(pk=self.addon.pk).exists())
+
+    def test_detaching_an_addon_that_is_not_attached_is_not_found(self):
+        self.authenticate(self.manager)
+
+        response = self.client.delete(
+            self.url(
+                "cafe-product-addon-detail",
+                product_pk=self.product.pk,
+                addon_pk=self.addon.pk,
+            )
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_product_of_another_cafe_is_not_reachable(self):
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        other_product = CafeProduct.objects.create(
+            cafe=other_cafe, name="چای", price=40000
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.get(
+            self.url("cafe-product-addon-list", product_pk=other_product.pk)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_employee_cannot_write(self):
+        self.authenticate(self.staff)
+
+        response = self.client.post(
+            self.url("cafe-product-addon-list", product_pk=self.product.pk),
+            {"addon": self.addon.id},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_database_rejects_duplicate_link(self):
+        CafeProductAddon.objects.create(
+            cafe_product=self.product, addon=self.addon
+        )
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CafeProductAddon.objects.create(
+                cafe_product=self.product, addon=self.addon
+            )
+
+
+class PublicMenuTests(CafeApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.hot = ProductCategory.objects.create(
+            cafe=self.cafe, name="قهوه گرم", sort_order=1
+        )
+        self.cold = ProductCategory.objects.create(
+            cafe=self.cafe, name="قهوه سرد", sort_order=2
+        )
+        self.hidden = ProductCategory.objects.create(
+            cafe=self.cafe, name="مخفی", is_active=False
+        )
+        ProductCategory.objects.create(cafe=self.cafe, name="دسر", sort_order=3)
+        self.espresso = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.hot,
+            name="اسپرسو",
+            price=85000,
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.latte = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.hot,
+            name="لاته",
+            price=110000,
+            status=CafeProduct.Status.UNAVAILABLE,
+        )
+        CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.hot,
+            name="پیش‌نویس",
+            price=60000,
+            status=CafeProduct.Status.DRAFT,
+        )
+        CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.hot,
+            name="بایگانی",
+            price=60000,
+            status=CafeProduct.Status.ARCHIVED,
+        )
+        CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.cold,
+            name="آیس لاته",
+            price=120000,
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.hidden,
+            name="محصول مخفی",
+            price=60000,
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.tea = CafeProduct.objects.create(
+            cafe=self.cafe,
+            name="چای",
+            price=40000,
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.milk = Addon.objects.create(cafe=self.cafe, name="شیر", price=15000)
+        self.syrup = Addon.objects.create(
+            cafe=self.cafe,
+            name="سیروپ",
+            price=20000,
+            status=Addon.Status.INACTIVE,
+        )
+        CafeProductAddon.objects.create(cafe_product=self.espresso, addon=self.milk)
+        CafeProductAddon.objects.create(cafe_product=self.espresso, addon=self.syrup)
+
+    def test_anonymous_customer_reads_the_menu(self):
+        response = self.client.get(self.url("cafe-public-menu"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["cafe"]["slug"], "sample-cafe")
+        self.assertEqual(
+            [category["name"] for category in response.data["categories"]],
+            ["قهوه گرم", "قهوه سرد"],
+        )
+        self.assertEqual(
+            [
+                product["name"]
+                for product in response.data["categories"][0]["products"]
+            ],
+            ["اسپرسو", "لاته"],
+        )
+        self.assertEqual(
+            [
+                product["name"]
+                for product in response.data["categories"][1]["products"]
+            ],
+            ["آیس لاته"],
+        )
+        self.assertEqual(
+            [product["name"] for product in response.data["uncategorized_products"]],
+            ["چای"],
+        )
+
+    def test_unavailable_product_is_visible_but_not_orderable(self):
+        response = self.client.get(self.url("cafe-public-menu"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        products = {
+            product["name"]: product
+            for product in response.data["categories"][0]["products"]
+        }
+        self.assertTrue(products["اسپرسو"]["is_orderable"])
+        self.assertFalse(products["لاته"]["is_orderable"])
+        self.assertEqual(products["لاته"]["status"], CafeProduct.Status.UNAVAILABLE)
+
+    def test_only_active_addons_are_offered(self):
+        response = self.client.get(self.url("cafe-public-menu"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        espresso = response.data["categories"][0]["products"][0]
+        self.assertEqual(
+            espresso["addons"],
+            [
+                {
+                    "id": self.milk.id,
+                    "name": "شیر",
+                    "description": "",
+                    "price": "15000.00",
+                }
+            ],
+        )
+
+    def test_menu_shows_only_this_cafe(self):
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        other_category = ProductCategory.objects.create(
+            cafe=other_cafe, name="قهوه گرم"
+        )
+        CafeProduct.objects.create(
+            cafe=other_cafe,
+            category=other_category,
+            name="موکا",
+            price=90000,
+            status=CafeProduct.Status.PUBLISHED,
+        )
+
+        response = self.client.get(self.url("cafe-public-menu"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [
+                product["name"]
+                for product in response.data["categories"][0]["products"]
+            ],
+            ["اسپرسو", "لاته"],
+        )
+        self.assertEqual(
+            [product["name"] for product in response.data["uncategorized_products"]],
+            ["چای"],
+        )
+
+    def test_deactivating_a_category_hides_its_products(self):
+        self.hot.is_active = False
+        self.hot.save(update_fields=["is_active"])
+
+        response = self.client.get(self.url("cafe-public-menu"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [category["name"] for category in response.data["categories"]],
+            ["قهوه سرد"],
+        )
+        self.assertEqual(
+            [product["name"] for product in response.data["uncategorized_products"]],
+            ["چای"],
+        )
+
+    def test_inactive_cafe_is_not_found(self):
+        self.cafe.is_active = False
+        self.cafe.save(update_fields=["is_active"])
+
+        response = self.client.get(self.url("cafe-public-menu"))
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_unknown_cafe_is_not_found(self):
+        response = self.client.get(
+            reverse("cafe-public-menu", kwargs={"cafe_slug": "no-such-cafe"})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)

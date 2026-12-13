@@ -1,6 +1,15 @@
 from django.contrib import admin
 
-from .models import Cafe, CafeEmployee, CafePartnershipRequest, CafeTable
+from .models import (
+    Addon,
+    Cafe,
+    CafeEmployee,
+    CafePartnershipRequest,
+    CafeProduct,
+    CafeProductAddon,
+    CafeTable,
+    ProductCategory,
+)
 
 
 @admin.register(Cafe)
@@ -33,3 +42,34 @@ class CafePartnershipRequestAdmin(admin.ModelAdmin):
     list_filter = ["status", "city"]
     search_fields = ["cafe_name", "manager_full_name", "phone"]
     readonly_fields = ["created_at", "updated_at"]
+
+
+@admin.register(ProductCategory)
+class ProductCategoryAdmin(admin.ModelAdmin):
+    list_display = ["name", "cafe", "sort_order", "is_active"]
+    list_filter = ["is_active", "cafe"]
+    search_fields = ["name", "cafe__name"]
+    readonly_fields = ["created_at", "updated_at"]
+
+
+@admin.register(CafeProduct)
+class CafeProductAdmin(admin.ModelAdmin):
+    list_display = ["name", "cafe", "category", "price", "status"]
+    list_filter = ["status", "cafe"]
+    search_fields = ["name", "cafe__name"]
+    readonly_fields = ["created_at", "updated_at"]
+
+
+@admin.register(Addon)
+class AddonAdmin(admin.ModelAdmin):
+    list_display = ["name", "cafe", "price", "status"]
+    list_filter = ["status", "cafe"]
+    search_fields = ["name", "cafe__name"]
+    readonly_fields = ["created_at", "updated_at"]
+
+
+@admin.register(CafeProductAddon)
+class CafeProductAddonAdmin(admin.ModelAdmin):
+    list_display = ["cafe_product", "addon"]
+    list_filter = ["cafe_product__cafe"]
+    search_fields = ["cafe_product__name", "addon__name"]

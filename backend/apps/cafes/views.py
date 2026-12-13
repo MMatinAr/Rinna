@@ -1,3 +1,4 @@
+from django.shortcuts import get_object_or_404
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -6,15 +7,35 @@ from rest_framework.throttling import ScopedRateThrottle
 
 from apps.roasteries.api_errors import run_service
 
-from .models import CafeEmployee, CafeTable
+from .models import (
+    Addon,
+    Cafe,
+    CafeEmployee,
+    CafeProduct,
+    CafeProductAddon,
+    CafeTable,
+    ProductCategory,
+)
 from .serializers import (
+    AddonSerializer,
     CafeEmployeeCreateSerializer,
     CafeEmployeeSerializer,
     CafePartnershipRequestCreateSerializer,
+    CafeProductAddonSerializer,
+    CafeProductSerializer,
     CafeSerializer,
     CafeTableSerializer,
+    ProductCategorySerializer,
+    PublicCafeMenuSerializer,
 )
-from .services import deactivate_table, ensure_not_last_manager
+from .services import (
+    archive_product,
+    deactivate_addon,
+    deactivate_table,
+    ensure_category_has_no_products,
+    ensure_not_last_manager,
+    public_menu,
+)
 
 
 class CafeAccessMixin:
@@ -131,3 +152,93 @@ class PublicCafePartnershipRequestViewSet(viewsets.ModelViewSet):
             },
             status=status.HTTP_201_CREATED,
         )
+
+
+class ProductCategoryViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    serializer_class = ProductCategorySerializer
+
+    def get_queryset(self):
+        return ProductCategory.objects.filter(cafe=self.membership.cafe)
+
+    def perform_create(self, serializer):
+        serializer.save(cafe=self.membership.cafe)
+
+    def perform_destroy(self, instance):
+        run_service(ensure_category_has_no_products, category=instance)
+        instance.delete()
+
+
+class CafeProductViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    serializer_class = CafeProductSerializer
+
+    def get_queryset(self):
+        return (
+            CafeProduct.objects.filter(cafe=self.membership.cafe)
+            .select_related("category")
+            .prefetch_related("addon_links__addon")
+        )
+
+    def perform_create(self, serializer):
+        serializer.save(cafe=self.membership.cafe)
+
+    def perform_destroy(self, instance):
+        archive_product(instance)
+
+
+class AddonViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    serializer_class = AddonSerializer
+
+    def get_queryset(self):
+        return Addon.objects.filter(cafe=self.membership.cafe)
+
+    def perform_create(self, serializer):
+        serializer.save(cafe=self.membership.cafe)
+
+    def perform_destroy(self, instance):
+        deactivate_addon(instance)
+
+
+class CafeProductAddonViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """The addons a product offers; the detail route is keyed by the addon id."""
+
+    serializer_class = CafeProductAddonSerializer
+    product = None
+    lookup_field = "addon_id"
+    lookup_url_kwarg = "addon_pk"
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        self.product = get_object_or_404(
+            CafeProduct, pk=self.kwargs["product_pk"], cafe=self.membership.cafe
+        )
+
+    def get_queryset(self):
+        return CafeProductAddon.objects.filter(
+            cafe_product=self.product
+        ).select_related("addon")
+
+    def get_serializer_context(self):
+        # The browsable API builds a serializer while rendering error responses,
+        # which happens before initial() has resolved the product.
+        context = super().get_serializer_context()
+        if self.product is not None:
+            context["cafe_product"] = self.product
+        return context
+
+    def perform_create(self, serializer):
+        serializer.save(cafe_product=self.product)
+
+
+class PublicCafeMenuViewSet(viewsets.ReadOnlyModelViewSet):
+    """The menu a customer sees; the manager workspace lives in the viewsets above."""
+
+    permission_classes = [permissions.AllowAny]
+    serializer_class = PublicCafeMenuSerializer
+    lookup_field = "slug"
+    lookup_url_kwarg = "cafe_slug"
+
+    def get_queryset(self):
+        return Cafe.objects.filter(is_active=True)
+
+    def retrieve(self, request, *args, **kwargs):
+        return Response(PublicCafeMenuSerializer(public_menu(self.get_object())).data)

@@ -1,10 +1,20 @@
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Prefetch, Q
 from django.utils import timezone
 from django.utils.text import slugify
 
-from .models import Cafe, CafeEmployee, CafePartnershipRequest, CafeTable
+from .models import (
+    Addon,
+    Cafe,
+    CafeEmployee,
+    CafePartnershipRequest,
+    CafeProduct,
+    CafeProductAddon,
+    CafeTable,
+    ProductCategory,
+)
 
 
 def unique_cafe_slug(name: str) -> str:
@@ -114,3 +124,73 @@ def deactivate_table(table: CafeTable) -> CafeTable:
         table.is_active = False
         table.save(update_fields=["is_active", "updated_at"])
     return table
+
+
+def ensure_category_has_no_products(category: ProductCategory) -> None:
+    if category.products.exists():
+        raise ValidationError(
+            "این دسته‌بندی محصول دارد؛ ابتدا محصول‌های آن را جابه‌جا یا بایگانی کنید."
+        )
+
+
+def archive_product(product: CafeProduct) -> CafeProduct:
+    """Keep the row so carts and orders that reference it stay intact."""
+    if product.status != CafeProduct.Status.ARCHIVED:
+        product.status = CafeProduct.Status.ARCHIVED
+        product.save(update_fields=["status", "updated_at"])
+    return product
+
+
+def deactivate_addon(addon: Addon) -> Addon:
+    """Keep the row so products, carts and orders that reference it stay intact."""
+    if addon.status != Addon.Status.INACTIVE:
+        addon.status = Addon.Status.INACTIVE
+        addon.save(update_fields=["status", "updated_at"])
+    return addon
+
+
+def public_menu(cafe: Cafe) -> dict:
+    """The menu a customer sees: active categories with their sellable products."""
+    categories = list(
+        ProductCategory.objects.filter(cafe=cafe, is_active=True).order_by(
+            "sort_order", "id"
+        )
+    )
+    products = (
+        CafeProduct.objects.filter(
+            cafe=cafe,
+            status__in=[CafeProduct.Status.PUBLISHED, CafeProduct.Status.UNAVAILABLE],
+        )
+        .filter(Q(category__isnull=True) | Q(category__is_active=True))
+        .prefetch_related(
+            Prefetch(
+                "addon_links",
+                queryset=CafeProductAddon.objects.filter(
+                    addon__status=Addon.Status.ACTIVE
+                ).select_related("addon"),
+                to_attr="menu_addons",
+            )
+        )
+        .order_by("id")
+    )
+
+    grouped = {category.id: [] for category in categories}
+    uncategorized = []
+    for product in products:
+        bucket = grouped.get(product.category_id)
+        if bucket is None:
+            uncategorized.append(product)
+        else:
+            bucket.append(product)
+
+    menu_categories = []
+    for category in categories:
+        if grouped[category.id]:
+            category.menu_products = grouped[category.id]
+            menu_categories.append(category)
+
+    return {
+        "cafe": cafe,
+        "categories": menu_categories,
+        "uncategorized_products": uncategorized,
+    }

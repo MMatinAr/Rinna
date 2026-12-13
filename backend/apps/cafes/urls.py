@@ -1,9 +1,14 @@
 from django.urls import path
 
 from .views import (
+    AddonViewSet,
     CafeEmployeeViewSet,
+    CafeProductAddonViewSet,
+    CafeProductViewSet,
     CafeTableViewSet,
     CafeViewSet,
+    ProductCategoryViewSet,
+    PublicCafeMenuViewSet,
     PublicCafePartnershipRequestViewSet,
 )
 
@@ -49,5 +54,68 @@ urlpatterns = [
             }
         ),
         name="cafe-table-detail",
+    ),
+    path(
+        "<str:cafe_slug>/menu/",
+        PublicCafeMenuViewSet.as_view({"get": "retrieve"}),
+        name="cafe-public-menu",
+    ),
+    path(
+        "<str:cafe_slug>/menu/categories/",
+        ProductCategoryViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-category-list",
+    ),
+    path(
+        "<str:cafe_slug>/menu/categories/<int:pk>/",
+        ProductCategoryViewSet.as_view(
+            {
+                "get": "retrieve",
+                "patch": "partial_update",
+                "delete": "destroy",
+            }
+        ),
+        name="cafe-category-detail",
+    ),
+    path(
+        "<str:cafe_slug>/menu/products/",
+        CafeProductViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-product-list",
+    ),
+    path(
+        "<str:cafe_slug>/menu/products/<int:pk>/",
+        CafeProductViewSet.as_view(
+            {
+                "get": "retrieve",
+                "patch": "partial_update",
+                "delete": "destroy",
+            }
+        ),
+        name="cafe-product-detail",
+    ),
+    path(
+        "<str:cafe_slug>/menu/products/<int:product_pk>/addons/",
+        CafeProductAddonViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-product-addon-list",
+    ),
+    path(
+        "<str:cafe_slug>/menu/products/<int:product_pk>/addons/<int:addon_pk>/",
+        CafeProductAddonViewSet.as_view({"delete": "destroy"}),
+        name="cafe-product-addon-detail",
+    ),
+    path(
+        "<str:cafe_slug>/menu/addons/",
+        AddonViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-addon-list",
+    ),
+    path(
+        "<str:cafe_slug>/menu/addons/<int:pk>/",
+        AddonViewSet.as_view(
+            {
+                "get": "retrieve",
+                "patch": "partial_update",
+                "delete": "destroy",
+            }
+        ),
+        name="cafe-addon-detail",
     ),
 ]

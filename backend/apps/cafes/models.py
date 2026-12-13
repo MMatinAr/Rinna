@@ -1,7 +1,8 @@
+from decimal import Decimal
 from uuid import uuid4
 
 from django.conf import settings
-from django.core.validators import RegexValidator
+from django.core.validators import MinValueValidator, RegexValidator
 from django.db import models
 
 HEX_COLOR_VALIDATOR = RegexValidator(
@@ -159,3 +160,129 @@ class CafePartnershipRequest(models.Model):
 
     def __str__(self) -> str:
         return f"{self.cafe_name} — {self.get_status_display()}"
+
+
+class ProductCategory(models.Model):
+    """A menu section of one cafe."""
+
+    cafe = models.ForeignKey(Cafe, on_delete=models.PROTECT, related_name="categories")
+    name = models.CharField(max_length=120)
+    description = models.TextField(blank=True)
+    sort_order = models.IntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cafe", "name"],
+                name="uq_cafe_category_name",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.cafe} — {self.name}"
+
+
+class CafeProduct(models.Model):
+    """A sellable menu item; it differs from an inventory ingredient."""
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "پیش‌نویس"
+        PUBLISHED = "published", "منتشرشده"
+        UNAVAILABLE = "unavailable", "موقتاً ناموجود"
+        ARCHIVED = "archived", "بایگانی‌شده"
+
+    cafe = models.ForeignKey(Cafe, on_delete=models.PROTECT, related_name="products")
+    category = models.ForeignKey(
+        ProductCategory,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="products",
+    )
+    name = models.CharField(max_length=180)
+    description = models.TextField(blank=True)
+    image = models.ImageField(upload_to="cafe-products/", blank=True)
+    price = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0"))],
+    )
+    status = models.CharField(
+        max_length=40, choices=Status.choices, default=Status.DRAFT
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(price__gte=0),
+                name="chk_cafe_product_price_nonneg",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.cafe} — {self.name}"
+
+
+class Addon(models.Model):
+    """An optional extra a customer may add to a menu product."""
+
+    class Status(models.TextChoices):
+        ACTIVE = "active", "فعال"
+        INACTIVE = "inactive", "غیرفعال"
+
+    cafe = models.ForeignKey(Cafe, on_delete=models.PROTECT, related_name="addons")
+    name = models.CharField(max_length=120)
+    description = models.TextField(blank=True)
+    price = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        default=0,
+        validators=[MinValueValidator(Decimal("0"))],
+    )
+    status = models.CharField(
+        max_length=40, choices=Status.choices, default=Status.ACTIVE
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(price__gte=0),
+                name="chk_cafe_addon_price_nonneg",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.cafe} — {self.name}"
+
+
+class CafeProductAddon(models.Model):
+    """Which addons may be chosen with which menu product."""
+
+    cafe_product = models.ForeignKey(
+        CafeProduct, on_delete=models.CASCADE, related_name="addon_links"
+    )
+    addon = models.ForeignKey(
+        Addon, on_delete=models.CASCADE, related_name="product_links"
+    )
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cafe_product", "addon"],
+                name="uq_cafe_product_addon",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.cafe_product} + {self.addon}"
