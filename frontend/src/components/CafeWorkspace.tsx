@@ -538,44 +538,91 @@ function UsersPage({staff,setStaff,cafeName,toast}:{staff:CafeStaff[];setStaff:D
  </section>;
 }
 
-type DigitalMenuSettings = { theme: "minimal" | "classic" | "modern"; showPrices: boolean; showUnavailable: boolean; published: boolean };
-function DigitalMenuPage({brandColor,cafeName,cafeSlug,storageKey,items,toast}:{brandColor:string;cafeName:string;cafeSlug:string;storageKey:string;items:CafeMenuItem[];toast:(message:string)=>void}) {
- const [settings,setSettings]=useState<DigitalMenuSettings>(()=>{try{return {...{theme:"minimal",showPrices:true,showUnavailable:false,published:false},...JSON.parse(localStorage.getItem(storageKey)||"{}")};}catch{return {theme:"minimal",showPrices:true,showUnavailable:false,published:false};}});
- const [showQrSettings,setShowQrSettings]=useState(false),[qrColor,setQrColor]=useState<"brand"|"black">("brand");
+type DigitalMenuSettings = {
+ theme:"minimal"|"classic"|"modern"|"editorial";
+ appearance:"light"|"dark"|"system";
+ showPrices:boolean; showUnavailable:boolean; published:boolean;
+ qrColor:"brand"|"black"|"custom"; customQrColor:string;
+ qrMode:"single"|"per_table"; orderingEnabled:boolean;
+};
+function DigitalMenuPage({brandColor,cafeName,cafeSlug,storageKey,items,updateItem,tables,toast}:{brandColor:string;cafeName:string;cafeSlug:string;storageKey:string;items:CafeMenuItem[];updateItem:(item:CafeMenuItem)=>void;tables:CafeTable[];toast:(message:string)=>void}) {
+ const defaults:DigitalMenuSettings={theme:"minimal",appearance:"light",showPrices:true,showUnavailable:false,published:false,qrColor:"brand",customQrColor:"#202020",qrMode:"single",orderingEnabled:false};
+ const [settings,setSettings]=useState<DigitalMenuSettings>(()=>{try{return {...defaults,...JSON.parse(localStorage.getItem(storageKey)||"{}")};}catch{return defaults;}});
+ const [showQrSettings,setShowQrSettings]=useState(false);
+ const [qrColorDraft,setQrColorDraft]=useState(settings.customQrColor);
+ const [uploadingId,setUploadingId]=useState<string|null>(null);
  const visible=items.filter(item=>settings.showUnavailable||item.active);
  const categories=[...new Set(visible.map(item=>item.category).filter(Boolean))];
  const publicUrl=`${window.location.origin}/menu/${encodeURIComponent(cafeSlug)}`;
- const qrInk=qrColor==="black"?"000000":brandColor.replace("#","");
- const qrUrl=`https://api.qrserver.com/v1/create-qr-code/?size=360x360&format=png&margin=12&color=${qrInk}&bgcolor=FFFFFF&data=${encodeURIComponent(publicUrl)}`;
+ const resolvedQrColor=settings.qrColor==="black"?"#171717":settings.qrColor==="custom"?settings.customQrColor:brandColor;
+ const qrInk=/^#[0-9a-fA-F]{6}$/.test(resolvedQrColor)?resolvedQrColor.slice(1):"171717";
+ const qrFor=(url:string)=>`https://api.qrserver.com/v1/create-qr-code/?size=360x360&format=png&margin=14&color=${qrInk}&bgcolor=FFFFFF&data=${encodeURIComponent(url)}`;
+ const qrUrl=qrFor(publicUrl);
  const update=(patch:Partial<DigitalMenuSettings>)=>setSettings(current=>({...current,...patch}));
  useEffect(()=>{localStorage.setItem(storageKey,JSON.stringify(settings));},[settings,storageKey]);
  const copyLink=async()=>{try{await navigator.clipboard.writeText(publicUrl);toast("لینک منوی دیجیتال کپی شد.");}catch{toast("امکان کپی خودکار نیست؛ لینک را از کادر انتخاب و کپی کنید.");}};
- const togglePublish=()=>{const next=!settings.published;update({published:next});toast(next?"پیش‌نمایش منو در همین مرورگر فعال شد. برای انتشار عمومی روی دستگاه مشتری، API منوی دیجیتال باید به بک‌اند متصل شود.":"پیش‌نمایش محلی منو غیرفعال شد.");};
+ const togglePublish=()=>{const next=!settings.published;update({published:next});toast(next?"پیش‌نمایش منو در همین مرورگر فعال شد؛ انتشار عمومی بین دستگاه‌ها به API بک‌اند نیاز دارد.":"پیش‌نمایش محلی منو غیرفعال شد.");};
+ const handleProductImage=(item:CafeMenuItem,file?:File)=>{
+   if(!file)return;
+   if(!file.type.startsWith("image/")){toast("فقط فایل تصویری قابل انتخاب است.");return;}
+   setUploadingId(item.id);
+   const objectUrl=URL.createObjectURL(file),image=new Image();
+   image.onload=()=>{
+     const max=720,scale=Math.min(1,max/Math.max(image.width,image.height));
+     const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+     const context=canvas.getContext("2d");
+     if(!context){URL.revokeObjectURL(objectUrl);setUploadingId(null);toast("پردازش تصویر انجام نشد.");return;}
+     context.drawImage(image,0,0,canvas.width,canvas.height);
+     canvas.toBlob(blob=>{
+       URL.revokeObjectURL(objectUrl);
+       if(!blob){setUploadingId(null);toast("فشرده‌سازی تصویر انجام نشد.");return;}
+       const reader=new FileReader();
+       reader.onload=()=>{updateItem({...item,imageUrl:String(reader.result)});setUploadingId(null);toast("تصویر محصول ذخیره شد.");};
+       reader.onerror=()=>{setUploadingId(null);toast("خواندن تصویر ناموفق بود.");};
+       reader.readAsDataURL(blob);
+     },"image/webp",0.78);
+   };
+   image.onerror=()=>{URL.revokeObjectURL(objectUrl);setUploadingId(null);toast("تصویر قابل خواندن نیست.");};
+   image.src=objectUrl;
+ };
+ const saveQrColor=()=>{if(settings.qrColor==="custom"&&!/^#[0-9a-fA-F]{6}$/.test(qrColorDraft)){toast("کد رنگ معتبر نیست.");return;}update({customQrColor:qrColorDraft});setShowQrSettings(false);toast("رنگ QR به‌روزرسانی شد.");};
  return <section className="cw-page">
-  <div className="cw-page-heading"><div><span className="cw-eyebrow">DIGITAL MENU</span><h1>منوی دیجیتال</h1><p>منوی مشتری را مدیریت کن، پیش‌نمایش بگیر و لینک اختصاصی بساز.</p></div><div className="cw-digital-heading-actions"><span className={`cw-status ${settings.published?"active":"inactive"}`}>{settings.published?"پیش‌نمایش محلی فعال":"پیش‌نویس"}</span><button className="cw-button cw-button-primary" onClick={()=>setShowQrSettings(true)}><QrCode size={17}/> ساخت QR</button></div></div>
-  <div className="cw-demo-banner"><Sparkles size={16}/> تنظیمات در مرورگر ذخیره می‌شود. انتشار بین دستگاه‌ها پس از اتصال API عمومی بک‌اند فعال خواهد شد.</div>
+  <div className="cw-page-heading"><div><span className="cw-eyebrow">DIGITAL MENU STUDIO</span><h1>منوی دیجیتال</h1><p>ظاهر منو، تصاویر محصولات، QR و امکان سفارش مهمان را مدیریت کن.</p></div><div className="cw-digital-heading-actions"><span className={`cw-status ${settings.published?"active":"inactive"}`}>{settings.published?"پیش‌نمایش محلی فعال":"پیش‌نویس"}</span><button className="cw-button cw-button-soft" onClick={()=>setShowQrSettings(true)}><Palette size={16}/> تنظیم رنگ QR</button><button className="cw-button cw-button-primary" onClick={()=>window.open(publicUrl,"_blank","noopener,noreferrer")}><Eye size={16}/> مشاهده منو</button></div></div>
+  <div className="cw-demo-banner"><Sparkles size={16}/> تنظیمات و تصاویر فعلاً در همین مرورگر ذخیره می‌شوند. انتشار واقعی، همگام‌سازی عکس‌ها و سفارش آنلاین به API بک‌اند نیاز دارد.</div>
   <div className="cw-digital-grid">
    <div className="cw-panel cw-qr-panel">
     <div className="cw-digital-qr-frame"><img src={qrUrl} alt="QR code for cafe digital menu"/></div>
-    <h2>QR اختصاصی کافه</h2><p>این QR به لینک منوی اختصاصی کافه متصل است. برای استفاده روی دستگاه مشتری، منو باید در بک‌اند منتشر شود.</p>
+    <h2>QR منوی کافه</h2><p>این QR به آدرس پایدار منوی کافه متصل است. رنگ QR مستقل از قالب منو تنظیم می‌شود.</p>
     <div className="cw-digital-link-box" dir="ltr"><span>{publicUrl}</span><button className="cw-icon-button" onClick={copyLink} aria-label="کپی لینک"><ClipboardList size={16}/></button></div>
-    <div className="cw-inline-actions"><a className="cw-button cw-button-soft" href={qrUrl} target="_blank" rel="noreferrer" download="rinna-cafe-menu-qr.png"><Download size={15}/> دریافت PNG</a><button className="cw-button cw-button-soft" onClick={()=>window.open(publicUrl,"_blank","noopener,noreferrer")}><Eye size={15}/> مشاهده لینک</button></div>
+    <div className="cw-inline-actions"><a className="cw-button cw-button-soft" href={qrUrl} target="_blank" rel="noreferrer" download="rinna-cafe-menu-qr.png"><Download size={15}/> دریافت PNG</a><button className="cw-button cw-button-soft" onClick={()=>setShowQrSettings(true)}><Palette size={15}/> رنگ QR</button></div>
     <button className={`cw-button ${settings.published?"cw-button-soft":"cw-button-primary"} cw-digital-publish-button`} onClick={togglePublish}>{settings.published?<><CheckCircle2 size={16}/> غیرفعال‌کردن پیش‌نمایش</>:<><Check size={16}/> فعال‌کردن پیش‌نمایش محلی</>}</button>
+    <div className="cw-digital-inline-note">برای چاپ نهایی، خروجی برداری و بررسی اسکن‌پذیری QR در چند گوشی پیشنهاد می‌شود. رنگ‌های کم‌کنتراست پذیرفته نشوند.</div>
    </div>
    <div className="cw-panel cw-digital-settings">
-    <div className="cw-digital-settings-heading"><div><h2>تنظیمات نمایش منو</h2><p>این گزینه‌ها فقط تجربه منوی مشتری را کنترل می‌کنند.</p></div><span className="cw-color-dot" style={{background:brandColor}}/></div>
-    <div className="cw-setting-row"><span>قالب نمایش</span><CustomSelect value={settings.theme} options={[{label:"مینیمال",value:"minimal"},{label:"کلاسیک",value:"classic"},{label:"مدرن",value:"modern"}]} onChange={value=>update({theme:value as DigitalMenuSettings["theme"]})}/></div>
+    <div className="cw-digital-settings-heading"><div><h2>طراحی و ظاهر منو</h2><p>قالب‌ها چیدمان و سبک نمایش متفاوت دارند.</p></div><span className="cw-color-dot" style={{background:brandColor}}/></div>
+    <div className="cw-digital-option-grid">
+     {([{id:"minimal",name:"مینیمال",desc:"فضای سفید، تایپوگرافی خلوت و فهرست مرتب"},{id:"classic",name:"کلاسیک",desc:"قاب ظریف، ساختار سنتی و دسته‌بندی برجسته"},{id:"modern",name:"مدرن",desc:"کارت‌های نرم و نمایش شبکه‌ای محصولات"},{id:"editorial",name:"مجله‌ای",desc:"تصاویر شاخص و چیدمان تحریریه‌ای"}] as const).map(option=><button type="button" key={option.id} className={`cw-digital-option ${settings.theme===option.id?"selected":""}`} onClick={()=>update({theme:option.id})}><b>{option.name}</b><small>{option.desc}</small></button>)}
+    </div>
+    <div className="cw-setting-row"><span>حالت رنگ</span><CustomSelect value={settings.appearance} options={[{label:"روشن",value:"light"},{label:"تاریک",value:"dark"},{label:"هماهنگ با دستگاه مهمان",value:"system"}]} onChange={value=>update({appearance:value as DigitalMenuSettings["appearance"]})}/></div>
     <label className="cw-setting-row"><span>نمایش قیمت‌ها</span><input type="checkbox" checked={settings.showPrices} onChange={event=>update({showPrices:event.target.checked})}/></label>
     <label className="cw-setting-row"><span>نمایش محصولات ناموجود</span><input type="checkbox" checked={settings.showUnavailable} onChange={event=>update({showUnavailable:event.target.checked})}/></label>
-    <div className="cw-digital-preview-heading"><div><b>پیش‌نمایش زنده</b><small>همان چیزی که مشتری در لینک منو می‌بیند</small></div><span>{number(visible.length)} محصول</span></div>
-    <div className="cw-digital-menu-preview" data-theme={settings.theme} style={{"--digital-accent":brandColor} as CSSProperties}>
+    <div className="cw-digital-preview-heading"><div><b>تصاویر محصولات</b><small>عکس‌ها بهینه‌سازی و برای پیش‌نمایش ذخیره می‌شوند.</small></div><span>{number(items.filter(item=>item.imageUrl).length)} تصویر</span></div>
+    <div className="cw-digital-product-images">{items.map(item=><div className="cw-digital-image-row" key={item.id}><div className="cw-digital-image-thumb">{item.imageUrl?<img src={item.imageUrl} alt={item.name}/>:<ImagePlus size={20}/>}</div><div><b>{item.name}</b><small>{item.imageUrl?"تصویر ثبت شده":"بدون تصویر"}</small></div><label>{uploadingId===item.id?"در حال پردازش…":item.imageUrl?"تغییر عکس":"افزودن عکس"}<input type="file" accept="image/*" hidden onChange={event=>{handleProductImage(item,event.target.files?.[0]);event.currentTarget.value="";}}/></label>{item.imageUrl&&<button className="cw-icon-button" aria-label="حذف تصویر" onClick={()=>{const next={...item};delete next.imageUrl;updateItem(next);toast("تصویر محصول حذف شد.");}}><Trash2 size={15}/></button>}</div>)}</div>
+    <div className="cw-digital-preview-heading"><div><b>پیش‌نمایش زنده</b><small>نمایش تقریبی قالب و حالت انتخاب‌شده</small></div><span>{number(visible.length)} محصول</span></div>
+    <div className="cw-digital-menu-preview" data-theme={settings.theme} data-appearance={settings.appearance==="system"?"system":settings.appearance} style={{"--digital-accent":brandColor} as CSSProperties}>
      <header><span className="cw-digital-preview-mark">{cafeName.slice(0,1)}</span><b>{cafeName}</b><small>منوی دیجیتال کافه</small></header>
-     {categories.length?categories.map(category=><section className="cw-digital-preview-category" key={category}><h3>{category}</h3>{visible.filter(item=>item.category===category).map(item=><div className="cw-digital-preview-item" key={item.id}><span><b>{item.name}</b>{item.description&&<small>{item.description}</small>}</span>{settings.showPrices&&<strong>{money(item.price+item.addons.reduce((sum,addon)=>sum+addon.price,0))}</strong>}</div>)}</section>):<div className="cw-digital-preview-empty">محصول فعالی برای نمایش وجود ندارد.</div>}
+     {categories.length?categories.map(category=><section className="cw-digital-preview-category" key={category}><h3>{category}</h3>{visible.filter(item=>item.category===category).map(item=><div className="cw-digital-preview-item" key={item.id}>{item.imageUrl?<img className="cw-digital-preview-image" src={item.imageUrl} alt=""/>:<span className="cw-digital-preview-placeholder"><Coffee size={17}/></span>}<span><b>{item.name}</b>{item.description&&<small>{item.description}</small>}</span>{settings.showPrices&&<strong>{money(item.price+item.addons.reduce((sum,addon)=>sum+addon.price,0))}</strong>}</div>)}</section>):<div className="cw-digital-preview-empty">محصول فعالی برای نمایش وجود ندارد.</div>}
      <footer>{number(visible.length)} محصول قابل نمایش · {settings.showPrices?"قیمت‌ها روشن":"قیمت‌ها مخفی"}</footer>
     </div>
    </div>
   </div>
-  {showQrSettings&&<div className="cw-modal-backdrop" onMouseDown={()=>setShowQrSettings(false)}><div className="cw-modal cw-small-modal" onMouseDown={event=>event.stopPropagation()}><div className="cw-modal-head"><div><span className="cw-eyebrow">QR COLOR</span><h2>رنگ QR اختصاصی</h2><p>فقط رنگ خروجی QR را انتخاب کن؛ طراحی منو تغییر نمی‌کند.</p></div><button className="cw-icon-button" onClick={()=>setShowQrSettings(false)}><X size={18}/></button></div><div className="cw-theme-options"><button className={qrColor==="brand"?"selected":""} onClick={()=>setQrColor("brand")}><span className="cw-color-dot" style={{background:brandColor}}/><b>رنگ سازمانی</b></button><button className={qrColor==="black"?"selected":""} onClick={()=>setQrColor("black")}><span className="cw-color-dot" style={{background:"#171717"}}/><b>مشکی</b></button></div><div className="cw-modal-actions"><button className="cw-button cw-button-soft" onClick={()=>setShowQrSettings(false)}>انصراف</button><button className="cw-button cw-button-primary" onClick={()=>{setShowQrSettings(false);toast("رنگ QR به‌روزرسانی شد.");}}>تأیید رنگ QR</button></div></div></div>}
+  <div className="cw-panel cw-digital-sections">
+   <div className="cw-digital-settings-heading"><div><h2>سفارش‌گیری و QR میزها</h2><p>قابلیت سفارش آنلاین مستقل از نمایش منو فعال می‌شود.</p></div><label className="cw-setting-row"><span>فعال‌سازی سفارش آنلاین</span><input type="checkbox" checked={settings.orderingEnabled} onChange={event=>update({orderingEnabled:event.target.checked})}/></label></div>
+   <div className="cw-setting-row"><span>روش QR میزها</span><CustomSelect value={settings.qrMode} options={[{label:"یک QR عمومی برای کافه",value:"single"},{label:"QR اختصاصی برای هر میز",value:"per_table"}]} onChange={value=>update({qrMode:value as DigitalMenuSettings["qrMode"]})}/></div>
+   {settings.qrMode==="single"?<div className="cw-digital-inline-note">در حالت QR عمومی، مهمان پس از انتخاب محصولات باید شماره میز را وارد کند. در نسخه متصل به بک‌اند، شماره میز از فهرست میزهای فعال اعتبارسنجی خواهد شد.</div>:<><div className="cw-digital-inline-note">برای هر میز QR جداگانه ساخته می‌شود. شناسه‌های فعلی صرفاً پیش‌نمایش محلی‌اند؛ QR تولیدی نهایی باید از توکن تصادفی و قابل ابطال بک‌اند استفاده کند.</div>{tables.length?<div className="cw-digital-table-qr">{tables.map(table=>{const url=`${publicUrl}?tableToken=${encodeURIComponent(table.id)}`;const image=qrFor(url);return <article key={table.id}><img src={image} alt={`QR میز ${table.number}`}/><b>{table.name||`میز ${table.number}`}</b><a href={image} download={`rinna-table-${table.number}.png`}>دریافت QR میز</a></article>;})}</div>:<div className="cw-empty cw-empty-compact">ابتدا از بخش تنظیمات کافه میزها را تعریف کنید.</div>}</>}
+   {settings.orderingEnabled&&<div className="cw-digital-inline-note">سفارش‌گیری تا زمان آماده‌شدن API ثبت سفارش، تأیید صندوق‌دار و اتصال POS در حالت طراحی باقی می‌ماند؛ فعال‌کردن این گزینه به‌تنهایی سفارش واقعی ثبت نمی‌کند.</div>}
+  </div>
+  {showQrSettings&&<div className="cw-modal-backdrop" onMouseDown={()=>setShowQrSettings(false)}><div className="cw-modal cw-small-modal" onMouseDown={event=>event.stopPropagation()}><div className="cw-modal-head"><div><span className="cw-eyebrow">QR COLOR PICKER</span><h2>انتخاب رنگ QR Code</h2><p>رنگ QR مستقل از ظاهر منو است.</p></div><button className="cw-icon-button" onClick={()=>setShowQrSettings(false)}><X size={18}/></button></div><div className="cw-theme-options"><button className={settings.qrColor==="brand"?"selected":""} onClick={()=>update({qrColor:"brand"})}><span className="cw-color-dot" style={{background:brandColor}}/><b>رنگ سازمانی</b></button><button className={settings.qrColor==="black"?"selected":""} onClick={()=>update({qrColor:"black"})}><span className="cw-color-dot" style={{background:"#171717"}}/><b>مشکی</b></button><button className={settings.qrColor==="custom"?"selected":""} onClick={()=>update({qrColor:"custom"})}><span className="cw-color-dot" style={{background:qrColorDraft}}/><b>رنگ دلخواه</b></button></div>{settings.qrColor==="custom"&&<div className="cw-digital-color-control"><input type="color" value={qrColorDraft} onChange={event=>setQrColorDraft(event.target.value)} aria-label="انتخاب رنگ QR"/><input className="cw-input" value={qrColorDraft} onChange={event=>setQrColorDraft(event.target.value)} aria-label="کد رنگ QR"/></div>}<div className="cw-digital-inline-note">رنگ نهایی باید روی زمینه سفید کنتراست کافی داشته باشد تا دوربین گوشی‌ها بتوانند QR را اسکن کنند.</div><div className="cw-modal-actions"><button className="cw-button cw-button-soft" onClick={()=>setShowQrSettings(false)}>بستن</button><button className="cw-button cw-button-primary" onClick={saveQrColor}>ذخیره رنگ</button></div></div></div>}
  </section>;
 }
 export default CafeWorkspace;
