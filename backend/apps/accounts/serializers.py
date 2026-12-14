@@ -84,6 +84,17 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("این رایانامه قبلا ثبت شده است.")
         return value
 
+    def validate_phone(self, value):
+        value = value.strip()
+        if not value:
+            return ""
+        queryset = User.objects.filter(phone=value)
+        if self.instance is not None:
+            queryset = queryset.exclude(pk=self.instance.pk)
+        if queryset.exists():
+            raise serializers.ValidationError("این شماره تماس قبلا ثبت شده است.")
+        return value
+
 
 class ChangePasswordSerializer(serializers.Serializer):
     current_password = serializers.CharField(max_length=128, write_only=True)

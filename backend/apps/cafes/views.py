@@ -56,8 +56,8 @@ class CafeAccessMixin:
         )
         if membership is None:
             raise PermissionDenied("شما عضو این کافه نیستید.")
-        if not membership.cafe.is_active:
-            raise PermissionDenied("این کافه غیرفعال است.")
+        if membership.cafe.status != Cafe.Status.ACTIVE:
+            raise PermissionDenied("این کافه فعال نیست.")
 
         is_write = request.method not in permissions.SAFE_METHODS
         if is_write and membership.role != CafeEmployee.Role.MANAGER:
@@ -238,7 +238,7 @@ class PublicCafeMenuViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_url_kwarg = "cafe_slug"
 
     def get_queryset(self):
-        return Cafe.objects.filter(is_active=True)
+        return Cafe.objects.filter(status=Cafe.Status.ACTIVE)
 
     def retrieve(self, request, *args, **kwargs):
         return Response(PublicCafeMenuSerializer(public_menu(self.get_object())).data)

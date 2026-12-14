@@ -4,7 +4,6 @@ from io import BytesIO
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
@@ -96,8 +95,30 @@ class AccessTests(RoasteryApiTestCase):
         self.assertEqual(self.roastery.city, "تهران")
         self.assertEqual(self.roastery.status, Roastery.Status.ACTIVE)
 
-    def test_persian_slug_is_accepted(self):
+    def test_owner_saves_shop_contact_fields(self):
         self.authenticate(self.owner)
+
+        response = self.client.patch(
+            reverse("roastery-me"),
+            {
+                "province": "تهران",
+                "address_text": "خیابان ولیعصر، پلاک ۱۰",
+                "landline_phone": "02188776655",
+                "mobile_phone": "09121234567",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.roastery.refresh_from_db()
+        self.assertEqual(self.roastery.province, "تهران")
+        self.assertEqual(self.roastery.address_text, "خیابان ولیعصر، پلاک ۱۰")
+        self.assertEqual(self.roastery.landline_phone, "02188776655")
+        self.assertEqual(self.roastery.mobile_phone, "09121234567")
+
+    def test_slug_is_not_editable(self):
+        self.authenticate(self.owner)
+        original_slug = self.roastery.slug
 
         response = self.client.patch(
             reverse("roastery-me"), {"slug": "رستری-نمونه"}, format="json"
@@ -105,7 +126,7 @@ class AccessTests(RoasteryApiTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.roastery.refresh_from_db()
-        self.assertEqual(self.roastery.slug, "رستری-نمونه")
+        self.assertEqual(self.roastery.slug, original_slug)
 
     def test_owner_uploads_avatar(self):
         self.authenticate(self.owner)
@@ -466,7 +487,7 @@ class EmployeeTests(RoasteryApiTestCase):
     def test_owner_membership_is_created_as_admin(self):
         self.assertEqual(self.owner_membership.role, RoasteryEmployee.Role.ADMIN)
 
-    def test_owner_membership_conflict_is_rejected(self):
+    def test_owner_of_two_roasteries_is_admin_in_both(self):
         new_owner = User.objects.create_user(
             username="new_owner", password="New-pass-2026"
         )
@@ -475,8 +496,11 @@ class EmployeeTests(RoasteryApiTestCase):
             owner=new_owner, name="رستری دوم", slug="second-roastery"
         )
 
-        with self.assertRaises(ValidationError):
-            ensure_owner_membership(second)
+        membership = ensure_owner_membership(second)
+
+        self.assertEqual(membership.roastery, second)
+        self.assertEqual(membership.role, RoasteryEmployee.Role.ADMIN)
+        self.assertEqual(RoasteryEmployee.objects.filter(user=new_owner).count(), 2)
 
     def test_owner_can_add_employee(self):
         self.authenticate(self.owner)
@@ -1364,23 +1388,49 @@ class PartnershipRequestAdminTests(RoasteryApiTestCase):
         self.assertIn("username", response.data)
         self.assert_still_pending()
 
-    def test_approval_rejects_user_who_already_owns_a_roastery(self):
+    def test_approval_accepts_user_who_already_owns_a_roastery(self):
         self.authenticate(self.admin_user)
 
         response = self.approve(username=self.owner.username)
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("username", response.data)
-        self.assert_still_pending()
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.partnership_request.refresh_from_db()
+        roastery = self.partnership_request.roastery
+        self.assertEqual(roastery.owner, self.owner)
+        self.assertTrue(
+            RoasteryEmployee.objects.filter(
+                roastery=roastery, user=self.owner, role=RoasteryEmployee.Role.ADMIN
+            ).exists()
+        )
+        # The first roastery and its membership stay intact.
+        self.roastery.refresh_from_db()
+        self.assertEqual(self.roastery.owner, self.owner)
+        self.assertTrue(
+            RoasteryEmployee.objects.filter(
+                roastery=self.roastery, user=self.owner
+            ).exists()
+        )
 
-    def test_approval_rejects_employee_of_another_roastery(self):
+    def test_approval_accepts_user_who_is_employee_of_another_roastery(self):
         self.authenticate(self.admin_user)
 
         response = self.approve(username=self.staff.username)
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("username", response.data)
-        self.assert_still_pending()
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.partnership_request.refresh_from_db()
+        roastery = self.partnership_request.roastery
+        self.assertEqual(roastery.owner, self.staff)
+        self.assertTrue(
+            RoasteryEmployee.objects.filter(
+                roastery=roastery, user=self.staff, role=RoasteryEmployee.Role.ADMIN
+            ).exists()
+        )
+        # The employee membership in the first roastery is unchanged.
+        self.assertTrue(
+            RoasteryEmployee.objects.filter(
+                roastery=self.roastery, user=self.staff
+            ).exists()
+        )
 
     def test_request_cannot_be_decided_twice(self):
         self.authenticate(self.admin_user)

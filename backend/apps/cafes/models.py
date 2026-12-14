@@ -14,6 +14,12 @@ HEX_COLOR_VALIDATOR = RegexValidator(
 class Cafe(models.Model):
     """One cafe branch; it has no owner and is managed through its memberships."""
 
+    class Status(models.TextChoices):
+        PENDING = "pending", "در انتظار تأیید"
+        ACTIVE = "active", "فعال"
+        REJECTED = "rejected", "ردشده"
+        SUSPENDED = "suspended", "تعلیق‌شده"
+
     name = models.CharField(max_length=180)
     description = models.TextField(blank=True)
     logo = models.ImageField(upload_to="cafe-logos/", blank=True)
@@ -23,7 +29,12 @@ class Cafe(models.Model):
     slug = models.SlugField(max_length=180, unique=True, allow_unicode=True)
     address_text = models.TextField(blank=True)
     city = models.CharField(max_length=120, blank=True)
-    is_active = models.BooleanField(default=True)
+    province = models.CharField(max_length=120, blank=True)
+    landline_phone = models.CharField(max_length=32, blank=True)
+    mobile_phone = models.CharField(max_length=32, default="")
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.ACTIVE
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

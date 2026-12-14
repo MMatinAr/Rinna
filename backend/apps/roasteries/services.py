@@ -38,17 +38,9 @@ def archive_product(product: RoasteryProduct) -> RoasteryProduct:
 def ensure_owner_membership(roastery: Roastery) -> RoasteryEmployee:
     """Give the roastery owner an admin membership, creating it once.
 
-    A user may only work for one roastery, so an owner who already belongs to
-    another roastery is rejected instead of silently losing that membership.
+    A user may own or work for several roasteries, so an existing membership in
+    another roastery is not a conflict.
     """
-    conflict = (
-        RoasteryEmployee.objects.filter(user=roastery.owner)
-        .exclude(roastery=roastery)
-        .exists()
-    )
-    if conflict:
-        raise ValidationError("این کاربر پیش‌تر کارمند رستری دیگری است.")
-
     membership, created = RoasteryEmployee.objects.get_or_create(
         roastery=roastery,
         user=roastery.owner,
@@ -131,11 +123,6 @@ def approve_partnership_request(
     owner = get_user_model().objects.filter(username__iexact=username.strip()).first()
     if owner is None:
         raise ValidationError({"username": "کاربری با این نام کاربری یافت نشد."})
-    if Roastery.objects.filter(owner=owner).exists():
-        raise ValidationError({"username": "این کاربر پیش‌تر مالک رستری دیگری است."})
-    if RoasteryEmployee.objects.filter(user=owner).exists():
-        raise ValidationError({"username": "این کاربر پیش‌تر کارمند رستری دیگری است."})
-
     roastery = Roastery.objects.create(
         owner=owner,
         name=partnership_request.roastery_name,

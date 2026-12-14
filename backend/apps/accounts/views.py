@@ -4,6 +4,7 @@ from django.http import Http404
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -43,6 +44,19 @@ class UserViewSet(viewsets.ModelViewSet):
 
     STAFF_ONLY_ACTIONS = {"list", "retrieve", "partial_update", "destroy"}
     PUBLIC_ACTIONS = {"create", "login", "refresh", "session_login"}
+    THROTTLE_SCOPES = {
+        "create": "auth-register",
+        "login": "auth-login",
+        "session_login": "auth-login",
+    }
+
+    def get_throttles(self):
+        """Only credential entry points are rate limited; reads are not."""
+        scope = self.THROTTLE_SCOPES.get(self.action)
+        if scope is None:
+            return []
+        self.throttle_scope = scope
+        return [ScopedRateThrottle()]
 
     def get_permissions(self):
         if self.action in self.PUBLIC_ACTIONS:

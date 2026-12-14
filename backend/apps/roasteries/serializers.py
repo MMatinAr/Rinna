@@ -43,6 +43,9 @@ def normalize_iran_mobile(value: str) -> str:
 
 
 class RoasterySerializer(serializers.ModelSerializer):
+    # Required for new shops, even though old rows carry an empty default.
+    mobile_phone = serializers.CharField(max_length=32)
+
     class Meta:
         model = Roastery
         fields = [
@@ -50,6 +53,8 @@ class RoasterySerializer(serializers.ModelSerializer):
             "name",
             "slug",
             "city",
+            "province",
+            "address_text",
             "landline_phone",
             "mobile_phone",
             "bio",
@@ -58,8 +63,8 @@ class RoasterySerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-        # Status is a platform decision, not an owner edit.
-        read_only_fields = ["id", "status", "created_at", "updated_at"]
+        # Status is a platform decision and the slug is generated, not edited.
+        read_only_fields = ["id", "slug", "status", "created_at", "updated_at"]
 
 
 class RoasteryEmployeeSerializer(serializers.ModelSerializer):
@@ -81,8 +86,10 @@ class RoasteryEmployeeCreateSerializer(serializers.Serializer):
         user = get_user_model().objects.filter(username__iexact=value.strip()).first()
         if user is None:
             raise serializers.ValidationError("کاربری با این نام کاربری یافت نشد.")
-        if RoasteryEmployee.objects.filter(user=user).exists():
-            raise serializers.ValidationError("این کاربر پیش‌تر کارمند یک رستری است.")
+        if RoasteryEmployee.objects.filter(
+            roastery=self.context["roastery"], user=user
+        ).exists():
+            raise serializers.ValidationError("این کاربر پیش‌تر عضو این رستری است.")
         self.user = user
         return user.username
 

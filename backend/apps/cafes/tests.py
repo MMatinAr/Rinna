@@ -88,14 +88,14 @@ class AccessTests(CafeApiTestCase):
 
         response = self.client.patch(
             self.url("cafe-me"),
-            {"city": "اصفهان", "is_active": False},
+            {"city": "اصفهان", "status": "suspended"},
             format="json",
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.cafe.refresh_from_db()
         self.assertEqual(self.cafe.city, "اصفهان")
-        self.assertTrue(self.cafe.is_active)
+        self.assertEqual(self.cafe.status, "active")
 
     def test_invalid_brand_color_is_rejected(self):
         self.authenticate(self.manager)
@@ -107,8 +107,9 @@ class AccessTests(CafeApiTestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("brand_color", response.data)
 
-    def test_persian_slug_is_accepted(self):
+    def test_slug_is_not_editable(self):
         self.authenticate(self.manager)
+        original_slug = self.cafe.slug
 
         response = self.client.patch(
             self.url("cafe-me"), {"slug": "کافه-نمونه"}, format="json"
@@ -116,17 +117,17 @@ class AccessTests(CafeApiTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.cafe.refresh_from_db()
-        self.assertEqual(self.cafe.slug, "کافه-نمونه")
+        self.assertEqual(self.cafe.slug, original_slug)
 
     def test_inactive_cafe_is_blocked(self):
-        self.cafe.is_active = False
-        self.cafe.save(update_fields=["is_active"])
+        self.cafe.status = "suspended"
+        self.cafe.save(update_fields=["status"])
         self.authenticate(self.manager)
 
         response = self.client.get(self.url("cafe-me"))
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
-        self.assertIn("غیرفعال", response.data["detail"])
+        self.assertIn("فعال نیست", response.data["detail"])
 
     def test_inactive_membership_is_blocked(self):
         self.staff_membership.is_active = False
@@ -616,7 +617,7 @@ class PartnershipRequestAdminTests(CafeApiTestCase):
         self.assertEqual(self.partnership_request.decision_reason, "مدارک کامل است")
         self.assertEqual(cafe.name, "کافه کوهستان")
         self.assertEqual(cafe.city, "تهران")
-        self.assertTrue(cafe.is_active)
+        self.assertEqual(cafe.status, "active")
         self.assertEqual(cafe.slug, "کافه-کوهستان")
         membership = CafeEmployee.objects.get(user=self.applicant)
         self.assertEqual(membership.cafe, cafe)
@@ -1443,8 +1444,8 @@ class PublicMenuTests(CafeApiTestCase):
         )
 
     def test_inactive_cafe_is_not_found(self):
-        self.cafe.is_active = False
-        self.cafe.save(update_fields=["is_active"])
+        self.cafe.status = "suspended"
+        self.cafe.save(update_fields=["status"])
 
         response = self.client.get(self.url("cafe-public-menu"))
 
@@ -1456,3 +1457,24 @@ class PublicMenuTests(CafeApiTestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_manager_saves_shop_contact_fields(self):
+        self.authenticate(self.manager)
+
+        response = self.client.patch(
+            self.url("cafe-me"),
+            {
+                "province": "تهران",
+                "address_text": "خیابان ولیعصر، پلاک ۱۰",
+                "landline_phone": "02188776655",
+                "mobile_phone": "09121234567",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.cafe.refresh_from_db()
+        self.assertEqual(self.cafe.province, "تهران")
+        self.assertEqual(self.cafe.address_text, "خیابان ولیعصر، پلاک ۱۰")
+        self.assertEqual(self.cafe.landline_phone, "02188776655")
+        self.assertEqual(self.cafe.mobile_phone, "09121234567")

@@ -18,6 +18,9 @@ from .models import (
 
 
 class CafeSerializer(serializers.ModelSerializer):
+    # Required for new shops, even though old rows carry an empty default.
+    mobile_phone = serializers.CharField(max_length=32)
+
     class Meta:
         model = Cafe
         fields = [
@@ -29,12 +32,15 @@ class CafeSerializer(serializers.ModelSerializer):
             "slug",
             "address_text",
             "city",
-            "is_active",
+            "province",
+            "landline_phone",
+            "mobile_phone",
+            "status",
             "created_at",
             "updated_at",
         ]
-        # Activation is a platform decision, not a manager edit.
-        read_only_fields = ["id", "is_active", "created_at", "updated_at"]
+        # Status is a platform decision and the slug is generated, not edited.
+        read_only_fields = ["id", "slug", "status", "created_at", "updated_at"]
 
 
 class CafeEmployeeSerializer(serializers.ModelSerializer):

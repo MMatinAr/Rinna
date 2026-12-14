@@ -14,8 +14,8 @@ from .models import (
 
 @admin.register(Cafe)
 class CafeAdmin(admin.ModelAdmin):
-    list_display = ["name", "city", "is_active", "created_at"]
-    list_filter = ["is_active", "city"]
+    list_display = ["name", "city", "status", "created_at"]
+    list_filter = ["status", "city"]
     search_fields = ["name", "slug"]
     readonly_fields = ["created_at", "updated_at"]
 

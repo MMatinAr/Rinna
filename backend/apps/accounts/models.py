@@ -8,6 +8,16 @@ class CustomUser(AbstractUser):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    class Meta:
+        constraints = [
+            # Blank is allowed for staff accounts; a real number may only exist once.
+            models.UniqueConstraint(
+                fields=["phone"],
+                condition=~models.Q(phone=""),
+                name="uq_user_phone_nonempty",
+            )
+        ]
+
     def __str__(self) -> str:
         return self.get_username()
 

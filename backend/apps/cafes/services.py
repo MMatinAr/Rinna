@@ -56,7 +56,8 @@ def approve_partnership_request(
         name=partnership_request.cafe_name,
         slug=unique_cafe_slug(partnership_request.cafe_name),
         city=partnership_request.city,
-        is_active=True,
+        mobile_phone=partnership_request.phone,
+        status=Cafe.Status.ACTIVE,
     )
     CafeEmployee.objects.create(
         cafe=cafe, user=manager, role=CafeEmployee.Role.MANAGER

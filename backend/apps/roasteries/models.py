@@ -21,15 +21,17 @@ class Roastery(models.Model):
         REJECTED = "rejected", "ردشده"
         SUSPENDED = "suspended", "تعلیق‌شده"
 
-    owner = models.OneToOneField(
+    owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
-        related_name="owned_roastery",
+        related_name="owned_roasteries",
     )
     name = models.CharField(max_length=180)
     city = models.CharField(max_length=120, blank=True)
+    province = models.CharField(max_length=120, blank=True)
+    address_text = models.TextField(blank=True)
     landline_phone = models.CharField(max_length=32, blank=True)
-    mobile_phone = models.CharField(max_length=32, blank=True)
+    mobile_phone = models.CharField(max_length=32, default="")
     bio = models.TextField(blank=True)
     slug = models.SlugField(max_length=180, unique=True, allow_unicode=True)
     avatar = models.ImageField(upload_to="roastery-avatars/", blank=True)
@@ -54,11 +56,11 @@ class RoasteryEmployee(models.Model):
     roastery = models.ForeignKey(
         Roastery, on_delete=models.PROTECT, related_name="employees"
     )
-    # A user may work for exactly one roastery, so the user side is one-to-one.
-    user = models.OneToOneField(
+    # A user may own or work for several roasteries, so the user side is many-to-one.
+    user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
-        related_name="roastery_membership",
+        related_name="roastery_memberships",
     )
     role = models.CharField(
         max_length=20, choices=Role.choices, default=Role.EMPLOYEE

@@ -159,6 +159,8 @@ REST_FRAMEWORK = {
         )
     ),
     "DEFAULT_THROTTLE_RATES": {
+        "auth-login": env("AUTH_LOGIN_THROTTLE_RATE", "10/min"),
+        "auth-register": env("AUTH_REGISTER_THROTTLE_RATE", "5/hour"),
         "leads": env("LEADS_THROTTLE_RATE", "20/hour"),
         "partnership-requests": env(
             "PARTNERSHIP_REQUESTS_THROTTLE_RATE", "10/hour"

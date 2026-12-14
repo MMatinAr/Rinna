@@ -1,4 +1,3 @@
-from django import forms
 from django.contrib import admin
 
 from .models import (
@@ -14,26 +13,8 @@ from .models import (
 from .services import ensure_owner_membership
 
 
-class RoasteryAdminForm(forms.ModelForm):
-    class Meta:
-        model = Roastery
-        fields = "__all__"
-
-    def clean_owner(self):
-        owner = self.cleaned_data["owner"]
-        conflict = (
-            RoasteryEmployee.objects.filter(user=owner)
-            .exclude(roastery=self.instance.pk)
-            .exists()
-        )
-        if conflict:
-            raise forms.ValidationError("این کاربر پیش‌تر کارمند رستری دیگری است.")
-        return owner
-
-
 @admin.register(Roastery)
 class RoasteryAdmin(admin.ModelAdmin):
-    form = RoasteryAdminForm
     list_display = ["name", "city", "status", "owner", "created_at"]
     list_filter = ["status", "city"]
     search_fields = ["name", "slug"]
