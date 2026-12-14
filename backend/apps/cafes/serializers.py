@@ -16,6 +16,8 @@ from .models import (
     ProductCategory,
 )
 
+from .services import table_qr_url
+
 
 class CafeSerializer(serializers.ModelSerializer):
     # Required for new shops, even though old rows carry an empty default.
@@ -79,6 +81,8 @@ class CafeEmployeeCreateSerializer(serializers.Serializer):
 
 
 class CafeTableSerializer(serializers.ModelSerializer):
+    qr_url = serializers.SerializerMethodField()
+
     class Meta:
         model = CafeTable
         fields = [
@@ -87,6 +91,7 @@ class CafeTableSerializer(serializers.ModelSerializer):
             "table_number",
             "capacity",
             "qr_token",
+            "qr_url",
             "is_active",
             "created_at",
             "updated_at",
@@ -106,6 +111,9 @@ class CafeTableSerializer(serializers.ModelSerializer):
                 {"table_number": "این شماره میز قبلاً در این کافه ثبت شده است."}
             )
         return attrs
+
+    def get_qr_url(self, obj):
+        return table_qr_url(obj)
 
 
 class CafePartnershipRequestCreateSerializer(serializers.ModelSerializer):
@@ -339,6 +347,12 @@ class PublicMenuCafeSerializer(serializers.ModelSerializer):
             "address_text",
             "city",
         ]
+
+
+class PublicTableSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CafeTable
+        fields = ["id", "name", "table_number", "capacity"]
 
 
 class PublicCafeMenuSerializer(serializers.Serializer):

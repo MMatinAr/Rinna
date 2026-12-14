@@ -39,7 +39,7 @@
 3. فاز کافه ۱: هویت کافه، عضویت کارکنان (سه نقش)، میز و توکن QR، درخواست همکاری کافه و تأیید ادمین.
 4. فاز کافه ۲: منوی کافه — دسته‌بندی، محصول با چهار وضعیت (`draft/published/unavailable/archived`)، افزودنی با دو وضعیت، جدول اتصال محصول-افزودنی، و منوی عمومی مشتری بدون ورود (`GET /cafe/<slug>/menu/`).
 
-آمار سلامت در آخرین اجرا: `manage.py check` بدون خطا، `makemigrations --check --dry-run` بدون تغییر، کل تست‌ها ۲۷۴ تست سبز. مایگریشن‌های اعمال‌شده: `accounts/0001`، `leads` و `marketplace` اولیه، `roasteries/0001..0004`، `cafes/0001..0002` (و `token_blacklist`).
+آمار سلامت در آخرین اجرا: `manage.py check` بدون خطا، `makemigrations --check --dry-run` بدون تغییر، کل تست‌ها ۲۸۴ تست سبز. مایگریشن‌های اعمال‌شده: `accounts/0001..0004`، `leads` و `marketplace` اولیه، `roasteries/0001..0004` و `0012`، `cafes/0001..0003` (و `token_blacklist`).
 
 فازهای باقی‌مانده در بخش ۱۰ آمده است.
 
@@ -77,6 +77,8 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe manage.py runserver
 | `LEADS_THROTTLE_RATE` | محدودیت ثبت لید | `20/hour` |
 | `PARTNERSHIP_REQUESTS_THROTTLE_RATE` | محدودیت درخواست همکاری رستری | `10/hour` |
 | `CAFE_PARTNERSHIP_REQUESTS_THROTTLE_RATE` | محدودیت درخواست همکاری کافه | `10/hour` |
+| `AUTH_LOGIN_THROTTLE_RATE` | محدودیت ورود | `10/min` |
+| `AUTH_REGISTER_THROTTLE_RATE` | محدودیت ثبت‌نام | `5/hour` |
 
 اطلاعات اتصال دیتابیس فقط در `.env` نگهداری می‌شود. فایل رسانه (`media/`) در حالت دیباگ توسط جنگو سرو می‌شود. پنل ادمین جنگو روی `/admin/` است.
 
@@ -124,7 +126,7 @@ docs/                مستندهای پروژه
 5. **سریالایزرها**:
    - وقتی یکی از فیلدهای یکتای مرکب فیلد سریالایزر نیست (مثل `cafe`)، `UniqueTogetherValidator` خودکار ساخته نمی‌شود؛ باید `validate()` صریح با پیام فارسی نوشت (الگوی موجود: دسته‌بندی، میز، کد محصول).
    - فیلدهای پول/قیمت را صریح تعریف کنید (`DecimalField` با `min_value=0` و پیام «قیمت نمی‌تواند منفی باشد.») تا پیام خطا فارسی شود.
-   - فیلدهای خواندنی و `read_only_fields` کامل تعریف شوند؛ فیلدهای وضعیت/فعال‌سازی که تصمیم پلتفرم‌اند خواندنی بمانند (مثل `is_active` کافه).
+   - فیلدهای خواندنی و `read_only_fields` کامل تعریف شوند؛ فیلدهای وضعیت/فعال‌سازی که تصمیم پلتفرم‌اند خواندنی بمانند (مثل `status` کافه) و نامک خودکار هم فقط‌خواندنی است.
    - تزریق والد در `create` با `perform_create(serializer.save(cafe=...))` انجام شود.
 6. **مدل‌ها**:
    - `on_delete=PROTECT` برای ردیف‌های متعلق به یک مجموعه (کافه/رستری/محصول)، `CASCADE` برای ترکیب‌ها (آیتم سبد/سفارش، اتصال محصول-افزودنی، نظر روی محصول).
@@ -157,8 +159,8 @@ docs/                مستندهای پروژه
 - `Supplier`، `Category`، `Product` (`price` به تومان، `PositiveBigIntegerField`). فقط مسیرهای خواندن عمومی فعال است.
 
 ### `roasteries` (۱۱ جدول)
-- `Roastery`: `owner` یک‌به‌یک، `slug` یونیک یونیکد، وضعیت `pending/active/rejected/suspended`، فیلدهای تماس/معرفی/آواتار. رستری در وضعیت `active` کامل کار می‌کند.
-- `RoasteryEmployee`: `user` یک‌به‌یک (هر کاربر حداکثر عضو یک رستری)، نقش `admin/employee`، `is_active`. نوشتن فقط `admin`.
+- `Roastery`: `owner` چند‌به‌یک (یک حساب می‌تواند مالک چند رستری باشد، `related_name="owned_roasteries"`)، `slug` یونیک یونیکد و فقط‌خواندنی، وضعیت `pending/active/rejected/suspended`، فیلدهای `province`/`address_text`/تماس/معرفی/آواتار؛ `mobile_phone` در API اجباری است. رستری در وضعیت `active` کامل کار می‌کند.
+- `RoasteryEmployee`: `user` چند‌به‌یک (یک کاربر می‌تواند در چند رستری عضو باشد، `related_name="roastery_memberships"`؛ یکتایی فقط روی `(roastery, user)`)، نقش `admin/employee`، `is_active`. نوشتن فقط `admin`. تأیید درخواست همکاری برای کاربری که مغازه یا عضویت دیگری دارد پذیرفته می‌شود.
 - `RoasteryProduct`: وضعیت انتشار `draft/published/archived`؛ انتشار فقط وقتی رستری `active` است («تا تأیید رستری، انتشار محصول مجاز نیست.»)؛ `roast_level` (`light/medium/medium_dark/dark`)، `origin_type` (`single_origin/blend`)، `roasted_at` نباید بعد از امروز باشد؛ `product_code` خالی به NULL تبدیل می‌شود (برای مجاز بودن چند محصول بدون کد با قید یونیک `(roastery, product_code)`)؛ ایندکس `(roastery, publication_status)`.
 - `RoasteryProductVariant`: `quantity`، `unit`، `price`، `stock_quantity`، `is_active`؛ کیلو/لیتر در `save()` به گرم/میلی‌لیتر تبدیل می‌شوند و قید دیتابیس فقط `gram/milliliter` را می‌پذیرد؛ یونیک `(product, quantity, unit)`؛ قیدهای غیرمنفی قیمت و موجودی.
 - `RoasteryShippingMethod`: `courier/post`، `shipping_cost >= 0`، `is_active`.
@@ -172,7 +174,7 @@ docs/                مستندهای پروژه
 قواعد سفارش (در `roasteries/services.py`): ساخت سفارش از سبد اتمیک است، موجودی کسر می‌شود و سبد `converted` می‌شود؛ لغو موجودی را برمی‌گرداند و `inventory_returned_at` می‌زند؛ انتقال وضعیت فقط طبق نقشهٔ `ORDER_STATUS_TRANSITIONS` (ثبت‌شده → در حال آماده‌سازی/لغو، در حال آماده‌سازی → ارسال‌شده/لغو، ارسال‌شده → تحویل‌شده)؛ خریدار فقط تا قبل از شروع آماده‌سازی می‌تواند لغو کند («فقط سفارش ثبت‌شده پیش از شروع آماده‌سازی قابل لغو است.»).
 
 ### `cafes` (۸ جدول)
-- `Cafe`: بدون مالک؛ مدیریت از طریق عضویت. `slug` یونیک یونیکد؛ `brand_color` هگز اعتبارسنجی‌شده؛ `is_active` (تصمیم پلتفرم، از API خواندنی).
+- `Cafe`: بدون مالک؛ مدیریت از طریق عضویت. `slug` یونیک یونیکد و فقط‌خواندنی؛ `brand_color` هگز اعتبارسنجی‌شده؛ `province`، `landline_phone` و `mobile_phone` (اجباری در API)؛ `status` چهارحالته `pending/active/rejected/suspended` جای `is_active` (تصمیم پلتفرم، از API خواندنی).
 - `CafeEmployee`: کاربر می‌تواند عضو چند کافه باشد (چند‌به‌یک)؛ نقش `manager/employee/cashier`؛ یونیک (کافه، کاربر). **نوشتن فقط `manager`**؛ قرائت برای همهٔ اعضای فعال. قاعدهٔ «حداقل یک مدیر» با `ensure_not_last_manager` (آخرین مدیر حذف/غیرمدیر نمی‌شود).
 - `CafeTable`: `table_number` یونیک در هر کافه؛ `capacity` اختیاری؛ `qr_token` UUID یونیک (فقط خواندنی)؛ حذف = غیرفعال‌سازی (`deactivate_table`).
 - `CafePartnershipRequest`: مثل همتای رستری با قید حالت تصمیم؛ شمارهٔ تماس با نرمال‌ساز موبایل ایران (`normalize_iran_mobile`).
@@ -181,7 +183,7 @@ docs/                مستندهای پروژه
 - `Addon`: وضعیت `active/inactive`؛ قیمت ثابت `Decimal(14,2)` با پیش‌فرض ۰ (یعنی رایگان)؛ حذف = غیرفعال‌سازی (`deactivate_addon`).
 - `CafeProductAddon`: یونیک (محصول، افزودنی)؛ قاعدهٔ هم‌کافه بودن در سریالایزر («این افزودنی متعلق به این کافه نیست.»).
 
-منوی عمومی (`public_menu` در `cafes/services.py`): فقط کافهٔ `is_active`؛ دسته‌های فعال با ترتیب `sort_order,id`؛ محصولات `published` و `unavailable` (دومی با `is_orderable=false` نمایش داده می‌شود تا منو ناپدید نشود)؛ محصولات بدون دسته در `uncategorized_products`؛ دستهٔ خالی یا غیرفعال در خروجی نیست؛ فقط افزودنی‌های `active` ارائه می‌شوند.
+منوی عمومی (`public_menu` در `cafes/services.py`): فقط کافهٔ `active`؛ دسته‌های فعال با ترتیب `sort_order,id`؛ محصولات `published` و `unavailable` (دومی با `is_orderable=false` نمایش داده می‌شود تا منو ناپدید نشود)؛ محصولات بدون دسته در `uncategorized_products`؛ دستهٔ خالی یا غیرفعال در خروجی نیست؛ فقط افزودنی‌های `active` ارائه می‌شوند.
 
 ### جدول‌های ERD که هنوز پیاده نشده‌اند
 `CafeCart`، `CafeCartItem`، `CafeOrder`، `CafeOrderItem`، `Recipe`/نسخه‌های دستور پخت، `InventoryTransaction` (پیشنهاد تأییدنشده)، `Article`، جداول انبار/خرید کافه و گزارش‌ها. هیچ‌کدام بدون تأیید تصمیم‌ها در فایل یادداشت‌ها ساخته نشوند.
@@ -298,11 +300,11 @@ docs/                مستندهای پروژه
 - فاز ۵ — گزارش‌ها و فاکتور/شیفت/هزینه طبق قرارداد پیشنهادی.
 
 ### رستری
-- محدودسازی نرخ ورود/ثبت‌نام (throttle).
 - تکمیل پرداخت (زرین‌پال) و پیامک OTP وقتی اطلاعات دسترسی برسد.
 
 ### عمومی
-- جابه‌جایی احتمالی به پیشوند `api/v1` (تصمیم گرفته نشده).
+- پیشوند `/api/v1`: فرانت روی شاخهٔ `frontend` همهٔ درخواست‌ها را به `http://localhost:8000/api/v1` می‌فرستد، ولی بک‌اند پیشوند ندارد؛ این ناسازگاری هنوز حل نشده و تصمیم گرفته نشده.
+- مسیرهای `/marketplace/coffee/...` که فرانت صدا می‌زند (محصول، سفارش، اشتراک، وفاداری، استعلام عمده، پیشنهاد) در بک‌اند وجود ندارند؛ بک‌اند فعلی `/market/...` دارد.
 - نوشتن README نصبی و راهنمای استقرار.
 - بازبینی امنیتی تولید (SECRET_KEY، DEBUG=False، ALLOWED_HOSTS، CORS، HTTPS).
 

@@ -10,9 +10,15 @@ from .views import (
     ProductCategoryViewSet,
     PublicCafeMenuViewSet,
     PublicCafePartnershipRequestViewSet,
+    PublicCafeTableMenuView,
 )
 
 urlpatterns = [
+    path(
+        "qr/<uuid:qr_token>/",
+        PublicCafeTableMenuView.as_view({"get": "retrieve"}),
+        name="cafe-table-qr-menu",
+    ),
     path(
         "partnership-requests/",
         PublicCafePartnershipRequestViewSet.as_view({"post": "create"}),
@@ -54,6 +60,16 @@ urlpatterns = [
             }
         ),
         name="cafe-table-detail",
+    ),
+    path(
+        "<str:cafe_slug>/tables/<int:pk>/qr/",
+        CafeTableViewSet.as_view({"get": "qr"}),
+        name="cafe-table-qr",
+    ),
+    path(
+        "<str:cafe_slug>/tables/<int:pk>/qr-rotate/",
+        CafeTableViewSet.as_view({"post": "qr_rotate"}),
+        name="cafe-table-qr-rotate",
     ),
     path(
         "<str:cafe_slug>/menu/",

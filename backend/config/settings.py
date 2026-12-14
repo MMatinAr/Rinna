@@ -127,6 +127,9 @@ MAILERS = {
     },
 }
 
+# The front end address used inside table QR codes.
+FRONTEND_BASE_URL = env("FRONTEND_BASE_URL", "http://localhost:5173").rstrip("/")
+
 # CORS: the Vite dev server runs on 5173 by default.
 CORS_ALLOWED_ORIGINS = env_list(
     "CORS_ALLOWED_ORIGINS",
@@ -168,6 +171,7 @@ REST_FRAMEWORK = {
         "cafe-partnership-requests": env(
             "CAFE_PARTNERSHIP_REQUESTS_THROTTLE_RATE", "10/hour"
         ),
+        "cafe-qr": env("CAFE_QR_THROTTLE_RATE", "60/min"),
     },
 }
 

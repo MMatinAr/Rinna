@@ -1,3 +1,4 @@
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
@@ -27,14 +28,19 @@ from .serializers import (
     CafeTableSerializer,
     ProductCategorySerializer,
     PublicCafeMenuSerializer,
+    PublicTableSerializer,
 )
 from .services import (
     archive_product,
+    build_table_qr_png,
     deactivate_addon,
     deactivate_table,
     ensure_category_has_no_products,
     ensure_not_last_manager,
     public_menu,
+    rotate_table_qr_token,
+    table_by_qr_token,
+    table_qr_url,
 )
 
 
@@ -130,6 +136,25 @@ class CafeTableViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         # Carts and orders keep pointing at the table, so the row stays.
         run_service(deactivate_table, table=instance)
+
+
+    @action(detail=True, methods=["get"], url_path="qr")
+    def qr(self, request, *args, **kwargs):
+        """GET /cafe/<slug>/tables/<id>/qr/ returns the table's QR image."""
+        table = self.get_object()
+        response = HttpResponse(build_table_qr_png(table), content_type="image/png")
+        response["Content-Disposition"] = (
+            f'inline; filename="cafe-table-{table.table_number}-qr.png"'
+        )
+        return response
+
+    @action(detail=True, methods=["post"], url_path="qr-rotate")
+    def qr_rotate(self, request, *args, **kwargs):
+        """POST /cafe/<slug>/tables/<id>/qr-rotate/ replaces the QR token."""
+        table = run_service(rotate_table_qr_token, table=self.get_object())
+        return Response(
+            {"qr_token": str(table.qr_token), "qr_url": table_qr_url(table)}
+        )
 
 
 class PublicCafePartnershipRequestViewSet(viewsets.ModelViewSet):
@@ -242,3 +267,23 @@ class PublicCafeMenuViewSet(viewsets.ReadOnlyModelViewSet):
 
     def retrieve(self, request, *args, **kwargs):
         return Response(PublicCafeMenuSerializer(public_menu(self.get_object())).data)
+
+
+class PublicCafeTableMenuView(viewsets.ReadOnlyModelViewSet):
+    """The menu a guest gets after scanning the QR code of a table."""
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    serializer_class = PublicCafeMenuSerializer
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "cafe-qr"
+
+    def get_queryset(self):
+        # The table comes from the token in the URL, never from a list.
+        return CafeTable.objects.none()
+
+    def retrieve(self, request, *args, **kwargs):
+        table = run_service(table_by_qr_token, qr_token=kwargs["qr_token"])
+        payload = PublicCafeMenuSerializer(public_menu(table.cafe)).data
+        payload["table"] = PublicTableSerializer(table).data
+        return Response(payload)

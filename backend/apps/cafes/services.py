@@ -1,3 +1,8 @@
+import io
+from uuid import uuid4
+
+import qrcode
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -195,3 +200,46 @@ def public_menu(cafe: Cafe) -> dict:
         "categories": menu_categories,
         "uncategorized_products": uncategorized,
     }
+
+
+def table_qr_url(table: CafeTable) -> str:
+    """The front end address that one table's QR code opens."""
+    return f"{settings.FRONTEND_BASE_URL}/cafe/{table.cafe.slug}/table/{table.qr_token}"
+
+
+def build_table_qr_png(table: CafeTable) -> bytes:
+    """The QR code image of one table as PNG bytes."""
+    qr = qrcode.QRCode(
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=10,
+        border=3,
+    )
+    qr.add_data(table_qr_url(table))
+    qr.make(fit=True)
+    image = qr.make_image(fill_color="black", back_color="white")
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+@transaction.atomic
+def rotate_table_qr_token(table: CafeTable) -> CafeTable:
+    """Give the table a fresh token; the QR already printed stops working."""
+    locked = CafeTable.objects.select_for_update().get(pk=table.pk)
+    locked.qr_token = uuid4()
+    locked.save(update_fields=["qr_token", "updated_at"])
+    return locked
+
+
+def table_by_qr_token(qr_token) -> CafeTable:
+    """Find the table a scanned QR code belongs to."""
+    table = (
+        CafeTable.objects.select_related("cafe")
+        .filter(qr_token=qr_token, is_active=True)
+        .first()
+    )
+    if table is None:
+        raise ValidationError("این QR به هیچ میز فعالی مربوط نیست.")
+    if table.cafe.status != Cafe.Status.ACTIVE:
+        raise ValidationError("این کافه فعال نیست.")
+    return table

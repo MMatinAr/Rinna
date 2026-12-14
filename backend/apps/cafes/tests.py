@@ -1,5 +1,7 @@
 from decimal import Decimal
+from uuid import uuid4
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
@@ -1478,3 +1480,114 @@ class PublicMenuTests(CafeApiTestCase):
         self.assertEqual(self.cafe.address_text, "خیابان ولیعصر، پلاک ۱۰")
         self.assertEqual(self.cafe.landline_phone, "02188776655")
         self.assertEqual(self.cafe.mobile_phone, "09121234567")
+
+class TableQrTests(CafeApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.table = CafeTable.objects.create(cafe=self.cafe, table_number="7")
+
+    def test_manager_downloads_qr_image(self):
+        self.authenticate(self.manager)
+
+        response = self.client.get(self.url("cafe-table-qr", pk=self.table.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response["Content-Type"], "image/png")
+        self.assertTrue(response.content.startswith(b"\x89PNG"))
+
+    def test_qr_address_points_at_the_front_end_page(self):
+        self.authenticate(self.manager)
+
+        response = self.client.get(self.url("cafe-table-detail", pk=self.table.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data["qr_url"],
+            f"{settings.FRONTEND_BASE_URL}/cafe/{self.cafe.slug}"
+            f"/table/{self.table.qr_token}",
+        )
+
+    def test_each_table_gets_its_own_token(self):
+        other = CafeTable.objects.create(cafe=self.cafe, table_number="8")
+
+        self.assertNotEqual(self.table.qr_token, other.qr_token)
+
+    def test_guest_opens_the_menu_from_the_token(self):
+        category = ProductCategory.objects.create(cafe=self.cafe, name="قهوه گرم")
+        CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=category,
+            name="اسپرسو",
+            price=80000,
+            status=CafeProduct.Status.PUBLISHED,
+        )
+
+        response = self.client.get(
+            reverse("cafe-table-qr-menu", kwargs={"qr_token": self.table.qr_token})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["cafe"]["slug"], self.cafe.slug)
+        self.assertEqual(response.data["table"]["table_number"], "7")
+        self.assertEqual(
+            response.data["categories"][0]["products"][0]["name"], "اسپرسو"
+        )
+
+    def test_inactive_table_token_is_rejected(self):
+        self.table.is_active = False
+        self.table.save(update_fields=["is_active"])
+
+        response = self.client.get(
+            reverse("cafe-table-qr-menu", kwargs={"qr_token": self.table.qr_token})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_inactive_cafe_token_is_rejected(self):
+        self.cafe.status = Cafe.Status.SUSPENDED
+        self.cafe.save(update_fields=["status"])
+
+        response = self.client.get(
+            reverse("cafe-table-qr-menu", kwargs={"qr_token": self.table.qr_token})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_unknown_token_is_rejected(self):
+        response = self.client.get(
+            reverse("cafe-table-qr-menu", kwargs={"qr_token": uuid4()})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_rotating_the_token_stops_the_old_qr(self):
+        self.authenticate(self.manager)
+        old_token = self.table.qr_token
+
+        response = self.client.post(self.url("cafe-table-qr-rotate", pk=self.table.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.table.refresh_from_db()
+        self.assertNotEqual(self.table.qr_token, old_token)
+        self.assertEqual(response.data["qr_token"], str(self.table.qr_token))
+        old_response = self.client.get(
+            reverse("cafe-table-qr-menu", kwargs={"qr_token": old_token})
+        )
+        self.assertEqual(old_response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_employee_cannot_rotate_the_token(self):
+        self.authenticate(self.staff)
+
+        response = self.client.post(self.url("cafe-table-qr-rotate", pk=self.table.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_table_of_another_cafe_is_not_reachable(self):
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        other_table = CafeTable.objects.create(cafe=other_cafe, table_number="1")
+        self.authenticate(self.manager)
+
+        response = self.client.get(self.url("cafe-table-qr", pk=other_table.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
