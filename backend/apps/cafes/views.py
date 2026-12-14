@@ -2,7 +2,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
@@ -14,6 +14,9 @@ from .models import (
     CafeEmployee,
     CafeProduct,
     CafeProductAddon,
+    CafeCart,
+    CafeCartItem,
+    CafeOrder,
     CafeTable,
     ProductCategory,
 )
@@ -27,6 +30,15 @@ from .serializers import (
     CafeSerializer,
     CafeTableSerializer,
     ProductCategorySerializer,
+    CafeCartSerializer,
+    CafeOrderPaymentSerializer,
+    CafeOrderSerializer,
+    CafeOrderStatusUpdateSerializer,
+    CartAddItemSerializer,
+    CartItemQuantitySerializer,
+    CartItemRemoveSerializer,
+    OrderSessionTokenSerializer,
+    PlaceOrderSerializer,
     PublicCafeMenuSerializer,
     PublicTableSerializer,
 )
@@ -39,6 +51,15 @@ from .services import (
     ensure_not_last_manager,
     public_menu,
     rotate_table_qr_token,
+    add_cart_item,
+    advance_cafe_order_status,
+    cart_for_session,
+    open_cart,
+    order_for_session,
+    place_cafe_order,
+    remove_cart_item,
+    set_cafe_order_payment,
+    set_cart_item_quantity,
     table_by_qr_token,
     table_qr_url,
 )
@@ -254,7 +275,7 @@ class CafeProductAddonViewSet(CafeAccessMixin, viewsets.ModelViewSet):
         serializer.save(cafe_product=self.product)
 
 
-class PublicCafeMenuViewSet(viewsets.ReadOnlyModelViewSet):
+class PublicCafeMenuViewSet(viewsets.ModelViewSet):
     """The menu a customer sees; the manager workspace lives in the viewsets above."""
 
     permission_classes = [permissions.AllowAny]
@@ -269,7 +290,7 @@ class PublicCafeMenuViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(PublicCafeMenuSerializer(public_menu(self.get_object())).data)
 
 
-class PublicCafeTableMenuView(viewsets.ReadOnlyModelViewSet):
+class PublicCafeTableMenuView(viewsets.ModelViewSet):
     """The menu a guest gets after scanning the QR code of a table."""
 
     permission_classes = [permissions.AllowAny]
@@ -287,3 +308,176 @@ class PublicCafeTableMenuView(viewsets.ReadOnlyModelViewSet):
         payload = PublicCafeMenuSerializer(public_menu(table.cafe)).data
         payload["table"] = PublicTableSerializer(table).data
         return Response(payload)
+
+
+def _cart_response(cart, http_status=status.HTTP_200_OK):
+    cart = (
+        CafeCart.objects.select_related("table")
+        .prefetch_related("items__addons__addon")
+        .get(pk=cart.pk)
+    )
+    return Response(CafeCartSerializer(cart).data, status=http_status)
+
+
+class TableQrGuestMixin:
+    """Shared anonymous access and split read/write rate limits for guest QR views."""
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    read_throttle_scope = "cafe-qr"
+    write_throttle_scope = "cafe-qr-write"
+
+    @property
+    def throttle_scope(self):
+        if self.request and self.request.method in permissions.SAFE_METHODS:
+            return self.read_throttle_scope
+        return self.write_throttle_scope
+
+
+class TableCartViewSet(TableQrGuestMixin, viewsets.ModelViewSet):
+    """The guest cart of one table; each phone starts and reloads its own."""
+
+    serializer_class = CafeCartSerializer
+    queryset = CafeCart.objects.none()
+
+    def create(self, request, *args, **kwargs):
+        table = run_service(table_by_qr_token, qr_token=kwargs["qr_token"])
+        cart = run_service(open_cart, table=table)
+        return _cart_response(cart, status.HTTP_201_CREATED)
+
+    def retrieve(self, request, *args, **kwargs):
+        table = run_service(table_by_qr_token, qr_token=kwargs["qr_token"])
+        cart = run_service(
+            cart_for_session,
+            table=table,
+            session_token=kwargs["session_token"],
+        )
+        return _cart_response(cart)
+
+
+class TableCartItemViewSet(TableQrGuestMixin, viewsets.ModelViewSet):
+    """Add, resize, or drop lines of the guest cart."""
+
+    serializer_class = CafeCartSerializer
+    queryset = CafeCartItem.objects.none()
+
+    def create(self, request, *args, **kwargs):
+        table = run_service(table_by_qr_token, qr_token=kwargs["qr_token"])
+        serializer = CartAddItemSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        cart = run_service(
+            cart_for_session,
+            table=table,
+            session_token=data["session_token"],
+        )
+        run_service(
+            add_cart_item,
+            cart=cart,
+            product_id=data["cafe_product"],
+            quantity=data["quantity"],
+            addon_ids=data["addon_ids"],
+        )
+        return _cart_response(cart, status.HTTP_201_CREATED)
+
+    def partial_update(self, request, *args, **kwargs):
+        table = run_service(table_by_qr_token, qr_token=kwargs["qr_token"])
+        serializer = CartItemQuantitySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        cart = run_service(
+            cart_for_session, table=table, session_token=data["session_token"]
+        )
+        run_service(
+            set_cart_item_quantity,
+            cart=cart,
+            item_id=kwargs["pk"],
+            quantity=data["quantity"],
+        )
+        return _cart_response(cart)
+
+    def destroy(self, request, *args, **kwargs):
+        table = run_service(table_by_qr_token, qr_token=kwargs["qr_token"])
+        serializer = CartItemRemoveSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        cart = run_service(
+            cart_for_session,
+            table=table,
+            session_token=serializer.validated_data["session_token"],
+        )
+        run_service(remove_cart_item, cart=cart, item_id=kwargs["pk"])
+        return _cart_response(cart)
+
+
+class TableOrderViewSet(TableQrGuestMixin, viewsets.ModelViewSet):
+    """Place and follow guest orders for one table."""
+
+    serializer_class = CafeOrderSerializer
+    queryset = CafeOrder.objects.none()
+
+    def create(self, request, *args, **kwargs):
+        table = run_service(table_by_qr_token, qr_token=kwargs["qr_token"])
+        serializer = PlaceOrderSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        cart = run_service(
+            cart_for_session, table=table, session_token=data["session_token"]
+        )
+        order = run_service(place_cafe_order, cart=cart, notes=data["notes"])
+        return Response(
+            CafeOrderSerializer(order).data, status=status.HTTP_201_CREATED
+        )
+
+    def retrieve(self, request, *args, **kwargs):
+        table = run_service(table_by_qr_token, qr_token=kwargs["qr_token"])
+        serializer = OrderSessionTokenSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        order = run_service(
+            order_for_session,
+            table=table,
+            order_number=kwargs["order_number"],
+            session_token=serializer.validated_data["session_token"],
+        )
+        return Response(CafeOrderSerializer(order).data)
+
+
+class CafeOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Orders of one cafe; the manager moves them forward and records cash."""
+
+    serializer_class = CafeOrderSerializer
+
+    def get_queryset(self):
+        queryset = (
+            CafeOrder.objects.filter(cafe=self.membership.cafe)
+            .select_related("table")
+            .prefetch_related("items__addons")
+        )
+        order_status = self.request.query_params.get("status")
+        if order_status:
+            if order_status not in CafeOrder.Status.values:
+                raise ValidationError({"status": "وضعیت سفارش معتبر نیست."})
+            queryset = queryset.filter(status=order_status)
+        return queryset
+
+    @action(detail=True, methods=["post"], url_path="status", url_name="status")
+    def change_status(self, request, *args, **kwargs):
+        serializer = CafeOrderStatusUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        order = run_service(
+            advance_cafe_order_status,
+            order=self.get_object(),
+            new_status=serializer.validated_data["status"],
+        )
+        return Response(self.get_serializer(order).data)
+
+    @action(detail=True, methods=["post"], url_path="payment", url_name="payment")
+    def payment(self, request, *args, **kwargs):
+        serializer = CafeOrderPaymentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        order = run_service(
+            set_cafe_order_payment,
+            order=self.get_object(),
+            paid=serializer.validated_data["paid"],
+        )
+        return Response(self.get_serializer(order).data)

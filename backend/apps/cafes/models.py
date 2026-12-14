@@ -297,3 +297,192 @@ class CafeProductAddon(models.Model):
 
     def __str__(self) -> str:
         return f"{self.cafe_product} + {self.addon}"
+
+
+class CafeCart(models.Model):
+    """One guest cart; each phone starts its own and keeps the session token."""
+
+    class Status(models.TextChoices):
+        ACTIVE = "active", "فعال"
+        CONVERTED = "converted", "تبدیل‌شده به سفارش"
+        ABANDONED = "abandoned", "رها‌شده"
+
+    cafe = models.ForeignKey(Cafe, on_delete=models.PROTECT, related_name="carts")
+    table = models.ForeignKey(
+        CafeTable, on_delete=models.PROTECT, related_name="carts"
+    )
+    session_token = models.UUIDField(default=uuid4, unique=True, editable=False)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.ACTIVE
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"سبد کافه {self.cafe.name}"
+
+
+class CafeCartItem(models.Model):
+    """One line of a guest cart; a product with its chosen addons."""
+
+    cart = models.ForeignKey(
+        CafeCart, on_delete=models.CASCADE, related_name="items"
+    )
+    cafe_product = models.ForeignKey(
+        CafeProduct, on_delete=models.PROTECT, related_name="cart_items"
+    )
+    quantity = models.PositiveIntegerField()
+    # Price of one unit together with its addons at the time it was added.
+    unit_price = models.DecimalField(max_digits=14, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="chk_cafe_cart_item_quantity_positive",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.cafe_product} × {self.quantity}"
+
+
+class CafeCartItemAddon(models.Model):
+    """An addon chosen for one cart line, at the price of that moment."""
+
+    cart_item = models.ForeignKey(
+        CafeCartItem, on_delete=models.CASCADE, related_name="addons"
+    )
+    addon = models.ForeignKey(
+        Addon, on_delete=models.PROTECT, related_name="cart_item_addons"
+    )
+    price = models.DecimalField(max_digits=14, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cart_item", "addon"],
+                name="uq_cafe_cart_item_addon",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.cart_item} + {self.addon}"
+
+
+class CafeOrder(models.Model):
+    """A guest order of one table; each order stands on its own."""
+
+    class Status(models.TextChoices):
+        REGISTERED = "registered", "ثبت‌شده"
+        PREPARING = "preparing", "در حال آماده‌سازی"
+        SERVED = "served", "سروشده"
+        CANCELLED = "cancelled", "لغوشده"
+
+    class PaymentStatus(models.TextChoices):
+        UNPAID = "unpaid", "پرداخت‌نشده"
+        PAID = "paid", "پرداخت‌شده"
+
+    cafe = models.ForeignKey(Cafe, on_delete=models.PROTECT, related_name="orders")
+    table = models.ForeignKey(
+        CafeTable,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="orders",
+    )
+    # Copied from the cart so the guest can follow the order later.
+    session_token = models.UUIDField(db_index=True)
+    order_number = models.CharField(max_length=60)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.REGISTERED
+    )
+    payment_status = models.CharField(
+        max_length=20,
+        choices=PaymentStatus.choices,
+        default=PaymentStatus.UNPAID,
+    )
+    subtotal = models.DecimalField(max_digits=14, decimal_places=2)
+    total_price = models.DecimalField(max_digits=14, decimal_places=2)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cafe", "order_number"],
+                name="uq_cafe_order_number",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(subtotal__gte=0, total_price__gte=0),
+                name="chk_cafe_order_totals_nonneg",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.order_number} — {self.get_status_display()}"
+
+
+class CafeOrderItem(models.Model):
+    """One line of an order; name and price are snapshots."""
+
+    order = models.ForeignKey(
+        CafeOrder, on_delete=models.CASCADE, related_name="items"
+    )
+    cafe_product = models.ForeignKey(
+        CafeProduct, on_delete=models.PROTECT, related_name="order_items"
+    )
+    product_title = models.CharField(max_length=180)
+    unit_price = models.DecimalField(max_digits=14, decimal_places=2)
+    quantity = models.PositiveIntegerField()
+    total_price = models.DecimalField(max_digits=14, decimal_places=2)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="chk_cafe_order_item_quantity_positive",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.product_title} × {self.quantity}"
+
+
+class CafeOrderItemAddon(models.Model):
+    """An addon snapshot on one order line."""
+
+    order_item = models.ForeignKey(
+        CafeOrderItem, on_delete=models.CASCADE, related_name="addons"
+    )
+    addon = models.ForeignKey(
+        Addon, on_delete=models.PROTECT, related_name="order_item_addons"
+    )
+    addon_title = models.CharField(max_length=120)
+    price = models.DecimalField(max_digits=14, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["order_item", "addon"],
+                name="uq_cafe_order_item_addon",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.order_item} + {self.addon_title}"

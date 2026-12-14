@@ -8,7 +8,13 @@ from apps.roasteries.serializers import normalize_iran_mobile
 from .models import (
     Addon,
     Cafe,
+    CafeCart,
+    CafeCartItem,
+    CafeCartItemAddon,
     CafeEmployee,
+    CafeOrder,
+    CafeOrderItem,
+    CafeOrderItemAddon,
     CafePartnershipRequest,
     CafeProduct,
     CafeProductAddon,
@@ -359,3 +365,143 @@ class PublicCafeMenuSerializer(serializers.Serializer):
     cafe = PublicMenuCafeSerializer()
     categories = PublicMenuCategorySerializer(many=True)
     uncategorized_products = PublicMenuProductSerializer(many=True)
+
+
+class CafeCartItemAddonSerializer(serializers.ModelSerializer):
+    addon_title = serializers.CharField(source="addon.name", read_only=True)
+
+    class Meta:
+        model = CafeCartItemAddon
+        fields = ["id", "addon", "addon_title", "price"]
+
+
+class CafeCartItemSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source="cafe_product.name", read_only=True)
+    addons = CafeCartItemAddonSerializer(many=True, read_only=True)
+    total_price = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CafeCartItem
+        fields = [
+            "id",
+            "cafe_product",
+            "product_name",
+            "quantity",
+            "unit_price",
+            "total_price",
+            "addons",
+        ]
+
+    def get_total_price(self, obj):
+        return obj.unit_price * obj.quantity
+
+
+class CafeCartSerializer(serializers.ModelSerializer):
+    table = PublicTableSerializer(read_only=True)
+
+    class Meta:
+        model = CafeCart
+        fields = [
+            "session_token",
+            "status",
+            "table",
+            "items",
+            "subtotal",
+        ]
+
+    items = CafeCartItemSerializer(many=True, read_only=True)
+    subtotal = serializers.SerializerMethodField()
+
+    def get_subtotal(self, obj):
+        return sum(
+            (item.unit_price * item.quantity for item in obj.items.all()),
+            Decimal("0.00"),
+        )
+
+
+class CartAddItemSerializer(serializers.Serializer):
+    session_token = serializers.UUIDField()
+    cafe_product = serializers.IntegerField(min_value=1)
+    quantity = serializers.IntegerField(min_value=1, max_value=99)
+    addon_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        default=list,
+    )
+
+
+class CartItemQuantitySerializer(serializers.Serializer):
+    session_token = serializers.UUIDField()
+    quantity = serializers.IntegerField(min_value=1, max_value=99)
+
+
+class CartItemRemoveSerializer(serializers.Serializer):
+    session_token = serializers.UUIDField()
+
+
+class OrderSessionTokenSerializer(serializers.Serializer):
+    session_token = serializers.UUIDField(
+        error_messages={
+            "required": "توکن نشست لازم است.",
+            "null": "توکن نشست لازم است.",
+            "invalid": "توکن نشست معتبر نیست.",
+        }
+    )
+
+
+class PlaceOrderSerializer(serializers.Serializer):
+    session_token = serializers.UUIDField()
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class CafeOrderItemAddonSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CafeOrderItemAddon
+        fields = ["id", "addon", "addon_title", "price"]
+
+
+class CafeOrderItemSerializer(serializers.ModelSerializer):
+    addons = CafeOrderItemAddonSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = CafeOrderItem
+        fields = [
+            "id",
+            "cafe_product",
+            "product_title",
+            "unit_price",
+            "quantity",
+            "total_price",
+            "notes",
+            "addons",
+        ]
+
+
+class CafeOrderSerializer(serializers.ModelSerializer):
+    table = PublicTableSerializer(read_only=True)
+    items = CafeOrderItemSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = CafeOrder
+        fields = [
+            "id",
+            "order_number",
+            "table",
+            "status",
+            "payment_status",
+            "subtotal",
+            "total_price",
+            "notes",
+            "items",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class CafeOrderStatusUpdateSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=CafeOrder.Status.choices)
+
+
+class CafeOrderPaymentSerializer(serializers.Serializer):
+    paid = serializers.BooleanField()

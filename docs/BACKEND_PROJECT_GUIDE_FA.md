@@ -38,8 +38,9 @@
 2. فاز رستری (MVP): درخواست همکاری رستری و تأیید ادمین، کارتابل رستری (پروفایل، کارمند، محصول با سه وضعیت، بسته‌بندی/واریانت، روش ارسال)، بازار عمومی رستری‌ها، سبد و سفارش خریدار، نظرات، تغییر وضعیت سفارش از سمت رستری.
 3. فاز کافه ۱: هویت کافه، عضویت کارکنان (سه نقش)، میز و توکن QR، درخواست همکاری کافه و تأیید ادمین.
 4. فاز کافه ۲: منوی کافه — دسته‌بندی، محصول با چهار وضعیت (`draft/published/unavailable/archived`)، افزودنی با دو وضعیت، جدول اتصال محصول-افزودنی، و منوی عمومی مشتری بدون ورود (`GET /cafe/<slug>/menu/`).
+5. فاز کافه ۳: QR هر میز و چرخش توکن، منوی مهمان با اسکن QR، سبد سروری مهمان با افزودنی‌ها، ثبت و پیگیری سفارش مهمان، و مدیریت وضعیت و پرداخت نقدی سفارش از سوی مدیر کافه.
 
-آمار سلامت در آخرین اجرا: `manage.py check` بدون خطا، `makemigrations --check --dry-run` بدون تغییر، کل تست‌ها ۲۸۴ تست سبز. مایگریشن‌های اعمال‌شده: `accounts/0001..0004`، `leads` و `marketplace` اولیه، `roasteries/0001..0004` و `0012`، `cafes/0001..0003` (و `token_blacklist`).
+آمار سلامت در آخرین اجرا: `manage.py check` بدون خطا، `makemigrations --check --dry-run` بدون تغییر، کل تست‌ها ۳۱۹ تست سبز. مایگریشن‌های اعمال‌شده: `accounts/0001..0004`، `leads` و `marketplace` اولیه، `roasteries/0001..0004` و `0012`، `cafes/0001..0004` (و `token_blacklist`).
 
 فازهای باقی‌مانده در بخش ۱۰ آمده است.
 
@@ -79,6 +80,10 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe manage.py runserver
 | `CAFE_PARTNERSHIP_REQUESTS_THROTTLE_RATE` | محدودیت درخواست همکاری کافه | `10/hour` |
 | `AUTH_LOGIN_THROTTLE_RATE` | محدودیت ورود | `10/min` |
 | `AUTH_REGISTER_THROTTLE_RATE` | محدودیت ثبت‌نام | `5/hour` |
+| `CAFE_QR_THROTTLE_RATE` | محدودیت خواندن مسیرهای مهمان کافه | `200/min` |
+| `CAFE_QR_WRITE_THROTTLE_RATE` | محدودیت نوشتن مسیرهای مهمان کافه | `120/min` |
+| `CAFE_CART_EXPIRY_HOURS` | مهلت عدم فعالیت سبد مهمان به ساعت | `3` |
+| `CAFE_TABLE_MAX_ACTIVE_CARTS` | سقف سبدهای فعال هم‌زمان هر میز | `20` |
 
 اطلاعات اتصال دیتابیس فقط در `.env` نگهداری می‌شود. فایل رسانه (`media/`) در حالت دیباگ توسط جنگو سرو می‌شود. پنل ادمین جنگو روی `/admin/` است.
 
@@ -186,7 +191,9 @@ docs/                مستندهای پروژه
 منوی عمومی (`public_menu` در `cafes/services.py`): فقط کافهٔ `active`؛ دسته‌های فعال با ترتیب `sort_order,id`؛ محصولات `published` و `unavailable` (دومی با `is_orderable=false` نمایش داده می‌شود تا منو ناپدید نشود)؛ محصولات بدون دسته در `uncategorized_products`؛ دستهٔ خالی یا غیرفعال در خروجی نیست؛ فقط افزودنی‌های `active` ارائه می‌شوند.
 
 ### جدول‌های ERD که هنوز پیاده نشده‌اند
-`CafeCart`، `CafeCartItem`، `CafeOrder`، `CafeOrderItem`، `Recipe`/نسخه‌های دستور پخت، `InventoryTransaction` (پیشنهاد تأییدنشده)، `Article`، جداول انبار/خرید کافه و گزارش‌ها. هیچ‌کدام بدون تأیید تصمیم‌ها در فایل یادداشت‌ها ساخته نشوند.
+فقط `Recipe`/نسخه‌های دستور پخت، `InventoryTransaction` (پیشنهاد تأییدنشده)، `Article`، جداول انبار/خرید کافه و گزارش‌ها. هیچ‌کدام بدون تأیید تصمیم‌ها در فایل یادداشت‌ها ساخته نشوند.
+
+- `CafeCart`، `CafeCartItem`، `CafeCartItemAddon`، `CafeOrder`، `CafeOrderItem`، `CafeOrderItemAddon` در مایگریشن `cafes/0004` پیاده شدند: سبد مهمان سروری با `session_token` و `table` اجباری؛ افزودنی هر خط سبد و سفارش با جدول جدا و قیمت لحظهٔ انتخاب؛ سفارش با چرخهٔ `registered → preparing → served` و `cancelled`، پرداخت جدا (`unpaid`/`paid`، فعلاً نقدی دستی). مسیرهای مهمان: `qr/<uuid:qr_token>/cart/` و `orders/`؛ مسیرهای مدیر: `<slug>/orders/` با `POST .../status/` و `.../payment/` فقط برای مدیر کافه. جزئیات در `marketplace_erd_v2_notes_fa.md`.
 
 ---
 
@@ -245,11 +252,18 @@ docs/                مستندهای پروژه
 | `GET/PATCH /cafe/<slug>/me/` | عضو کافه (نوشتن: مدیر) |
 | CRUD `/cafe/<slug>/employees/` | عضو (نوشتن: مدیر) |
 | CRUD `/cafe/<slug>/tables/` | عضو (نوشتن: مدیر) — حذف = غیرفعال |
+| `GET /cafe/<slug>/tables/<id>/qr/` و `POST .../qr-rotate/` | عضو (چرخش توکن: مدیر) |
+| `GET /cafe/<slug>/orders/` و `<id>/` | عضو (فیلتر `?status=` با اعتبارسنجی) |
+| `POST /cafe/<slug>/orders/<id>/status/` و `.../payment/` | مدیر کافه |
 | CRUD `/cafe/<slug>/menu/categories/` | عضو (نوشتن: مدیر) |
 | CRUD `/cafe/<slug>/menu/products/` | عضو (نوشتن: مدیر) — حذف = بایگانی؛ سریالایزر `addons` و `category_name` خواندنی دارد |
 | CRUD `/cafe/<slug>/menu/addons/` | عضو (نوشتن: مدیر) — حذف = غیرفعال |
 | `GET/POST /cafe/<slug>/menu/products/<product_pk>/addons/`، `DELETE .../<addon_pk>/` | عضو (نوشتن: مدیر) — کلید جزئیات شناسهٔ افزودنی است |
 | `GET /cafe/<slug>/menu/` | **عمومی بدون ورود** — خروجی `{cafe, categories, uncategorized_products}` |
+| `GET /cafe/qr/<qr_token>/` | **عمومی بدون ورود** + throttle (`cafe-qr`) — منوی مهمان و اطلاعات میز |
+| `POST /cafe/qr/<qr_token>/cart/` و `GET .../cart/<session_token>/` | **عمومی بدون ورود** + throttle (`cafe-qr`) — ساخت و بازیابی سبد مهمان |
+| `POST /cafe/qr/<qr_token>/cart/items/` و `PATCH/DELETE .../items/<id>/` | **عمومی بدون ورود** + throttle (`cafe-qr`) — مدیریت اقلام سبد مهمان |
+| `POST /cafe/qr/<qr_token>/orders/` و `GET .../orders/<order_number>/?session_token=` | **عمومی بدون ورود** + throttle (`cafe-qr`) — ثبت و پیگیری سفارش مهمان |
 
 ### مسیرهای قدیمی — ریشه `/`
 `POST /leads/` (عمومی + throttle)، `GET /marketplace/products/`، `GET /marketplace/suppliers/` (عمومی).
@@ -294,7 +308,6 @@ docs/                مستندهای پروژه
 ## ۱۰. کارهای باقی‌مانده و موارد باز
 
 ### کافه
-- فاز ۳ — سبد/سفارش کافه: ذخیرهٔ افزودنی‌های انتخابی روی آیتم سفارش (تصمیم باز)، سفارش مهمان با توکن میز/QR یا ورود اجباری (تصمیم باز)، ماشین وضعیت سفارش کافه، اسنپ‌شات قیمت/نام.
 - کافه به‌عنوان خریدار رستری: فیلد `cafe_id` روی سبد/سفارش رستری با قاعدهٔ XOR با `customer_id` (در یادداشت‌ها باز است).
 - فاز ۴ — انبار/دستور پخت/کسر خودکار مواد اولیه؛ `InventoryTransaction` هنوز پیشنهاد تأییدنشده است.
 - فاز ۵ — گزارش‌ها و فاکتور/شیفت/هزینه طبق قرارداد پیشنهادی.

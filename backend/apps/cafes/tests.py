@@ -1,25 +1,33 @@
+from datetime import timedelta
 from decimal import Decimal
+from io import StringIO
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
+from rest_framework.throttling import ScopedRateThrottle
 
 from .models import (
     Addon,
     Cafe,
+    CafeCart,
     CafeEmployee,
     CafePartnershipRequest,
     CafeProduct,
     CafeProductAddon,
     CafeTable,
     ProductCategory,
+    CafeOrder,
 )
 
 User = get_user_model()
@@ -1591,3 +1599,413 @@ class TableQrTests(CafeApiTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
+
+
+class CartOrderTests(CafeApiTestCase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.table = CafeTable.objects.create(cafe=self.cafe, table_number="7")
+        category = ProductCategory.objects.create(cafe=self.cafe, name="قهوه گرم")
+        self.espresso = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=category,
+            name="اسپرسو",
+            price=Decimal("80000"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.latte = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=category,
+            name="لاته",
+            price=Decimal("95000"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.milk = Addon.objects.create(
+            cafe=self.cafe, name="شیر بادام", price=Decimal("15000")
+        )
+        CafeProductAddon.objects.create(cafe_product=self.espresso, addon=self.milk)
+
+    def table_url(self, name, **kwargs):
+        return reverse(name, kwargs={"qr_token": self.table.qr_token, **kwargs})
+
+    def start_cart(self):
+        response = self.client.post(self.table_url("cafe-table-cart"))
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        return response.data["session_token"]
+
+    def add_item(self, session_token, product=None, quantity=1, addon_ids=None):
+        return self.client.post(
+            self.table_url("cafe-table-cart-item-list"),
+            {
+                "session_token": session_token,
+                "cafe_product": (product or self.espresso).pk,
+                "quantity": quantity,
+                "addon_ids": addon_ids or [],
+            },
+            format="json",
+        )
+
+    def test_guest_gets_a_cart_with_a_session_token(self):
+        session_token = self.start_cart()
+
+        self.assertTrue(session_token)
+
+    def test_each_phone_gets_its_own_cart(self):
+        first = self.start_cart()
+        second = self.start_cart()
+
+        self.assertNotEqual(first, second)
+
+    def test_adding_an_item_prices_product_and_addon(self):
+        session_token = self.start_cart()
+
+        response = self.add_item(session_token, addon_ids=[self.milk.pk])
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        item = response.data["items"][0]
+        self.assertEqual(item["product_name"], "اسپرسو")
+        self.assertEqual(item["unit_price"], "95000.00")
+        self.assertEqual(item["addons"][0]["addon_title"], "شیر بادام")
+        self.assertEqual(str(response.data["subtotal"]), "95000.00")
+
+    def test_same_product_and_addons_merge_into_one_line(self):
+        session_token = self.start_cart()
+        self.add_item(session_token, quantity=1, addon_ids=[self.milk.pk])
+
+        response = self.add_item(session_token, quantity=2, addon_ids=[self.milk.pk])
+
+        self.assertEqual(len(response.data["items"]), 1)
+        self.assertEqual(response.data["items"][0]["quantity"], 3)
+
+    def test_same_product_with_other_addons_is_a_separate_line(self):
+        session_token = self.start_cart()
+        self.add_item(session_token, quantity=1, addon_ids=[self.milk.pk])
+
+        response = self.add_item(session_token, quantity=1)
+
+        self.assertEqual(len(response.data["items"]), 2)
+
+    def test_addon_of_another_product_is_rejected(self):
+        session_token = self.start_cart()
+
+        response = self.add_item(session_token, product=self.latte, addon_ids=[self.milk.pk])
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_unavailable_product_is_rejected(self):
+        self.espresso.status = CafeProduct.Status.UNAVAILABLE
+        self.espresso.save(update_fields=["status"])
+        session_token = self.start_cart()
+
+        response = self.add_item(session_token)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_guest_changes_quantity_and_removes_a_line(self):
+        session_token = self.start_cart()
+        response = self.add_item(session_token)
+        item_id = response.data["items"][0]["id"]
+
+        changed = self.client.patch(
+            self.table_url("cafe-table-cart-item-detail", pk=item_id),
+            {"session_token": session_token, "quantity": 4},
+            format="json",
+        )
+        self.assertEqual(changed.status_code, status.HTTP_200_OK)
+        self.assertEqual(changed.data["items"][0]["quantity"], 4)
+
+        removed = self.client.delete(
+            self.table_url("cafe-table-cart-item-detail", pk=item_id),
+            {"session_token": session_token},
+            format="json",
+        )
+        self.assertEqual(removed.status_code, status.HTTP_200_OK)
+        self.assertEqual(removed.data["items"], [])
+
+    def test_placing_an_order_snapshots_the_lines(self):
+        session_token = self.start_cart()
+        self.add_item(session_token, quantity=2, addon_ids=[self.milk.pk])
+
+        response = self.client.post(
+            self.table_url("cafe-table-order-list"),
+            {"session_token": session_token, "notes": "بدون شکر"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["status"], "registered")
+        self.assertEqual(response.data["payment_status"], "unpaid")
+        self.assertEqual(response.data["total_price"], "190000.00")
+        item = response.data["items"][0]
+        self.assertEqual(item["product_title"], "اسپرسو")
+        self.assertEqual(item["addons"][0]["price"], "15000.00")
+        order = CafeOrder.objects.get(order_number=response.data["order_number"])
+        self.assertEqual(order.table, self.table)
+
+    def test_empty_cart_cannot_place_an_order(self):
+        session_token = self.start_cart()
+
+        response = self.client.post(
+            self.table_url("cafe-table-order-list"),
+            {"session_token": session_token},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_guest_follows_only_its_own_order(self):
+        session_token = self.start_cart()
+        self.add_item(session_token)
+        order_number = self.client.post(
+            self.table_url("cafe-table-order-list"),
+            {"session_token": session_token},
+            format="json",
+        ).data["order_number"]
+
+        response = self.client.get(
+            self.table_url("cafe-table-order-detail", order_number=order_number),
+            {"session_token": session_token},
+        )
+        other = self.client.get(
+            self.table_url("cafe-table-order-detail", order_number=order_number),
+            {"session_token": self.start_cart()},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["order_number"], order_number)
+        self.assertEqual(other.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_manager_sees_the_orders_of_the_cafe(self):
+        session_token = self.start_cart()
+        self.add_item(session_token)
+        self.client.post(
+            self.table_url("cafe-table-order-list"),
+            {"session_token": session_token},
+            format="json",
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.get(self.url("cafe-order-list"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(len(response.data["results"]), 1)
+        self.assertEqual(response.data["results"][0]["table"]["table_number"], "7")
+
+    def test_manager_moves_the_order_forward(self):
+        order = self._place_order()
+        self.authenticate(self.manager)
+
+        first = self.client.post(
+            self.url("cafe-order-status", pk=order.pk),
+            {"status": "preparing"},
+            format="json",
+        )
+        second = self.client.post(
+            self.url("cafe-order-status", pk=order.pk),
+            {"status": "served"},
+            format="json",
+        )
+        skipped = self.client.post(
+            self.url("cafe-order-status", pk=order.pk),
+            {"status": "registered"},
+            format="json",
+        )
+
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(second.data["status"], "served")
+        self.assertEqual(skipped.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_employee_cannot_change_the_order(self):
+        order = self._place_order()
+        self.authenticate(self.staff)
+
+        response = self.client.post(
+            self.url("cafe-order-status", pk=order.pk),
+            {"status": "preparing"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_manager_records_the_payment(self):
+        order = self._place_order()
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-order-payment", pk=order.pk),
+            {"paid": True},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["payment_status"], "paid")
+
+    def test_cancelled_order_takes_no_payment(self):
+        order = self._place_order()
+        order.status = CafeOrder.Status.CANCELLED
+        order.save(update_fields=["status"])
+        self.authenticate(self.manager)
+
+        response = self.client.post(
+            self.url("cafe-order-payment", pk=order.pk),
+            {"paid": True},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_order_of_another_cafe_is_not_reachable(self):
+        order = self._place_order()
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        CafeEmployee.objects.create(
+            cafe=other_cafe, user=self.manager, role=CafeEmployee.Role.MANAGER
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.get(
+            reverse(
+                "cafe-order-detail",
+                kwargs={"cafe_slug": other_cafe.slug, "pk": order.pk},
+            )
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_guest_tracking_without_or_with_invalid_session_token_is_rejected(self):
+        order = self._place_order()
+
+        missing = self.client.get(
+            self.table_url("cafe-table-order-detail", order_number=order.order_number)
+        )
+        malformed = self.client.get(
+            self.table_url("cafe-table-order-detail", order_number=order.order_number),
+            {"session_token": "not-a-uuid"},
+        )
+
+        self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("session_token", missing.data)
+        self.assertEqual(malformed.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("session_token", malformed.data)
+
+    def test_removing_cart_item_without_session_token_is_rejected(self):
+        session_token = self.start_cart()
+        item_id = self.add_item(session_token).data["items"][0]["id"]
+
+        response = self.client.delete(
+            self.table_url("cafe-table-cart-item-detail", pk=item_id)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("session_token", response.data)
+
+    def test_manager_order_list_rejects_invalid_status_filter(self):
+        self._place_order()
+        self.authenticate(self.manager)
+
+        response = self.client.get(self.url("cafe-order-list"), {"status": "unknown"})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("status", response.data)
+
+    def test_expired_cart_becomes_abandoned_on_access(self):
+        session_token = self.start_cart()
+        old_time = timezone.now() - timedelta(hours=3, minutes=1)
+        CafeCart.objects.filter(session_token=session_token).update(updated_at=old_time)
+
+        response = self.client.get(
+            self.table_url("cafe-table-cart-detail", session_token=session_token)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        cart = CafeCart.objects.get(session_token=session_token)
+        self.assertEqual(cart.status, CafeCart.Status.ABANDONED)
+
+    def test_recent_cart_stays_active_and_refreshes_updated_at(self):
+        session_token = self.start_cart()
+        two_hours_ago = timezone.now() - timedelta(hours=2)
+        CafeCart.objects.filter(session_token=session_token).update(
+            updated_at=two_hours_ago
+        )
+
+        response = self.add_item(session_token)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        cart = CafeCart.objects.get(session_token=session_token)
+        self.assertEqual(cart.status, CafeCart.Status.ACTIVE)
+        self.assertGreater(cart.updated_at, two_hours_ago)
+
+    def test_abandon_expired_carts_command_only_marks_old_active_carts(self):
+        old_token = self.start_cart()
+        fresh_token = self.start_cart()
+        converted_token = self.start_cart()
+        self.add_item(converted_token)
+        self.client.post(
+            self.table_url("cafe-table-order-list"),
+            {"session_token": converted_token},
+            format="json",
+        )
+        old_time = timezone.now() - timedelta(hours=4)
+        CafeCart.objects.filter(
+            session_token__in=[old_token, converted_token]
+        ).update(updated_at=old_time)
+
+        out = StringIO()
+        call_command("abandon_expired_carts", stdout=out)
+
+        self.assertEqual(
+            CafeCart.objects.get(session_token=old_token).status,
+            CafeCart.Status.ABANDONED,
+        )
+        self.assertEqual(
+            CafeCart.objects.get(session_token=fresh_token).status,
+            CafeCart.Status.ACTIVE,
+        )
+        self.assertEqual(
+            CafeCart.objects.get(session_token=converted_token).status,
+            CafeCart.Status.CONVERTED,
+        )
+        self.assertIn("1", out.getvalue())
+
+    @override_settings(CAFE_TABLE_MAX_ACTIVE_CARTS=2)
+    def test_table_active_cart_cap_rejects_excess_and_frees_expired(self):
+        first = self.start_cart()
+        self.start_cart()
+
+        blocked = self.client.post(self.table_url("cafe-table-cart"))
+        self.assertEqual(blocked.status_code, status.HTTP_400_BAD_REQUEST)
+
+        old_time = timezone.now() - timedelta(hours=4)
+        CafeCart.objects.filter(session_token=first).update(updated_at=old_time)
+
+        allowed = self.client.post(self.table_url("cafe-table-cart"))
+        self.assertEqual(allowed.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(
+            CafeCart.objects.get(session_token=first).status,
+            CafeCart.Status.ABANDONED,
+        )
+
+    def test_guest_read_and_write_throttles_use_separate_buckets(self):
+        with patch.dict(
+            ScopedRateThrottle.THROTTLE_RATES,
+            {"cafe-qr": "1/min", "cafe-qr-write": "5/min"},
+        ):
+            first_menu = self.client.get(self.table_url("cafe-table-qr-menu"))
+            second_menu = self.client.get(self.table_url("cafe-table-qr-menu"))
+            cart_write = self.client.post(self.table_url("cafe-table-cart"))
+
+        self.assertEqual(first_menu.status_code, status.HTTP_200_OK)
+        self.assertEqual(second_menu.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertEqual(cart_write.status_code, status.HTTP_201_CREATED)
+
+    def _place_order(self):
+        session_token = self.start_cart()
+        self.add_item(session_token)
+        response = self.client.post(
+            self.table_url("cafe-table-order-list"),
+            {"session_token": session_token},
+            format="json",
+        )
+        return CafeOrder.objects.get(order_number=response.data["order_number"])

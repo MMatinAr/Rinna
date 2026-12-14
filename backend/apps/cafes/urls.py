@@ -10,7 +10,11 @@ from .views import (
     ProductCategoryViewSet,
     PublicCafeMenuViewSet,
     PublicCafePartnershipRequestViewSet,
+    CafeOrderViewSet,
     PublicCafeTableMenuView,
+    TableCartItemViewSet,
+    TableCartViewSet,
+    TableOrderViewSet,
 )
 
 urlpatterns = [
@@ -18,6 +22,38 @@ urlpatterns = [
         "qr/<uuid:qr_token>/",
         PublicCafeTableMenuView.as_view({"get": "retrieve"}),
         name="cafe-table-qr-menu",
+    ),
+    path(
+        "qr/<uuid:qr_token>/cart/",
+        TableCartViewSet.as_view({"post": "create"}),
+        name="cafe-table-cart",
+    ),
+    path(
+        "qr/<uuid:qr_token>/cart/<uuid:session_token>/",
+        TableCartViewSet.as_view({"get": "retrieve"}),
+        name="cafe-table-cart-detail",
+    ),
+    path(
+        "qr/<uuid:qr_token>/cart/items/",
+        TableCartItemViewSet.as_view({"post": "create"}),
+        name="cafe-table-cart-item-list",
+    ),
+    path(
+        "qr/<uuid:qr_token>/cart/items/<int:pk>/",
+        TableCartItemViewSet.as_view(
+            {"patch": "partial_update", "delete": "destroy"}
+        ),
+        name="cafe-table-cart-item-detail",
+    ),
+    path(
+        "qr/<uuid:qr_token>/orders/",
+        TableOrderViewSet.as_view({"post": "create"}),
+        name="cafe-table-order-list",
+    ),
+    path(
+        "qr/<uuid:qr_token>/orders/<str:order_number>/",
+        TableOrderViewSet.as_view({"get": "retrieve"}),
+        name="cafe-table-order-detail",
     ),
     path(
         "partnership-requests/",
@@ -70,6 +106,26 @@ urlpatterns = [
         "<str:cafe_slug>/tables/<int:pk>/qr-rotate/",
         CafeTableViewSet.as_view({"post": "qr_rotate"}),
         name="cafe-table-qr-rotate",
+    ),
+    path(
+        "<str:cafe_slug>/orders/",
+        CafeOrderViewSet.as_view({"get": "list"}),
+        name="cafe-order-list",
+    ),
+    path(
+        "<str:cafe_slug>/orders/<int:pk>/",
+        CafeOrderViewSet.as_view({"get": "retrieve"}),
+        name="cafe-order-detail",
+    ),
+    path(
+        "<str:cafe_slug>/orders/<int:pk>/status/",
+        CafeOrderViewSet.as_view({"post": "change_status"}),
+        name="cafe-order-status",
+    ),
+    path(
+        "<str:cafe_slug>/orders/<int:pk>/payment/",
+        CafeOrderViewSet.as_view({"post": "payment"}),
+        name="cafe-order-payment",
     ),
     path(
         "<str:cafe_slug>/menu/",

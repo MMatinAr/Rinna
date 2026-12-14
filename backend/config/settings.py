@@ -130,6 +130,12 @@ MAILERS = {
 # The front end address used inside table QR codes.
 FRONTEND_BASE_URL = env("FRONTEND_BASE_URL", "http://localhost:5173").rstrip("/")
 
+# Guest cafe carts inactive longer than this become abandoned.
+CAFE_CART_EXPIRY_HOURS = int(env("CAFE_CART_EXPIRY_HOURS", "3"))
+
+# Maximum concurrent active guest carts allowed per table.
+CAFE_TABLE_MAX_ACTIVE_CARTS = int(env("CAFE_TABLE_MAX_ACTIVE_CARTS", "20"))
+
 # CORS: the Vite dev server runs on 5173 by default.
 CORS_ALLOWED_ORIGINS = env_list(
     "CORS_ALLOWED_ORIGINS",
@@ -171,7 +177,8 @@ REST_FRAMEWORK = {
         "cafe-partnership-requests": env(
             "CAFE_PARTNERSHIP_REQUESTS_THROTTLE_RATE", "10/hour"
         ),
-        "cafe-qr": env("CAFE_QR_THROTTLE_RATE", "60/min"),
+        "cafe-qr": env("CAFE_QR_THROTTLE_RATE", "200/min"),
+        "cafe-qr-write": env("CAFE_QR_WRITE_THROTTLE_RATE", "120/min"),
     },
 }
 
