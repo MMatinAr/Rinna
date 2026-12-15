@@ -3,7 +3,7 @@ import {
   Activity, ArrowDownLeft, ArrowUpLeft, BarChart3, Bell, BookOpen, Check, CheckCheck, Store,
   ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleDollarSign,
   ClipboardList, Clock3, Coffee, Download, Eye, FileImage, FileText, Filter, Home,
-  ImagePlus, LayoutGrid, LogOut, Menu as MenuIcon, Moon, MoreHorizontal, Package,
+  LayoutGrid, LogOut, Menu as MenuIcon, Moon, MoreHorizontal, Package,
   Palette, Plus, Search, Settings, ShoppingBag, SlidersHorizontal, Sparkles, Sun,
   Trash2, TrendingDown, TrendingUp, Users, Utensils, X, QrCode, ScanLine, Camera,
   Wallet, ShieldCheck, CircleAlert, Pencil, Minus, CheckCircle2, Upload, Receipt
