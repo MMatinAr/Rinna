@@ -131,6 +131,16 @@ urlpatterns = [
         name="cafe-public-order-create",
     ),
     path(
+        "<str:cafe_slug>/invoices/",
+        CafeInvoiceViewSet.as_view({"get": "list"}),
+        name="cafe-invoice-list",
+    ),
+    path(
+        "<str:cafe_slug>/invoices/<int:pk>/",
+        CafeInvoiceViewSet.as_view({"get": "retrieve"}),
+        name="cafe-invoice-detail",
+    ),
+    path(
         "<str:cafe_slug>/orders/",
         CafeOrderViewSet.as_view({"get": "list"}),
         name="cafe-order-list",
