@@ -1,3 +1,4 @@
+from django.db.models import F
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, status, viewsets
@@ -29,6 +30,7 @@ from apps.roasteries.services import (
 
 from .models import (
     Addon,
+    AddonRecipeItem,
     Cafe,
     CafeEmployee,
     CafeInvoice,
@@ -39,9 +41,13 @@ from .models import (
     CafeCartItem,
     CafeOrder,
     CafeTable,
+    Ingredient,
+    InventoryTransaction,
     ProductCategory,
+    ProductRecipeItem,
 )
 from .serializers import (
+    AddonRecipeItemSerializer,
     AddonSerializer,
     CafeEmployeeCreateSerializer,
     CafeEmployeeSerializer,
@@ -51,8 +57,12 @@ from .serializers import (
     CafeSerializer,
     CafeTableSerializer,
     DigitalMenuSettingsSerializer,
+    IngredientSerializer,
+    InventoryTransactionCreateSerializer,
+    InventoryTransactionSerializer,
     PublicCafeOrderCreateSerializer,
     ProductCategorySerializer,
+    ProductRecipeItemSerializer,
     CafeCartSerializer,
     CafeOrderPaymentSerializer,
     CafeOrderSerializer,
@@ -70,12 +80,14 @@ from .services import (
     archive_product,
     build_table_qr_png,
     deactivate_addon,
+    deactivate_ingredient,
     deactivate_table,
     ensure_category_has_no_products,
     ensure_not_last_manager,
     public_menu,
     create_public_cafe_order,
     accept_cafe_order,
+    record_inventory_transaction,
     rotate_table_qr_token,
     add_cart_item,
     advance_cafe_order_status,
@@ -591,6 +603,7 @@ class CafeOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             advance_cafe_order_status,
             order=self.get_object(),
             new_status=serializer.validated_data["status"],
+            user=request.user,
         )
         return Response(self.get_serializer(order).data)
 
@@ -700,3 +713,131 @@ class CafeRoasteryOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             cancel_roastery_buyer_order, order=self.get_object()
         )
         return Response(RoasteryPurchaseOrderSerializer(order).data)
+
+
+class IngredientViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Raw materials in a cafe's inventory; DELETE deactivates instead of erasing."""
+
+    serializer_class = IngredientSerializer
+
+    def get_queryset(self):
+        queryset = Ingredient.objects.filter(cafe=self.membership.cafe)
+        low_stock = self.request.query_params.get("low_stock")
+        if low_stock is not None:
+            if low_stock.lower() == "true":
+                queryset = queryset.filter(current_stock__lte=F("low_stock_threshold"))
+            elif low_stock.lower() == "false":
+                queryset = queryset.filter(current_stock__gt=F("low_stock_threshold"))
+            else:
+                raise ValidationError({"low_stock": "مقدار فیلتر کمبود موجودی معتبر نیست."})
+        active = self.request.query_params.get("active")
+        if active is not None:
+            if active.lower() == "true":
+                queryset = queryset.filter(is_active=True)
+            elif active.lower() == "false":
+                queryset = queryset.filter(is_active=False)
+            else:
+                raise ValidationError({"active": "مقدار فیلتر وضعیت فعال بودن معتبر نیست."})
+        return queryset
+
+    def perform_create(self, serializer):
+        serializer.save(cafe=self.membership.cafe)
+
+    def destroy(self, request, *args, **kwargs):
+        deactivate_ingredient(self.get_object())
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class InventoryTransactionViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Immutable inventory ledger for one cafe; manual POST supports purchase, waste, adjustment."""
+
+    serializer_class = InventoryTransactionSerializer
+
+    def get_queryset(self):
+        queryset = InventoryTransaction.objects.filter(
+            cafe=self.membership.cafe
+        ).select_related("ingredient", "order")
+        ingredient_id = self.request.query_params.get("ingredient")
+        if ingredient_id:
+            if not ingredient_id.isdigit():
+                raise ValidationError({"ingredient": "شناسه ماده اولیه معتبر نیست."})
+            queryset = queryset.filter(ingredient_id=int(ingredient_id))
+        tx_type = self.request.query_params.get("type")
+        if tx_type:
+            if tx_type not in InventoryTransaction.TransactionType.values:
+                raise ValidationError({"type": "نوع گردش انبار معتبر نیست."})
+            queryset = queryset.filter(transaction_type=tx_type)
+        return queryset
+
+    def get_serializer_class(self):
+        if self.action == "create":
+            return InventoryTransactionCreateSerializer
+        return InventoryTransactionSerializer
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        tx = run_service(
+            record_inventory_transaction,
+            cafe=self.membership.cafe,
+            user=request.user,
+            **serializer.validated_data,
+        )
+        return Response(
+            InventoryTransactionSerializer(tx).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ProductRecipeItemViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Recipe lines for one cafe menu product."""
+
+    serializer_class = ProductRecipeItemSerializer
+
+    def _product(self):
+        return get_object_or_404(
+            CafeProduct,
+            pk=self.kwargs["product_pk"],
+            cafe=self.membership.cafe,
+        )
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        if self.membership is not None:
+            context["product"] = self._product()
+        return context
+
+    def get_queryset(self):
+        return ProductRecipeItem.objects.filter(
+            cafe_product=self._product()
+        ).select_related("ingredient")
+
+    def perform_create(self, serializer):
+        serializer.save(cafe_product=self._product())
+
+
+class AddonRecipeItemViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Recipe lines for one cafe menu addon."""
+
+    serializer_class = AddonRecipeItemSerializer
+
+    def _addon(self):
+        return get_object_or_404(
+            Addon,
+            pk=self.kwargs["addon_pk"],
+            cafe=self.membership.cafe,
+        )
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        if self.membership is not None:
+            context["addon"] = self._addon()
+        return context
+
+    def get_queryset(self):
+        return AddonRecipeItem.objects.filter(
+            addon=self._addon()
+        ).select_related("ingredient")
+
+    def perform_create(self, serializer):
+        serializer.save(addon=self._addon())

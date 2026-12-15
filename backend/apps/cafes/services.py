@@ -14,6 +14,7 @@ from django.utils.text import slugify
 
 from .models import (
     Addon,
+    AddonRecipeItem,
     Cafe,
     CafeCart,
     CafeCartItem,
@@ -28,7 +29,10 @@ from .models import (
     CafeProduct,
     CafeProductAddon,
     CafeTable,
+    Ingredient,
+    InventoryTransaction,
     ProductCategory,
+    ProductRecipeItem,
 )
 
 
@@ -651,14 +655,193 @@ CAFE_ORDER_STATUS_TRANSITIONS = {
 }
 
 
+MANUAL_INVENTORY_TRANSACTION_TYPES = {
+    InventoryTransaction.TransactionType.PURCHASE,
+    InventoryTransaction.TransactionType.WASTE,
+    InventoryTransaction.TransactionType.ADJUSTMENT,
+}
+
+
+def deactivate_ingredient(ingredient: Ingredient) -> Ingredient:
+    """Deactivate an ingredient instead of deleting it so ledger history stays intact."""
+    if ingredient.is_active:
+        ingredient.is_active = False
+        ingredient.save(update_fields=["is_active", "updated_at"])
+    return ingredient
+
+
 @transaction.atomic
-def advance_cafe_order_status(*, order: CafeOrder, new_status: str) -> CafeOrder:
+def record_inventory_transaction(
+    *,
+    cafe: Cafe,
+    ingredient: Ingredient,
+    transaction_type: str,
+    quantity: Decimal,
+    notes: str = "",
+    user=None,
+) -> InventoryTransaction:
+    """Record a manual inventory movement under a row-level lock on the ingredient."""
+    if transaction_type not in MANUAL_INVENTORY_TRANSACTION_TYPES:
+        raise ValidationError(
+            {"transaction_type": "این نوع گردش انبار فقط به‌صورت خودکار ثبت می‌شود."}
+        )
+    if ingredient.cafe_id != cafe.pk:
+        raise ValidationError({"ingredient": "این ماده اولیه متعلق به این کافه نیست."})
+    if not ingredient.is_active:
+        raise ValidationError({"ingredient": "این ماده اولیه غیرفعال است."})
+
+    if transaction_type == InventoryTransaction.TransactionType.PURCHASE:
+        if quantity <= 0:
+            raise ValidationError({"quantity": "مقدار ورود خرید باید بزرگ‌تر از صفر باشد."})
+        delta = quantity
+    elif transaction_type == InventoryTransaction.TransactionType.WASTE:
+        if quantity <= 0:
+            raise ValidationError({"quantity": "مقدار ضایعات باید بزرگ‌تر از صفر باشد."})
+        delta = -quantity
+    else:
+        if quantity == 0:
+            raise ValidationError({"quantity": "مقدار اصلاح موجودی نمی‌تواند صفر باشد."})
+        delta = quantity
+
+    locked = Ingredient.objects.select_for_update().get(pk=ingredient.pk)
+    locked.current_stock += delta
+    locked.save(update_fields=["current_stock", "updated_at"])
+
+    return InventoryTransaction.objects.create(
+        cafe=cafe,
+        ingredient=locked,
+        transaction_type=transaction_type,
+        quantity_delta=delta,
+        balance_after=locked.current_stock,
+        notes=notes,
+        created_by=user,
+    )
+
+
+def _deduct_order_inventory(*, order: CafeOrder, user=None) -> None:
+    """Deduct all product and addon recipe ingredients for an order once."""
+    if order.inventory_deducted_at is not None:
+        return
+
+    items = list(
+        order.items.select_related("cafe_product").prefetch_related(
+            "cafe_product__recipe_items",
+            "addons__addon__recipe_items",
+        )
+    )
+    totals: dict[int, Decimal] = {}
+    for item in items:
+        for recipe_item in item.cafe_product.recipe_items.all():
+            totals[recipe_item.ingredient_id] = (
+                totals.get(recipe_item.ingredient_id, Decimal("0.000"))
+                + recipe_item.quantity * item.quantity
+            )
+        for item_addon in item.addons.all():
+            for addon_recipe in item_addon.addon.recipe_items.all():
+                totals[addon_recipe.ingredient_id] = (
+                    totals.get(addon_recipe.ingredient_id, Decimal("0.000"))
+                    + addon_recipe.quantity * item.quantity
+                )
+
+    if totals:
+        locked_ingredients = list(
+            Ingredient.objects.select_for_update()
+            .filter(pk__in=sorted(totals.keys()), cafe=order.cafe)
+            .order_by("id")
+        )
+        transactions = []
+        for ingredient in locked_ingredients:
+            qty = totals[ingredient.pk]
+            if qty == 0:
+                continue
+            ingredient.current_stock -= qty
+            ingredient.save(update_fields=["current_stock", "updated_at"])
+            transactions.append(
+                InventoryTransaction(
+                    cafe=order.cafe,
+                    ingredient=ingredient,
+                    transaction_type=InventoryTransaction.TransactionType.ORDER_DEDUCTION,
+                    quantity_delta=-qty,
+                    balance_after=ingredient.current_stock,
+                    order=order,
+                    created_by=user,
+                )
+            )
+        if transactions:
+            InventoryTransaction.objects.bulk_create(transactions)
+
+    order.inventory_deducted_at = timezone.now()
+
+
+def _return_order_inventory(*, order: CafeOrder, user=None) -> None:
+    """Return the exact ingredients previously deducted for a cancelled order once."""
+    if order.inventory_deducted_at is None or order.inventory_returned_at is not None:
+        return
+
+    deductions = list(
+        order.inventory_transactions.filter(
+            transaction_type=InventoryTransaction.TransactionType.ORDER_DEDUCTION
+        ).order_by("ingredient_id", "id")
+    )
+    totals: dict[int, Decimal] = {}
+    for tx in deductions:
+        totals[tx.ingredient_id] = (
+            totals.get(tx.ingredient_id, Decimal("0.000")) - tx.quantity_delta
+        )
+
+    if totals:
+        locked_ingredients = list(
+            Ingredient.objects.select_for_update()
+            .filter(pk__in=sorted(totals.keys()), cafe=order.cafe)
+            .order_by("id")
+        )
+        transactions = []
+        for ingredient in locked_ingredients:
+            qty = totals[ingredient.pk]
+            if qty == 0:
+                continue
+            ingredient.current_stock += qty
+            ingredient.save(update_fields=["current_stock", "updated_at"])
+            transactions.append(
+                InventoryTransaction(
+                    cafe=order.cafe,
+                    ingredient=ingredient,
+                    transaction_type=InventoryTransaction.TransactionType.ORDER_RETURN,
+                    quantity_delta=qty,
+                    balance_after=ingredient.current_stock,
+                    order=order,
+                    created_by=user,
+                )
+            )
+        if transactions:
+            InventoryTransaction.objects.bulk_create(transactions)
+
+    order.inventory_returned_at = timezone.now()
+
+
+@transaction.atomic
+def advance_cafe_order_status(
+    *, order: CafeOrder, new_status: str, user=None
+) -> CafeOrder:
     """The cafe moves one order forward; skipping a step is refused."""
     order = CafeOrder.objects.select_for_update().get(pk=order.pk)
     if new_status not in CAFE_ORDER_STATUS_TRANSITIONS[order.status]:
         raise ValidationError("تغییر وضعیت از وضعیت فعلی سفارش مجاز نیست.")
+
+    if new_status == CafeOrder.Status.PREPARING:
+        _deduct_order_inventory(order=order, user=user)
+    elif new_status == CafeOrder.Status.CANCELLED:
+        _return_order_inventory(order=order, user=user)
+
     order.status = new_status
-    order.save(update_fields=["status", "updated_at"])
+    order.save(
+        update_fields=[
+            "status",
+            "inventory_deducted_at",
+            "inventory_returned_at",
+            "updated_at",
+        ]
+    )
     return order
 
 

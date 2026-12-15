@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    AddonRecipeItemViewSet,
     AddonViewSet,
     CafeEmployeeViewSet,
     CafeInvoiceViewSet,
@@ -14,8 +15,11 @@ from .views import (
     CafeViewSet,
     CafeDigitalMenuSettingsViewSet,
     CafeDigitalMenuPreviewViewSet,
+    IngredientViewSet,
+    InventoryTransactionViewSet,
     PublicCafeOrderViewSet,
     ProductCategoryViewSet,
+    ProductRecipeItemViewSet,
     PublicCafeMenuViewSet,
     PublicCafePartnershipRequestViewSet,
     PublicCafeTableMenuView,
@@ -265,5 +269,55 @@ urlpatterns = [
             }
         ),
         name="cafe-addon-detail",
+    ),
+    path(
+        "<str:cafe_slug>/menu/products/<int:product_pk>/recipe/",
+        ProductRecipeItemViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-product-recipe-list",
+    ),
+    path(
+        "<str:cafe_slug>/menu/products/<int:product_pk>/recipe/<int:pk>/",
+        ProductRecipeItemViewSet.as_view(
+            {"patch": "partial_update", "delete": "destroy"}
+        ),
+        name="cafe-product-recipe-detail",
+    ),
+    path(
+        "<str:cafe_slug>/menu/addons/<int:addon_pk>/recipe/",
+        AddonRecipeItemViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-addon-recipe-list",
+    ),
+    path(
+        "<str:cafe_slug>/menu/addons/<int:addon_pk>/recipe/<int:pk>/",
+        AddonRecipeItemViewSet.as_view(
+            {"patch": "partial_update", "delete": "destroy"}
+        ),
+        name="cafe-addon-recipe-detail",
+    ),
+    path(
+        "<str:cafe_slug>/inventory/ingredients/",
+        IngredientViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-ingredient-list",
+    ),
+    path(
+        "<str:cafe_slug>/inventory/ingredients/<int:pk>/",
+        IngredientViewSet.as_view(
+            {
+                "get": "retrieve",
+                "patch": "partial_update",
+                "delete": "destroy",
+            }
+        ),
+        name="cafe-ingredient-detail",
+    ),
+    path(
+        "<str:cafe_slug>/inventory/transactions/",
+        InventoryTransactionViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-inventory-transaction-list",
+    ),
+    path(
+        "<str:cafe_slug>/inventory/transactions/<int:pk>/",
+        InventoryTransactionViewSet.as_view({"get": "retrieve"}),
+        name="cafe-inventory-transaction-detail",
     ),
 ]

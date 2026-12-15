@@ -40,7 +40,7 @@
 4. فاز کافه ۲: منوی کافه — دسته‌بندی، محصول با چهار وضعیت (`draft/published/unavailable/archived`)، افزودنی با دو وضعیت، جدول اتصال محصول-افزودنی، و منوی عمومی مشتری بدون ورود (`GET /cafe/<slug>/menu/`).
 5. فاز کافه ۳: QR هر میز و چرخش توکن، منوی مهمان با اسکن QR، سبد سروری مهمان با افزودنی‌ها، ثبت و پیگیری سفارش مهمان، و مدیریت وضعیت و پرداخت نقدی سفارش از سوی مدیر کافه.
 
-آمار سلامت در آخرین اجرا: `manage.py check` بدون خطا، `makemigrations --check --dry-run` بدون تغییر، کل تست‌ها ۳۲۶ تست سبز. مایگریشن‌های اعمال‌شده: `accounts/0001..0004`، `leads` و `marketplace` اولیه، `roasteries/0001..0004`، `0012` و `0013`، `cafes/0001..0004` (و `token_blacklist`).
+آمار سلامت در آخرین اجرا: `manage.py check` بدون خطا، `makemigrations --check --dry-run` بدون تغییر، کل تست‌ها ۳۳۲ تست سبز. مایگریشن‌های اعمال‌شده: `accounts/0001..0004`، `leads` و `marketplace` اولیه، `roasteries/0001..0004`، `0012` و `0013`، `cafes/0001..0007` (و `token_blacklist`).
 
 فازهای باقی‌مانده در بخش ۱۰ آمده است.
 
@@ -259,6 +259,9 @@ docs/                مستندهای پروژه
 | `POST /cafe/<slug>/roastery-cart/items/` و `PATCH/DELETE .../<id>/` | مدیر کافه |
 | `GET /cafe/<slug>/roastery-orders/` و `<id>/` | عضو |
 | `POST /cafe/<slug>/roastery-orders/` و `.../<id>/cancel/` | مدیر کافه (نشانی پیش‌فرض از پروفایل کافه با امکان بازنویسی) |
+| `GET/POST /cafe/<slug>/inventory/ingredients/` و `GET/PATCH/DELETE .../<id>/` | خواندن عضو، نوشتن مدیر (`?low_stock=true` و `?active=true`؛ حذف = غیرفعال‌سازی) |
+| `GET/POST /cafe/<slug>/inventory/transactions/` و `GET .../<id>/` | خواندن عضو، ثبت دستی مدیر (`purchase`، `waste`، `adjustment`؛ کسر/بازگشت سفارش خودکار) |
+| `GET/POST/PATCH/DELETE /cafe/<slug>/menu/products/<pid>/recipe/` و `addons/<aid>/recipe/` | خواندن عضو، نوشتن مدیر (دستور تهیه برای محصول و افزودنی) |
 | CRUD `/cafe/<slug>/menu/categories/` | عضو (نوشتن: مدیر) |
 | CRUD `/cafe/<slug>/menu/products/` | عضو (نوشتن: مدیر) — حذف = بایگانی؛ سریالایزر `addons` و `category_name` خواندنی دارد |
 | CRUD `/cafe/<slug>/menu/addons/` | عضو (نوشتن: مدیر) — حذف = غیرفعال |
@@ -312,8 +315,6 @@ docs/                مستندهای پروژه
 ## ۱۰. کارهای باقی‌مانده و موارد باز
 
 ### کافه
-- کافه به‌عنوان خریدار رستری: فیلد `cafe_id` روی سبد/سفارش رستری با قاعدهٔ XOR با `customer_id` (در یادداشت‌ها باز است).
-- فاز ۴ — انبار/دستور پخت/کسر خودکار مواد اولیه؛ `InventoryTransaction` هنوز پیشنهاد تأییدنشده است.
 - فاز ۵ — گزارش‌ها و فاکتور/شیفت/هزینه طبق قرارداد پیشنهادی.
 
 ### رستری

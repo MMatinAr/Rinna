@@ -30,6 +30,7 @@ from apps.roasteries.services import ensure_owner_membership
 
 from .models import (
     Addon,
+    AddonRecipeItem,
     Cafe,
     CafeCart,
     CafeEmployee,
@@ -39,7 +40,10 @@ from .models import (
     CafeProduct,
     CafeProductAddon,
     CafeTable,
+    Ingredient,
+    InventoryTransaction,
     ProductCategory,
+    ProductRecipeItem,
     CafeOrder,
 )
 
@@ -2522,4 +2526,524 @@ class CafeRoasteryBuyerTests(CafeApiTestCase):
             with transaction.atomic():
                 RoasteryPurchaseOrder.objects.create(
                     customer=None, cafe=None, **{**order_fields, "order_number": "RST-XOR-2"}
+                )
+
+
+class InventoryAndRecipeTests(CafeApiTestCase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.category = ProductCategory.objects.create(
+            cafe=self.cafe, name="نوشیدنی گرم"
+        )
+        self.product = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.category,
+            name="لاته",
+            price=Decimal("120000.00"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.plain_product = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.category,
+            name="آب معدنی",
+            price=Decimal("20000.00"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.addon = Addon.objects.create(
+            cafe=self.cafe,
+            name="شات اضافه",
+            price=Decimal("35000.00"),
+        )
+        CafeProductAddon.objects.create(cafe_product=self.product, addon=self.addon)
+        self.table = CafeTable.objects.create(
+            cafe=self.cafe, table_number="1"
+        )
+
+    def _place_guest_order(self, *, product=None, quantity=1, addons=None):
+        table_cart_url = reverse(
+            "cafe-table-cart", kwargs={"qr_token": self.table.qr_token}
+        )
+        token = self.client.post(table_cart_url).data["session_token"]
+        self.client.post(
+            reverse(
+                "cafe-table-cart-item-list", kwargs={"qr_token": self.table.qr_token}
+            ),
+            {
+                "session_token": token,
+                "cafe_product": (product or self.product).id,
+                "quantity": quantity,
+                "addon_ids": [a.id for a in (addons or [])],
+            },
+            format="json",
+        )
+        resp = self.client.post(
+            reverse(
+                "cafe-table-order-list", kwargs={"qr_token": self.table.qr_token}
+            ),
+            {"session_token": token},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        return CafeOrder.objects.get(order_number=resp.data["order_number"])
+
+    def test_ingredient_crud_soft_delete_low_stock_filter_and_unit_lock(self):
+        self.authenticate(self.manager)
+        created = self.client.post(
+            self.url("cafe-ingredient-list"),
+            {
+                "name": "دانه قهوه",
+                "unit": Ingredient.Unit.GRAM,
+                "low_stock_threshold": "100.000",
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        ing_id = created.data["id"]
+        self.assertTrue(created.data["is_low_stock"])
+
+        # Duplicate name in same cafe rejected
+        dup = self.client.post(
+            self.url("cafe-ingredient-list"),
+            {"name": "دانه قهوه", "unit": Ingredient.Unit.GRAM},
+            format="json",
+        )
+        self.assertEqual(dup.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Staff can read, cannot write
+        self.authenticate(self.staff)
+        self.assertEqual(
+            self.client.get(self.url("cafe-ingredient-list")).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-ingredient-list"),
+                {"name": "شیر", "unit": Ingredient.Unit.MILLILITER},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Low-stock filter and invalid filter
+        self.authenticate(self.manager)
+        low_list = self.client.get(
+            self.url("cafe-ingredient-list"), {"low_stock": "true"}
+        )
+        self.assertEqual(len(low_list.data["results"]), 1)
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-ingredient-list"), {"low_stock": "maybe"}
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Unit cannot change once a transaction exists
+        self.client.post(
+            self.url("cafe-inventory-transaction-list"),
+            {
+                "ingredient": ing_id,
+                "transaction_type": InventoryTransaction.TransactionType.PURCHASE,
+                "quantity": "500.000",
+            },
+            format="json",
+        )
+        unit_change = self.client.patch(
+            self.url("cafe-ingredient-detail", pk=ing_id),
+            {"unit": Ingredient.Unit.PIECE},
+            format="json",
+        )
+        self.assertEqual(unit_change.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # DELETE soft-deactivates
+        deleted = self.client.delete(self.url("cafe-ingredient-detail", pk=ing_id))
+        self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Ingredient.objects.get(pk=ing_id).is_active)
+        active_list = self.client.get(
+            self.url("cafe-ingredient-list"), {"active": "true"}
+        )
+        self.assertEqual(active_list.data["results"], [])
+
+    def test_manual_inventory_transactions_and_validation(self):
+        coffee = Ingredient.objects.create(
+            cafe=self.cafe, name="دانه قهوه", unit=Ingredient.Unit.GRAM
+        )
+        self.authenticate(self.manager)
+
+        purchase = self.client.post(
+            self.url("cafe-inventory-transaction-list"),
+            {
+                "ingredient": coffee.id,
+                "transaction_type": InventoryTransaction.TransactionType.PURCHASE,
+                "quantity": "500.000",
+                "notes": "خرید هفتگی",
+            },
+            format="json",
+        )
+        self.assertEqual(purchase.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Decimal(purchase.data["quantity_delta"]), Decimal("500.000"))
+        self.assertEqual(Decimal(purchase.data["balance_after"]), Decimal("500.000"))
+
+        waste = self.client.post(
+            self.url("cafe-inventory-transaction-list"),
+            {
+                "ingredient": coffee.id,
+                "transaction_type": InventoryTransaction.TransactionType.WASTE,
+                "quantity": "50.000",
+            },
+            format="json",
+        )
+        self.assertEqual(waste.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Decimal(waste.data["quantity_delta"]), Decimal("-50.000"))
+        self.assertEqual(Decimal(waste.data["balance_after"]), Decimal("450.000"))
+
+        adjust = self.client.post(
+            self.url("cafe-inventory-transaction-list"),
+            {
+                "ingredient": coffee.id,
+                "transaction_type": InventoryTransaction.TransactionType.ADJUSTMENT,
+                "quantity": "-20.000",
+            },
+            format="json",
+        )
+        self.assertEqual(adjust.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Decimal(adjust.data["balance_after"]), Decimal("430.000"))
+
+        # System-only transaction types rejected on manual POST
+        for sys_type in (
+            InventoryTransaction.TransactionType.ORDER_DEDUCTION,
+            InventoryTransaction.TransactionType.ORDER_RETURN,
+        ):
+            resp = self.client.post(
+                self.url("cafe-inventory-transaction-list"),
+                {
+                    "ingredient": coffee.id,
+                    "transaction_type": sys_type,
+                    "quantity": "10.000",
+                },
+                format="json",
+            )
+            self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Invalid signs rejected
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-inventory-transaction-list"),
+                {
+                    "ingredient": coffee.id,
+                    "transaction_type": InventoryTransaction.TransactionType.PURCHASE,
+                    "quantity": "0.000",
+                },
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-inventory-transaction-list"),
+                {
+                    "ingredient": coffee.id,
+                    "transaction_type": InventoryTransaction.TransactionType.ADJUSTMENT,
+                    "quantity": "0.000",
+                },
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Filters on list
+        filtered = self.client.get(
+            self.url("cafe-inventory-transaction-list"),
+            {"ingredient": coffee.id, "type": InventoryTransaction.TransactionType.WASTE},
+        )
+        self.assertEqual(filtered.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(filtered.data["results"]), 1)
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-inventory-transaction-list"), {"type": "invalid"}
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_product_and_addon_recipe_crud_and_isolation(self):
+        coffee = Ingredient.objects.create(
+            cafe=self.cafe, name="دانه قهوه", unit=Ingredient.Unit.GRAM
+        )
+        other_cafe = Cafe.objects.create(name="کافه دیگر", slug="other-cafe-inv")
+        other_ing = Ingredient.objects.create(
+            cafe=other_cafe, name="شیر", unit=Ingredient.Unit.MILLILITER
+        )
+
+        # Anonymous and outsider rejected
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-product-recipe-list", product_pk=self.product.id)
+            ).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.authenticate(self.outsider)
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-product-recipe-list", product_pk=self.product.id)
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Manager CRUD on product recipe
+        self.authenticate(self.manager)
+        created = self.client.post(
+            self.url("cafe-product-recipe-list", product_pk=self.product.id),
+            {"ingredient": coffee.id, "quantity": "18.000"},
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        recipe_id = created.data["id"]
+
+        # Duplicate and cross-cafe ingredient rejected
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-product-recipe-list", product_pk=self.product.id),
+                {"ingredient": coffee.id, "quantity": "10.000"},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-product-recipe-list", product_pk=self.product.id),
+                {"ingredient": other_ing.id, "quantity": "10.000"},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Patch and delete product recipe
+        patched = self.client.patch(
+            self.url(
+                "cafe-product-recipe-detail",
+                product_pk=self.product.id,
+                pk=recipe_id,
+            ),
+            {"quantity": "20.000"},
+            format="json",
+        )
+        self.assertEqual(patched.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(patched.data["quantity"]), Decimal("20.000"))
+        self.assertEqual(
+            self.client.delete(
+                self.url(
+                    "cafe-product-recipe-detail",
+                    product_pk=self.product.id,
+                    pk=recipe_id,
+                )
+            ).status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+
+        # Addon recipe CRUD
+        addon_created = self.client.post(
+            self.url("cafe-addon-recipe-list", addon_pk=self.addon.id),
+            {"ingredient": coffee.id, "quantity": "9.000"},
+            format="json",
+        )
+        self.assertEqual(addon_created.status_code, status.HTTP_201_CREATED)
+        addon_recipe_id = addon_created.data["id"]
+        self.assertEqual(
+            self.client.delete(
+                self.url(
+                    "cafe-addon-recipe-detail",
+                    addon_pk=self.addon.id,
+                    pk=addon_recipe_id,
+                )
+            ).status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+
+    def test_order_deducts_product_and_addon_recipes_on_preparing_and_returns_on_cancel(
+        self,
+    ):
+        coffee = Ingredient.objects.create(
+            cafe=self.cafe,
+            name="دانه قهوه",
+            unit=Ingredient.Unit.GRAM,
+            current_stock=Decimal("100.000"),
+            low_stock_threshold=Decimal("50.000"),
+        )
+        milk = Ingredient.objects.create(
+            cafe=self.cafe,
+            name="شیر",
+            unit=Ingredient.Unit.MILLILITER,
+            current_stock=Decimal("500.000"),
+            low_stock_threshold=Decimal("100.000"),
+        )
+        coffee_recipe = ProductRecipeItem.objects.create(
+            cafe_product=self.product, ingredient=coffee, quantity=Decimal("18.000")
+        )
+        ProductRecipeItem.objects.create(
+            cafe_product=self.product, ingredient=milk, quantity=Decimal("200.000")
+        )
+        AddonRecipeItem.objects.create(
+            addon=self.addon, ingredient=coffee, quantity=Decimal("9.000")
+        )
+
+        # Guest places order: 2 × (Latte + Extra Shot) -> no deduction yet while REGISTERED
+        order = self._place_guest_order(quantity=2, addons=[self.addon])
+        coffee.refresh_from_db()
+        milk.refresh_from_db()
+        self.assertEqual(coffee.current_stock, Decimal("100.000"))
+        self.assertEqual(milk.current_stock, Decimal("500.000"))
+        self.assertIsNone(order.inventory_deducted_at)
+
+        # Accept order then move to PREPARING -> deducts (18+9)*2 = 54g coffee, 200*2 = 400ml milk
+        self.authenticate(self.manager)
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-order-accept", pk=order.id)
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        prep = self.client.post(
+            self.url("cafe-order-status", pk=order.id),
+            {"status": CafeOrder.Status.PREPARING},
+            format="json",
+        )
+        self.assertEqual(prep.status_code, status.HTTP_200_OK)
+        self.assertIsNotNone(prep.data["inventory_deducted_at"])
+        self.assertIsNone(prep.data["inventory_returned_at"])
+
+        coffee.refresh_from_db()
+        milk.refresh_from_db()
+        self.assertEqual(coffee.current_stock, Decimal("46.000"))
+        self.assertEqual(milk.current_stock, Decimal("100.000"))
+        self.assertEqual(
+            InventoryTransaction.objects.filter(
+                order=order,
+                transaction_type=InventoryTransaction.TransactionType.ORDER_DEDUCTION,
+            ).count(),
+            2,
+        )
+
+        # Edit recipe after PREPARING; cancelling must return the exact deducted amounts
+        coffee_recipe.quantity = Decimal("25.000")
+        coffee_recipe.save()
+
+        cancelled = self.client.post(
+            self.url("cafe-order-status", pk=order.id),
+            {"status": CafeOrder.Status.CANCELLED},
+            format="json",
+        )
+        self.assertEqual(cancelled.status_code, status.HTTP_200_OK)
+        self.assertIsNotNone(cancelled.data["inventory_returned_at"])
+
+        coffee.refresh_from_db()
+        milk.refresh_from_db()
+        self.assertEqual(coffee.current_stock, Decimal("100.000"))
+        self.assertEqual(milk.current_stock, Decimal("500.000"))
+        self.assertEqual(
+            InventoryTransaction.objects.filter(
+                order=order,
+                transaction_type=InventoryTransaction.TransactionType.ORDER_RETURN,
+            ).count(),
+            2,
+        )
+
+    def test_cancel_registered_order_no_return_and_negative_stock_allowed(self):
+        coffee = Ingredient.objects.create(
+            cafe=self.cafe,
+            name="دانه قهوه",
+            unit=Ingredient.Unit.GRAM,
+            current_stock=Decimal("10.000"),
+            low_stock_threshold=Decimal("20.000"),
+        )
+        ProductRecipeItem.objects.create(
+            cafe_product=self.product, ingredient=coffee, quantity=Decimal("18.000")
+        )
+
+        # Cancelling before PREPARING does not touch inventory
+        order_one = self._place_guest_order(quantity=1)
+        self.authenticate(self.manager)
+        self.client.post(
+            self.url("cafe-order-status", pk=order_one.id),
+            {"status": CafeOrder.Status.CANCELLED},
+            format="json",
+        )
+        order_one.refresh_from_db()
+        coffee.refresh_from_db()
+        self.assertIsNone(order_one.inventory_deducted_at)
+        self.assertIsNone(order_one.inventory_returned_at)
+        self.assertEqual(coffee.current_stock, Decimal("10.000"))
+
+        # Preparing with insufficient stock goes negative and triggers low-stock alert
+        self.client.force_authenticate(None)
+        order_two = self._place_guest_order(quantity=1)
+        self.authenticate(self.manager)
+        self.client.post(self.url("cafe-order-accept", pk=order_two.id))
+        prep = self.client.post(
+            self.url("cafe-order-status", pk=order_two.id),
+            {"status": CafeOrder.Status.PREPARING},
+            format="json",
+        )
+        self.assertEqual(prep.status_code, status.HTTP_200_OK)
+        coffee.refresh_from_db()
+        self.assertEqual(coffee.current_stock, Decimal("-8.000"))
+        self.assertTrue(coffee.is_low_stock)
+
+        # Product without recipe prepares cleanly without creating transactions
+        self.client.force_authenticate(None)
+        order_three = self._place_guest_order(product=self.plain_product, quantity=2)
+        self.authenticate(self.manager)
+        self.client.post(self.url("cafe-order-accept", pk=order_three.id))
+        prep_plain = self.client.post(
+            self.url("cafe-order-status", pk=order_three.id),
+            {"status": CafeOrder.Status.PREPARING},
+            format="json",
+        )
+        self.assertEqual(prep_plain.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            InventoryTransaction.objects.filter(order=order_three).count(), 0
+        )
+
+    def test_database_constraints_for_inventory_and_recipes(self):
+        coffee = Ingredient.objects.create(
+            cafe=self.cafe, name="دانه قهوه", unit=Ingredient.Unit.GRAM
+        )
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Ingredient.objects.create(
+                    cafe=self.cafe, name="دانه قهوه", unit=Ingredient.Unit.GRAM
+                )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Ingredient.objects.create(
+                    cafe=self.cafe,
+                    name="شکر",
+                    unit=Ingredient.Unit.GRAM,
+                    low_stock_threshold=Decimal("-1.000"),
+                )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                ProductRecipeItem.objects.create(
+                    cafe_product=self.product,
+                    ingredient=coffee,
+                    quantity=Decimal("0.000"),
+                )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                AddonRecipeItem.objects.create(
+                    addon=self.addon,
+                    ingredient=coffee,
+                    quantity=Decimal("-5.000"),
+                )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                InventoryTransaction.objects.create(
+                    cafe=self.cafe,
+                    ingredient=coffee,
+                    transaction_type=InventoryTransaction.TransactionType.ADJUSTMENT,
+                    quantity_delta=Decimal("0.000"),
+                    balance_after=Decimal("0.000"),
                 )

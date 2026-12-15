@@ -456,6 +456,8 @@ class CafeOrder(models.Model):
     subtotal = models.DecimalField(max_digits=14, decimal_places=2)
     total_price = models.DecimalField(max_digits=14, decimal_places=2)
     notes = models.TextField(blank=True)
+    inventory_deducted_at = models.DateTimeField(null=True, blank=True)
+    inventory_returned_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -562,3 +564,159 @@ class CafeOrderItemAddon(models.Model):
 
     def __str__(self) -> str:
         return f"{self.order_item} + {self.addon_title}"
+
+
+class Ingredient(models.Model):
+    """A raw material tracked in a cafe's inventory in one fixed base unit."""
+
+    class Unit(models.TextChoices):
+        GRAM = "gram", "گرم"
+        MILLILITER = "milliliter", "میلی‌لیتر"
+        PIECE = "piece", "عدد"
+
+    cafe = models.ForeignKey(
+        Cafe, on_delete=models.PROTECT, related_name="ingredients"
+    )
+    name = models.CharField(max_length=150)
+    unit = models.CharField(max_length=20, choices=Unit.choices)
+    # Allowed to go negative so kitchen preparation is never blocked; low-stock alerts flag it.
+    current_stock = models.DecimalField(
+        max_digits=14, decimal_places=3, default=Decimal("0.000")
+    )
+    low_stock_threshold = models.DecimalField(
+        max_digits=14, decimal_places=3, default=Decimal("0.000")
+    )
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cafe", "name"],
+                name="uq_ingredient_name_per_cafe",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(low_stock_threshold__gte=0),
+                name="chk_ingredient_low_stock_nonneg",
+            ),
+        ]
+
+    @property
+    def is_low_stock(self) -> bool:
+        return self.current_stock <= self.low_stock_threshold
+
+    def __str__(self) -> str:
+        return f"{self.name} ({self.get_unit_display()})"
+
+
+class ProductRecipeItem(models.Model):
+    """Ingredient quantity consumed per unit of a menu product."""
+
+    cafe_product = models.ForeignKey(
+        CafeProduct, on_delete=models.CASCADE, related_name="recipe_items"
+    )
+    ingredient = models.ForeignKey(
+        Ingredient, on_delete=models.PROTECT, related_name="product_recipe_items"
+    )
+    quantity = models.DecimalField(max_digits=12, decimal_places=3)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cafe_product", "ingredient"],
+                name="uq_product_recipe_ingredient",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="chk_product_recipe_quantity_positive",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.cafe_product} ← {self.ingredient} ({self.quantity})"
+
+
+class AddonRecipeItem(models.Model):
+    """Ingredient quantity consumed per unit of a menu addon."""
+
+    addon = models.ForeignKey(
+        Addon, on_delete=models.CASCADE, related_name="recipe_items"
+    )
+    ingredient = models.ForeignKey(
+        Ingredient, on_delete=models.PROTECT, related_name="addon_recipe_items"
+    )
+    quantity = models.DecimalField(max_digits=12, decimal_places=3)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["addon", "ingredient"],
+                name="uq_addon_recipe_ingredient",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="chk_addon_recipe_quantity_positive",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.addon} ← {self.ingredient} ({self.quantity})"
+
+
+class InventoryTransaction(models.Model):
+    """Immutable inventory ledger entry for one ingredient of a cafe."""
+
+    class TransactionType(models.TextChoices):
+        PURCHASE = "purchase", "ورود خرید"
+        ORDER_DEDUCTION = "order_deduction", "کسر خودکار سفارش"
+        ORDER_RETURN = "order_return", "بازگشت لغو سفارش"
+        ADJUSTMENT = "adjustment", "اصلاح دستی موجودی"
+        WASTE = "waste", "ضایعات"
+
+    cafe = models.ForeignKey(
+        Cafe, on_delete=models.PROTECT, related_name="inventory_transactions"
+    )
+    ingredient = models.ForeignKey(
+        Ingredient, on_delete=models.PROTECT, related_name="transactions"
+    )
+    transaction_type = models.CharField(
+        max_length=30, choices=TransactionType.choices
+    )
+    quantity_delta = models.DecimalField(max_digits=14, decimal_places=3)
+    balance_after = models.DecimalField(max_digits=14, decimal_places=3)
+    order = models.ForeignKey(
+        CafeOrder,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="inventory_transactions",
+    )
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="cafe_inventory_transactions",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(quantity_delta=Decimal("0")),
+                name="chk_inv_tx_quantity_nonzero",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.ingredient} ({self.get_transaction_type_display()}: {self.quantity_delta})"

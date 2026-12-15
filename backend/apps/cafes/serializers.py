@@ -7,6 +7,7 @@ from apps.roasteries.serializers import normalize_iran_mobile
 
 from .models import (
     Addon,
+    AddonRecipeItem,
     Cafe,
     CafeCart,
     CafeCartItem,
@@ -21,7 +22,10 @@ from .models import (
     CafeProduct,
     CafeProductAddon,
     CafeTable,
+    Ingredient,
+    InventoryTransaction,
     ProductCategory,
+    ProductRecipeItem,
 )
 
 from .services import table_qr_url
@@ -561,6 +565,8 @@ class CafeOrderSerializer(serializers.ModelSerializer):
             "subtotal",
             "total_price",
             "notes",
+            "inventory_deducted_at",
+            "inventory_returned_at",
             "items",
             "created_at",
             "updated_at",
@@ -586,3 +592,198 @@ class CafeOrderStatusUpdateSerializer(serializers.Serializer):
 
 class CafeOrderPaymentSerializer(serializers.Serializer):
     paid = serializers.BooleanField()
+
+
+class IngredientSerializer(serializers.ModelSerializer):
+    is_low_stock = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = Ingredient
+        fields = [
+            "id",
+            "name",
+            "unit",
+            "current_stock",
+            "low_stock_threshold",
+            "is_low_stock",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "current_stock",
+            "is_low_stock",
+            "created_at",
+            "updated_at",
+        ]
+
+    def validate_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("نام ماده اولیه را وارد کنید.")
+        cafe = self.context.get("cafe")
+        if cafe is not None:
+            qs = Ingredient.objects.filter(cafe=cafe, name=value)
+            if self.instance is not None:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError(
+                    "ماده اولیه‌ای با این نام در این کافه ثبت شده است."
+                )
+        return value
+
+    def validate_low_stock_threshold(self, value):
+        if value < 0:
+            raise serializers.ValidationError("آستانه هشدار نمی‌تواند منفی باشد.")
+        return value
+
+    def validate_unit(self, value):
+        if self.instance is not None and value != self.instance.unit:
+            in_use = (
+                self.instance.transactions.exists()
+                or self.instance.product_recipe_items.exists()
+                or self.instance.addon_recipe_items.exists()
+            )
+            if in_use:
+                raise serializers.ValidationError(
+                    "پس از ثبت گردش یا دستور تهیه، واحد ماده اولیه قابل تغییر نیست."
+                )
+        return value
+
+
+class ProductRecipeItemSerializer(serializers.ModelSerializer):
+    ingredient_name = serializers.CharField(source="ingredient.name", read_only=True)
+    ingredient_unit = serializers.CharField(source="ingredient.unit", read_only=True)
+
+    class Meta:
+        model = ProductRecipeItem
+        fields = [
+            "id",
+            "cafe_product",
+            "ingredient",
+            "ingredient_name",
+            "ingredient_unit",
+            "quantity",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "cafe_product",
+            "ingredient_name",
+            "ingredient_unit",
+            "created_at",
+            "updated_at",
+        ]
+
+    def validate_ingredient(self, value):
+        cafe = self.context["cafe"]
+        if value.cafe_id != cafe.pk:
+            raise serializers.ValidationError("این ماده اولیه متعلق به این کافه نیست.")
+        if not value.is_active:
+            raise serializers.ValidationError("این ماده اولیه غیرفعال است.")
+        product = self.context["product"]
+        qs = ProductRecipeItem.objects.filter(cafe_product=product, ingredient=value)
+        if self.instance is not None:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError(
+                "این ماده اولیه پیش‌تر در دستور تهیهٔ این محصول ثبت شده است."
+            )
+        return value
+
+    def validate_quantity(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("مقدار مصرف باید بزرگ‌تر از صفر باشد.")
+        return value
+
+
+class AddonRecipeItemSerializer(serializers.ModelSerializer):
+    ingredient_name = serializers.CharField(source="ingredient.name", read_only=True)
+    ingredient_unit = serializers.CharField(source="ingredient.unit", read_only=True)
+
+    class Meta:
+        model = AddonRecipeItem
+        fields = [
+            "id",
+            "addon",
+            "ingredient",
+            "ingredient_name",
+            "ingredient_unit",
+            "quantity",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "addon",
+            "ingredient_name",
+            "ingredient_unit",
+            "created_at",
+            "updated_at",
+        ]
+
+    def validate_ingredient(self, value):
+        cafe = self.context["cafe"]
+        if value.cafe_id != cafe.pk:
+            raise serializers.ValidationError("این ماده اولیه متعلق به این کافه نیست.")
+        if not value.is_active:
+            raise serializers.ValidationError("این ماده اولیه غیرفعال است.")
+        addon = self.context["addon"]
+        qs = AddonRecipeItem.objects.filter(addon=addon, ingredient=value)
+        if self.instance is not None:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError(
+                "این ماده اولیه پیش‌تر در دستور تهیهٔ این افزودنی ثبت شده است."
+            )
+        return value
+
+    def validate_quantity(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("مقدار مصرف باید بزرگ‌تر از صفر باشد.")
+        return value
+
+
+class InventoryTransactionSerializer(serializers.ModelSerializer):
+    ingredient_name = serializers.CharField(source="ingredient.name", read_only=True)
+    ingredient_unit = serializers.CharField(source="ingredient.unit", read_only=True)
+    order_number = serializers.CharField(
+        source="order.order_number", read_only=True, default=None
+    )
+
+    class Meta:
+        model = InventoryTransaction
+        fields = [
+            "id",
+            "ingredient",
+            "ingredient_name",
+            "ingredient_unit",
+            "transaction_type",
+            "quantity_delta",
+            "balance_after",
+            "order",
+            "order_number",
+            "notes",
+            "created_by",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+class InventoryTransactionCreateSerializer(serializers.Serializer):
+    ingredient = serializers.IntegerField()
+    transaction_type = serializers.ChoiceField(
+        choices=InventoryTransaction.TransactionType.choices
+    )
+    quantity = serializers.DecimalField(max_digits=14, decimal_places=3)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate_ingredient(self, value):
+        ingredient = Ingredient.objects.filter(
+            pk=value, cafe=self.context["cafe"]
+        ).first()
+        if ingredient is None:
+            raise serializers.ValidationError("این ماده اولیه متعلق به این کافه نیست.")
+        return ingredient
