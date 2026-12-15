@@ -31,6 +31,7 @@ from .models import (
     Addon,
     Cafe,
     CafeEmployee,
+    CafeInvoice,
     DigitalMenuSettings,
     CafeProduct,
     CafeProductAddon,
@@ -55,6 +56,7 @@ from .serializers import (
     CafeCartSerializer,
     CafeOrderPaymentSerializer,
     CafeOrderSerializer,
+    CafeInvoiceSerializer,
     CafeOrderStatusUpdateSerializer,
     CartAddItemSerializer,
     CartItemQuantitySerializer,
@@ -73,6 +75,7 @@ from .services import (
     ensure_not_last_manager,
     public_menu,
     create_public_cafe_order,
+    accept_cafe_order,
     rotate_table_qr_token,
     add_cart_item,
     advance_cafe_order_status,
@@ -529,6 +532,25 @@ class TableOrderViewSet(TableQrGuestMixin, viewsets.ModelViewSet):
         return Response(CafeOrderSerializer(order).data)
 
 
+class CafeInvoiceViewSet(CafeAccessMixin, viewsets.ReadOnlyModelViewSet):
+    """Persistent POS invoices; cashiers can read pending-payment invoices."""
+
+    serializer_class = CafeInvoiceSerializer
+
+    def get_queryset(self):
+        queryset = (
+            CafeInvoice.objects.filter(cafe=self.membership.cafe)
+            .select_related("order", "order__table")
+            .prefetch_related("order__items__addons")
+        )
+        invoice_status = self.request.query_params.get("status")
+        if invoice_status:
+            if invoice_status not in CafeInvoice.Status.values:
+                raise ValidationError({"status": "وضعیت فاکتور معتبر نیست."})
+            queryset = queryset.filter(status=invoice_status)
+        return queryset
+
+
 class CafeOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     """Orders of one cafe; the manager moves them forward and records cash."""
 
@@ -549,12 +571,8 @@ class CafeOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"], url_path="accept", url_name="accept")
     def accept(self, request, *args, **kwargs):
-        order = run_service(
-            advance_cafe_order_status,
-            order=self.get_object(),
-            new_status=CafeOrder.Status.REGISTERED,
-        )
-        return Response(self.get_serializer(order).data)
+        invoice = run_service(accept_cafe_order, order=self.get_object())
+        return Response(CafeInvoiceSerializer(invoice).data)
 
     @action(detail=True, methods=["post"], url_path="reject", url_name="reject")
     def reject(self, request, *args, **kwargs):
