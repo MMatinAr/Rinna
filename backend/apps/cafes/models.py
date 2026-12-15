@@ -4,6 +4,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.core.validators import MinValueValidator, RegexValidator
 from django.db import models
+from django.utils import timezone
 
 HEX_COLOR_VALIDATOR = RegexValidator(
     regex=r"^#[0-9A-Fa-f]{6}$",
@@ -101,6 +102,7 @@ class CafeEmployee(models.Model):
         CASHIER = "cashier", "صندوق‌دار"
         MANAGER = "manager", "مدیر"
         EMPLOYEE = "employee", "کارمند"
+        ACCOUNTANT = "accountant", "حسابدار"
 
     cafe = models.ForeignKey(Cafe, on_delete=models.PROTECT, related_name="employees")
     # A user may work for several cafes, so the user side is many-to-one.
@@ -523,13 +525,29 @@ class CafeInvoice(models.Model):
         PAID = "paid", "پرداخت‌شده"
         CANCELLED = "cancelled", "لغوشده"
 
+    class PaymentMethod(models.TextChoices):
+        CASH = "cash", "نقدی"
+        CARD = "card", "کارت‌خوان"
+        CARD_TO_CARD = "card_to_card", "کارت‌به‌کارت"
+        ONLINE = "online", "آنلاین"
+
     cafe = models.ForeignKey(Cafe, on_delete=models.CASCADE, related_name="invoices")
     order = models.OneToOneField(
         CafeOrder, on_delete=models.PROTECT, related_name="invoice"
     )
+    shift = models.ForeignKey(
+        "CafeShift",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="invoices",
+    )
     invoice_number = models.CharField(max_length=32, unique=True)
     status = models.CharField(
         max_length=24, choices=Status.choices, default=Status.PENDING_PAYMENT
+    )
+    payment_method = models.CharField(
+        max_length=24, choices=PaymentMethod.choices, default=PaymentMethod.CASH
     )
     subtotal = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     total_price = models.DecimalField(max_digits=14, decimal_places=2, default=0)
@@ -548,6 +566,165 @@ class CafeInvoice(models.Model):
 
     def __str__(self) -> str:
         return self.invoice_number
+
+
+class CafeShift(models.Model):
+    """A cashier's work shift; closed/finalized shifts are immutable."""
+
+    class Status(models.TextChoices):
+        OPEN = "open", "باز"
+        CLOSED = "closed", "بسته‌شده"
+        FINALIZED = "finalized", "تأیید نهایی‌شده"
+
+    cafe = models.ForeignKey(Cafe, on_delete=models.PROTECT, related_name="shifts")
+    cashier = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="cafe_shifts",
+    )
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.OPEN
+    )
+    register_label = models.CharField(max_length=120, blank=True)
+    opening_cash = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    started_at = models.DateTimeField(default=timezone.now)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="closed_cafe_shifts",
+    )
+    counted_cash = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
+    expected_cash = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
+    cash_variance = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
+    card_batch_total = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
+    card_reference = models.CharField(max_length=120, blank=True)
+    transfer_total = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
+    notes = models.TextField(blank=True)
+    declaration = models.TextField(blank=True)
+    finalized_at = models.DateTimeField(null=True, blank=True)
+    finalized_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="finalized_cafe_shifts",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-started_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cafe", "cashier"],
+                condition=models.Q(status="open"),
+                name="uq_open_shift_per_cafe_cashier",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(opening_cash__gte=0),
+                name="chk_cafe_shift_opening_cash_nonneg",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"شیفت {self.cashier} — {self.get_status_display()}"
+
+
+class ExpenseCategory(models.Model):
+    """A category for one cafe's operating expenses."""
+
+    cafe = models.ForeignKey(
+        Cafe, on_delete=models.PROTECT, related_name="expense_categories"
+    )
+    name = models.CharField(max_length=150)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cafe", "name"],
+                name="uq_expense_category_name_per_cafe",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Expense(models.Model):
+    """An operating expense; voided rows stay as a reversing record."""
+
+    class Status(models.TextChoices):
+        ACTIVE = "active", "فعال"
+        VOIDED = "voided", "ابطال‌شده"
+
+    cafe = models.ForeignKey(Cafe, on_delete=models.PROTECT, related_name="expenses")
+    category = models.ForeignKey(
+        ExpenseCategory,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="expenses",
+    )
+    title = models.CharField(max_length=180)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    spent_at = models.DateField(default=timezone.localdate)
+    notes = models.TextField(blank=True)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.ACTIVE
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="created_cafe_expenses",
+    )
+    voided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="voided_cafe_expenses",
+    )
+    voided_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-spent_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(amount__gt=0),
+                name="chk_expense_amount_positive",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(status="voided")
+                    | models.Q(voided_at__isnull=False, voided_by__isnull=False)
+                ),
+                name="chk_expense_void_audit",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.title} — {self.amount}"
 
 
 class CafeOrderItemAddon(models.Model):

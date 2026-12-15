@@ -3,18 +3,23 @@ from django.urls import path
 from .views import (
     AddonRecipeItemViewSet,
     AddonViewSet,
+    CafeDashboardViewSet,
     CafeEmployeeViewSet,
     CafeInvoiceViewSet,
     CafeOrderViewSet,
     CafeProductAddonViewSet,
     CafeProductViewSet,
+    CafeReportViewSet,
     CafeRoasteryCartItemViewSet,
     CafeRoasteryCartViewSet,
     CafeRoasteryOrderViewSet,
+    CafeShiftViewSet,
     CafeTableViewSet,
     CafeViewSet,
     CafeDigitalMenuSettingsViewSet,
     CafeDigitalMenuPreviewViewSet,
+    ExpenseCategoryViewSet,
+    ExpenseViewSet,
     IngredientViewSet,
     InventoryTransactionViewSet,
     PublicCafeOrderViewSet,
@@ -149,6 +154,99 @@ urlpatterns = [
         "<str:cafe_slug>/invoices/<int:pk>/",
         CafeInvoiceViewSet.as_view({"get": "retrieve"}),
         name="cafe-invoice-detail",
+    ),
+    path(
+        "<str:cafe_slug>/shifts/",
+        CafeShiftViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-shift-list",
+    ),
+    path(
+        "<str:cafe_slug>/shifts/current/",
+        CafeShiftViewSet.as_view({"get": "current"}),
+        name="cafe-shift-current",
+    ),
+    path(
+        "<str:cafe_slug>/shifts/<int:pk>/",
+        CafeShiftViewSet.as_view({"get": "retrieve"}),
+        name="cafe-shift-detail",
+    ),
+    path(
+        "<str:cafe_slug>/shifts/<int:pk>/close/",
+        CafeShiftViewSet.as_view({"post": "close"}),
+        name="cafe-shift-close",
+    ),
+    path(
+        "<str:cafe_slug>/shifts/<int:pk>/finalize/",
+        CafeShiftViewSet.as_view({"post": "finalize"}),
+        name="cafe-shift-finalize",
+    ),
+    path(
+        "<str:cafe_slug>/expense-categories/",
+        ExpenseCategoryViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-expense-category-list",
+    ),
+    path(
+        "<str:cafe_slug>/expense-categories/<int:pk>/",
+        ExpenseCategoryViewSet.as_view(
+            {
+                "get": "retrieve",
+                "patch": "partial_update",
+                "delete": "destroy",
+            }
+        ),
+        name="cafe-expense-category-detail",
+    ),
+    path(
+        "<str:cafe_slug>/expenses/",
+        ExpenseViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-expense-list",
+    ),
+    path(
+        "<str:cafe_slug>/expenses/<int:pk>/",
+        ExpenseViewSet.as_view(
+            {"get": "retrieve", "patch": "partial_update"}
+        ),
+        name="cafe-expense-detail",
+    ),
+    path(
+        "<str:cafe_slug>/expenses/<int:pk>/void/",
+        ExpenseViewSet.as_view({"post": "void"}),
+        name="cafe-expense-void",
+    ),
+    path(
+        "<str:cafe_slug>/dashboard/",
+        CafeDashboardViewSet.as_view({"get": "list"}),
+        name="cafe-dashboard",
+    ),
+    path(
+        "<str:cafe_slug>/reports/sales/",
+        CafeReportViewSet.as_view({"get": "sales"}),
+        name="cafe-report-sales",
+    ),
+    path(
+        "<str:cafe_slug>/reports/products/",
+        CafeReportViewSet.as_view({"get": "products"}),
+        name="cafe-report-products",
+    ),
+    path(
+        "<str:cafe_slug>/reports/inventory/",
+        CafeReportViewSet.as_view({"get": "inventory"}),
+        name="cafe-report-inventory",
+    ),
+    path(
+        "<str:cafe_slug>/reports/shifts/",
+        CafeReportViewSet.as_view({"get": "shifts"}),
+        name="cafe-report-shifts",
+    ),
+    path(
+        "<str:cafe_slug>/reports/payments/",
+        CafeReportViewSet.as_view({"get": "payments"}),
+        name="cafe-report-payments",
+    ),
+    path(
+        "<str:cafe_slug>/reports/expenses/",
+        CafeReportViewSet.as_view({"get": "expenses"}),
+        name="cafe-report-expenses",
     ),
     path(
         "<str:cafe_slug>/orders/",

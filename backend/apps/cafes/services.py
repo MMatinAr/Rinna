@@ -1,5 +1,5 @@
 import io
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -8,7 +8,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Prefetch, Q
+from django.db.models import Count, F, Prefetch, Q, Sum
 from django.utils import timezone
 from django.utils.text import slugify
 
@@ -21,7 +21,10 @@ from .models import (
     CafeCartItemAddon,
     CafeEmployee,
     CafeInvoice,
+    CafeShift,
     DigitalMenuSettings,
+    Expense,
+    ExpenseCategory,
     CafeOrder,
     CafeOrderItem,
     CafeOrderItemAddon,
@@ -912,8 +915,10 @@ def accept_cafe_order(*, order: CafeOrder) -> CafeInvoice:
 
 
 @transaction.atomic
-def set_cafe_order_payment(*, order: CafeOrder, paid: bool) -> CafeOrder:
-    """Cash payment is recorded by hand; the gateway comes later."""
+def set_cafe_order_payment(
+    *, order: CafeOrder, paid: bool, user=None, payment_method: str = None
+) -> CafeOrder:
+    """Record cash/card payment; attach the invoice to the user's open shift if any."""
     order = CafeOrder.objects.select_for_update().get(pk=order.pk)
     if order.status in {
         CafeOrder.Status.PENDING_APPROVAL,
@@ -921,6 +926,8 @@ def set_cafe_order_payment(*, order: CafeOrder, paid: bool) -> CafeOrder:
         CafeOrder.Status.REJECTED,
     }:
         raise ValidationError("این سفارش هنوز تأیید نشده یا قابل پرداخت نیست.")
+    if payment_method and payment_method not in CafeInvoice.PaymentMethod.values:
+        raise ValidationError({"payment_method": "روش پرداخت معتبر نیست."})
     order.payment_status = (
         CafeOrder.PaymentStatus.PAID if paid else CafeOrder.PaymentStatus.UNPAID
     )
@@ -929,9 +936,477 @@ def set_cafe_order_payment(*, order: CafeOrder, paid: bool) -> CafeOrder:
     if invoice is None:
         # Backfill invoices for orders created before the approval/invoice workflow.
         invoice = accept_cafe_order(order=order)
+    if invoice.shift_id and invoice.shift.status != CafeShift.Status.OPEN:
+        raise ValidationError("این فاکتور در شیفت بسته‌شده ثبت شده و قابل تغییر نیست.")
     invoice.status = (
         CafeInvoice.Status.PAID if paid else CafeInvoice.Status.PENDING_PAYMENT
     )
-    invoice.paid_at = timezone.now() if paid else None
-    invoice.save(update_fields=["status", "paid_at", "updated_at"])
+    if paid:
+        invoice.paid_at = timezone.now()
+        invoice.payment_method = payment_method or CafeInvoice.PaymentMethod.CASH
+        open_shift = None
+        if user is not None and getattr(user, "is_authenticated", False):
+            open_shift = CafeShift.objects.filter(
+                cafe=order.cafe,
+                cashier=user,
+                status=CafeShift.Status.OPEN,
+            ).first()
+        invoice.shift = open_shift
+    else:
+        invoice.paid_at = None
+        invoice.shift = None
+    invoice.save(
+        update_fields=["status", "payment_method", "paid_at", "shift", "updated_at"]
+    )
     return order
+
+
+def shift_payment_summary(shift: CafeShift) -> dict:
+    """Return per-method totals and count of paid invoices linked to a shift."""
+    rows = (
+        CafeInvoice.objects.filter(shift=shift, status=CafeInvoice.Status.PAID)
+        .values("payment_method")
+        .annotate(total=Sum("total_price"), count=Count("id"))
+    )
+    breakdown = {
+        method: {"total": Decimal("0.00"), "count": 0}
+        for method in CafeInvoice.PaymentMethod.values
+    }
+    for row in rows:
+        method = row["payment_method"] or CafeInvoice.PaymentMethod.CASH
+        if method not in breakdown:
+            breakdown[method] = {"total": Decimal("0.00"), "count": 0}
+        breakdown[method]["total"] = row["total"] or Decimal("0.00")
+        breakdown[method]["count"] = row["count"]
+    total_sales = sum((entry["total"] for entry in breakdown.values()), Decimal("0.00"))
+    invoice_count = sum(entry["count"] for entry in breakdown.values())
+    return {
+        "payment_breakdown": breakdown,
+        "total_sales": total_sales,
+        "invoice_count": invoice_count,
+    }
+
+
+@transaction.atomic
+def open_cafe_shift(
+    *, cafe: Cafe, user, opening_cash: Decimal, register_label: str = ""
+) -> CafeShift:
+    if opening_cash < 0:
+        raise ValidationError({"opening_cash": "موجودی اولیهٔ نقدی نمی‌تواند منفی باشد."})
+    if CafeShift.objects.filter(
+        cafe=cafe, cashier=user, status=CafeShift.Status.OPEN
+    ).exists():
+        raise ValidationError("شما هم‌اکنون یک شیفت باز دارید.")
+    return CafeShift.objects.create(
+        cafe=cafe,
+        cashier=user,
+        opening_cash=opening_cash,
+        register_label=register_label.strip(),
+        started_at=timezone.now(),
+    )
+
+
+def _ensure_shift_closer_allowed(*, shift: CafeShift, user, membership) -> None:
+    if membership.role == CafeEmployee.Role.MANAGER:
+        return
+    if shift.cashier_id == user.pk and membership.role == CafeEmployee.Role.CASHIER:
+        return
+    raise ValidationError("فقط صندوق‌دار همان شیفت یا مدیر کافه مجاز به این عملیات است.")
+
+
+@transaction.atomic
+def close_cafe_shift(
+    *,
+    shift: CafeShift,
+    user,
+    membership,
+    counted_cash: Decimal,
+    card_batch_total=None,
+    card_reference: str = "",
+    transfer_total=None,
+    notes: str = "",
+    declaration: str = "",
+) -> CafeShift:
+    shift = CafeShift.objects.select_for_update().get(pk=shift.pk)
+    if shift.status != CafeShift.Status.OPEN:
+        raise ValidationError("این شیفت قبلاً بسته یا نهایی شده است.")
+    _ensure_shift_closer_allowed(shift=shift, user=user, membership=membership)
+    if counted_cash < 0:
+        raise ValidationError({"counted_cash": "مبلغ شمارش‌شده نمی‌تواند منفی باشد."})
+    summary = shift_payment_summary(shift)
+    cash_total = summary["payment_breakdown"][CafeInvoice.PaymentMethod.CASH]["total"]
+    expected_cash = shift.opening_cash + cash_total
+    shift.status = CafeShift.Status.CLOSED
+    shift.closed_at = timezone.now()
+    shift.closed_by = user
+    shift.expected_cash = expected_cash
+    shift.counted_cash = counted_cash
+    shift.cash_variance = counted_cash - expected_cash
+    shift.card_batch_total = card_batch_total
+    shift.card_reference = card_reference.strip()
+    shift.transfer_total = transfer_total
+    shift.notes = notes
+    shift.declaration = declaration
+    shift.save(
+        update_fields=[
+            "status",
+            "closed_at",
+            "closed_by",
+            "expected_cash",
+            "counted_cash",
+            "cash_variance",
+            "card_batch_total",
+            "card_reference",
+            "transfer_total",
+            "notes",
+            "declaration",
+            "updated_at",
+        ]
+    )
+    return shift
+
+
+@transaction.atomic
+def finalize_cafe_shift(*, shift: CafeShift, user, membership) -> CafeShift:
+    if membership.role != CafeEmployee.Role.MANAGER:
+        raise ValidationError("تأیید نهایی شیفت فقط توسط مدیر کافه مجاز است.")
+    shift = CafeShift.objects.select_for_update().get(pk=shift.pk)
+    if shift.status != CafeShift.Status.CLOSED:
+        raise ValidationError("فقط شیفت بسته‌شده قابل تأیید نهایی است.")
+    shift.status = CafeShift.Status.FINALIZED
+    shift.finalized_at = timezone.now()
+    shift.finalized_by = user
+    shift.save(update_fields=["status", "finalized_at", "finalized_by", "updated_at"])
+    return shift
+
+
+def deactivate_expense_category(category: ExpenseCategory) -> ExpenseCategory:
+    if category.is_active:
+        category.is_active = False
+        category.save(update_fields=["is_active", "updated_at"])
+    return category
+
+
+@transaction.atomic
+def void_expense(*, expense: Expense, user) -> Expense:
+    expense = Expense.objects.select_for_update().get(pk=expense.pk)
+    if expense.status == Expense.Status.VOIDED:
+        raise ValidationError("این هزینه قبلاً ابطال شده است.")
+    expense.status = Expense.Status.VOIDED
+    expense.voided_at = timezone.now()
+    expense.voided_by = user
+    expense.save(update_fields=["status", "voided_at", "voided_by", "updated_at"])
+    return expense
+
+
+def parse_date_range(query_params, *, default_days: int = 30):
+    """Parse half-open [from, to) date range from query parameters."""
+    today = timezone.localdate()
+    raw_from = query_params.get("from")
+    raw_to = query_params.get("to")
+    errors = {}
+    from_date = None
+    to_date = None
+    if raw_from:
+        try:
+            from_date = datetime.strptime(raw_from, "%Y-%m-%d").date()
+        except ValueError:
+            errors["from"] = "تاریخ شروع باید به شکل سال-ماه-روز باشد."
+    if raw_to:
+        try:
+            to_date = datetime.strptime(raw_to, "%Y-%m-%d").date()
+        except ValueError:
+            errors["to"] = "تاریخ پایان باید به شکل سال-ماه-روز باشد."
+    if errors:
+        raise ValidationError(errors)
+    if from_date is None and to_date is None:
+        to_date = today + timedelta(days=1)
+        from_date = to_date - timedelta(days=default_days)
+    elif from_date is None:
+        from_date = to_date - timedelta(days=default_days)
+    elif to_date is None:
+        to_date = from_date + timedelta(days=default_days)
+    if from_date >= to_date:
+        raise ValidationError({"to": "تاریخ پایان باید بعد از تاریخ شروع باشد."})
+    return from_date, to_date
+
+
+def _range_datetimes(from_date, to_date):
+    tz = timezone.get_current_timezone()
+    start = timezone.make_aware(datetime.combine(from_date, time.min), tz)
+    end = timezone.make_aware(datetime.combine(to_date, time.min), tz)
+    return start, end
+
+
+def _paid_invoices_queryset(cafe, from_date, to_date):
+    start, end = _range_datetimes(from_date, to_date)
+    return CafeInvoice.objects.filter(
+        cafe=cafe,
+        status=CafeInvoice.Status.PAID,
+        paid_at__gte=start,
+        paid_at__lt=end,
+    )
+
+
+def _payment_breakdown_from_invoices(invoices):
+    breakdown = {
+        method: {"total": Decimal("0.00"), "count": 0}
+        for method in CafeInvoice.PaymentMethod.values
+    }
+    rows = (
+        invoices.values("payment_method")
+        .annotate(total=Sum("total_price"), count=Count("id"))
+    )
+    for row in rows:
+        method = row["payment_method"] or CafeInvoice.PaymentMethod.CASH
+        if method not in breakdown:
+            breakdown[method] = {"total": Decimal("0.00"), "count": 0}
+        breakdown[method]["total"] = row["total"] or Decimal("0.00")
+        breakdown[method]["count"] = row["count"]
+    total = sum((entry["total"] for entry in breakdown.values()), Decimal("0.00"))
+    count = sum(entry["count"] for entry in breakdown.values())
+    return breakdown, total, count
+
+
+def _active_expenses_queryset(cafe, from_date, to_date):
+    return Expense.objects.filter(
+        cafe=cafe,
+        status=Expense.Status.ACTIVE,
+        spent_at__gte=from_date,
+        spent_at__lt=to_date,
+    )
+
+
+def build_dashboard_data(cafe, from_date, to_date):
+    invoices = _paid_invoices_queryset(cafe, from_date, to_date)
+    breakdown, sales_total, paid_count = _payment_breakdown_from_invoices(invoices)
+    pending_count = CafeInvoice.objects.filter(
+        cafe=cafe, status=CafeInvoice.Status.PENDING_PAYMENT
+    ).count()
+    expenses_total = _active_expenses_queryset(
+        cafe, from_date, to_date
+    ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    average_ticket = (
+        (sales_total / paid_count).quantize(Decimal("0.01")) if paid_count else Decimal("0.00")
+    )
+    low_stock = Ingredient.objects.filter(
+        cafe=cafe, is_active=True, current_stock__lte=F("low_stock_threshold")
+    )
+    latest_invoices = (
+        CafeInvoice.objects.filter(cafe=cafe)
+        .select_related("order")
+        .prefetch_related("order__items__addons")
+        .order_by("-created_at", "-id")[:5]
+    )
+    return {
+        "from": from_date.isoformat(),
+        "to": to_date.isoformat(),
+        "sales_total": sales_total,
+        "paid_invoice_count": paid_count,
+        "pending_invoice_count": pending_count,
+        "expense_total": expenses_total,
+        "net_balance": sales_total - expenses_total,
+        "average_ticket": average_ticket,
+        "payment_breakdown": breakdown,
+        "top_products": _product_sales_rows(cafe, from_date, to_date, "quantity")[:5],
+        "latest_invoices": latest_invoices,
+        "low_stock_ingredients": low_stock,
+    }
+
+
+def _bucket_key(paid_at, group_by: str):
+    local = timezone.localtime(paid_at)
+    if group_by == "week":
+        start_of_week = local.date() - timedelta(days=local.weekday())
+        return start_of_week.isoformat()
+    if group_by == "month":
+        return local.strftime("%Y-%m")
+    return local.date().isoformat()
+
+
+def build_sales_report(cafe, from_date, to_date, group_by: str):
+    if group_by not in {"day", "week", "month"}:
+        raise ValidationError({"groupBy": "مقدار گروه‌بندی باید day، week یا month باشد."})
+    invoices = _paid_invoices_queryset(cafe, from_date, to_date)
+    breakdown, sales_total, paid_count = _payment_breakdown_from_invoices(invoices)
+    buckets = {}
+    rows = list(invoices.values("id", "invoice_number", "total_price", "paid_at", "payment_method"))
+    for row in rows:
+        key = _bucket_key(row["paid_at"], group_by)
+        bucket = buckets.setdefault(key, {"period": key, "revenue": Decimal("0.00"), "invoice_count": 0})
+        bucket["revenue"] += row["total_price"]
+        bucket["invoice_count"] += 1
+    expenses_total = _active_expenses_queryset(
+        cafe, from_date, to_date
+    ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    return {
+        "from": from_date.isoformat(),
+        "to": to_date.isoformat(),
+        "group_by": group_by,
+        "revenue": sales_total,
+        "expense_total": expenses_total,
+        "net_profit": sales_total - expenses_total,
+        "invoice_count": paid_count,
+        "payment_breakdown": breakdown,
+        "buckets": [buckets[key] for key in sorted(buckets)],
+        "invoices": rows,
+    }
+
+
+def _product_sales_rows(cafe, from_date, to_date, sort_by: str):
+    start, end = _range_datetimes(from_date, to_date)
+    items = CafeOrderItem.objects.filter(
+        order__cafe=cafe,
+        order__invoice__status=CafeInvoice.Status.PAID,
+        order__invoice__paid_at__gte=start,
+        order__invoice__paid_at__lt=end,
+    )
+    order_field = "-quantity" if sort_by == "quantity" else "-revenue"
+    return list(
+        items.values("cafe_product_id", "product_title")
+        .annotate(quantity=Sum("quantity"), revenue=Sum("total_price"))
+        .order_by(order_field, "product_title")
+    )
+
+
+def build_product_sales_report(cafe, from_date, to_date, sort_by: str):
+    if sort_by not in {"quantity", "revenue"}:
+        raise ValidationError({"sort": "مقدار مرتب‌سازی باید quantity یا revenue باشد."})
+    rows = _product_sales_rows(cafe, from_date, to_date, sort_by)
+    return {
+        "from": from_date.isoformat(),
+        "to": to_date.isoformat(),
+        "sort": sort_by,
+        "products": rows,
+    }
+
+
+def build_payment_report(cafe, from_date, to_date):
+    invoices = _paid_invoices_queryset(cafe, from_date, to_date)
+    breakdown, total, count = _payment_breakdown_from_invoices(invoices)
+    return {
+        "from": from_date.isoformat(),
+        "to": to_date.isoformat(),
+        "total": total,
+        "invoice_count": count,
+        "payment_breakdown": breakdown,
+    }
+
+
+def build_expense_report(cafe, from_date, to_date, category_id=None):
+    expenses = _active_expenses_queryset(cafe, from_date, to_date)
+    if category_id is not None:
+        if not ExpenseCategory.objects.filter(pk=category_id, cafe=cafe).exists():
+            raise ValidationError({"categoryId": "دسته هزینه انتخاب‌شده معتبر نیست."})
+        expenses = expenses.filter(category_id=category_id)
+    rows = (
+        expenses.values("category_id", "category__name")
+        .annotate(total=Sum("amount"), count=Count("id"))
+        .order_by("-total")
+    )
+    categories = [
+        {
+            "category_id": row["category_id"],
+            "category_name": row["category__name"] or "بدون دسته",
+            "total": row["total"] or Decimal("0.00"),
+            "count": row["count"],
+        }
+        for row in rows
+    ]
+    total = expenses.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    return {
+        "from": from_date.isoformat(),
+        "to": to_date.isoformat(),
+        "total": total,
+        "categories": categories,
+    }
+
+
+def build_inventory_report(cafe, from_date, to_date):
+    start, end = _range_datetimes(from_date, to_date)
+    ingredients = list(
+        Ingredient.objects.filter(cafe=cafe).order_by("name")
+    )
+    tx_rows = (
+        InventoryTransaction.objects.filter(
+            cafe=cafe, created_at__gte=start, created_at__lt=end
+        )
+        .values("ingredient_id")
+        .annotate(total_in=Sum("quantity_delta", filter=Q(quantity_delta__gt=0)),
+                  total_out=Sum("quantity_delta", filter=Q(quantity_delta__lt=0)))
+    )
+    tx_map = {row["ingredient_id"]: row for row in tx_rows}
+    items = []
+    for ingredient in ingredients:
+        row = tx_map.get(ingredient.pk, {})
+        total_in = row.get("total_in") or Decimal("0.000")
+        total_out = row.get("total_out") or Decimal("0.000")
+        items.append(
+            {
+                "ingredient_id": ingredient.pk,
+                "name": ingredient.name,
+                "unit": ingredient.unit,
+                "current_stock": ingredient.current_stock,
+                "low_stock_threshold": ingredient.low_stock_threshold,
+                "is_low_stock": ingredient.is_low_stock,
+                "is_active": ingredient.is_active,
+                "total_in": total_in,
+                "total_out": abs(total_out),
+                "net_change": total_in + total_out,
+            }
+        )
+    return {
+        "from": from_date.isoformat(),
+        "to": to_date.isoformat(),
+        "items": items,
+        "low_stock_count": sum(1 for item in items if item["is_low_stock"] and item["is_active"]),
+    }
+
+
+def build_shifts_report(cafe, from_date, to_date, cashier_id=None):
+    start, end = _range_datetimes(from_date, to_date)
+    shifts = CafeShift.objects.filter(
+        cafe=cafe, started_at__gte=start, started_at__lt=end
+    ).select_related("cashier")
+    if cashier_id is not None:
+        if not CafeEmployee.objects.filter(
+            cafe=cafe, user_id=cashier_id
+        ).exists():
+            raise ValidationError({"cashierId": "صندوق‌دار انتخاب‌شده عضو این کافه نیست."})
+        shifts = shifts.filter(cashier_id=cashier_id)
+    rows = []
+    totals = {
+        "total_sales": Decimal("0.00"),
+        "invoice_count": 0,
+        "cash_variance": Decimal("0.00"),
+    }
+    for shift in shifts.order_by("-started_at", "-id"):
+        summary = shift_payment_summary(shift)
+        totals["total_sales"] += summary["total_sales"]
+        totals["invoice_count"] += summary["invoice_count"]
+        if shift.cash_variance is not None:
+            totals["cash_variance"] += shift.cash_variance
+        rows.append(
+            {
+                "id": shift.pk,
+                "cashier_id": shift.cashier_id,
+                "cashier_name": shift.cashier.get_username(),
+                "status": shift.status,
+                "register_label": shift.register_label,
+                "opening_cash": shift.opening_cash,
+                "started_at": shift.started_at,
+                "closed_at": shift.closed_at,
+                "expected_cash": shift.expected_cash,
+                "counted_cash": shift.counted_cash,
+                "cash_variance": shift.cash_variance,
+                "total_sales": summary["total_sales"],
+                "invoice_count": summary["invoice_count"],
+                "payment_breakdown": summary["payment_breakdown"],
+            }
+        )
+    return {
+        "from": from_date.isoformat(),
+        "to": to_date.isoformat(),
+        "totals": totals,
+        "shifts": rows,
+    }

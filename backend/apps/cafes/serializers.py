@@ -14,7 +14,10 @@ from .models import (
     CafeCartItemAddon,
     CafeEmployee,
     CafeInvoice,
+    CafeShift,
     DigitalMenuSettings,
+    Expense,
+    ExpenseCategory,
     CafeOrder,
     CafeOrderItem,
     CafeOrderItemAddon,
@@ -28,7 +31,7 @@ from .models import (
     ProductRecipeItem,
 )
 
-from .services import table_qr_url
+from .services import shift_payment_summary, table_qr_url
 
 
 class DigitalMenuSettingsSerializer(serializers.ModelSerializer):
@@ -585,8 +588,9 @@ class CafeInvoiceSerializer(serializers.ModelSerializer):
     class Meta:
         model = CafeInvoice
         fields = [
-            "id", "invoice_number", "status", "subtotal", "total_price",
-            "created_at", "paid_at", "updated_at", "order",
+            "id", "invoice_number", "status", "payment_method", "shift",
+            "subtotal", "total_price", "created_at", "paid_at", "updated_at",
+            "order",
         ]
         read_only_fields = fields
 
@@ -597,6 +601,191 @@ class CafeOrderStatusUpdateSerializer(serializers.Serializer):
 
 class CafeOrderPaymentSerializer(serializers.Serializer):
     paid = serializers.BooleanField()
+    payment_method = serializers.ChoiceField(
+        choices=CafeInvoice.PaymentMethod.choices, required=False
+    )
+
+
+class CafeShiftSerializer(serializers.ModelSerializer):
+    cashier_name = serializers.CharField(source="cashier.get_username", read_only=True)
+    closed_by_name = serializers.SerializerMethodField()
+    finalized_by_name = serializers.SerializerMethodField()
+    payment_summary = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CafeShift
+        fields = [
+            "id",
+            "cashier",
+            "cashier_name",
+            "status",
+            "register_label",
+            "opening_cash",
+            "started_at",
+            "closed_at",
+            "closed_by",
+            "closed_by_name",
+            "counted_cash",
+            "expected_cash",
+            "cash_variance",
+            "card_batch_total",
+            "card_reference",
+            "transfer_total",
+            "notes",
+            "declaration",
+            "finalized_at",
+            "finalized_by",
+            "finalized_by_name",
+            "payment_summary",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_closed_by_name(self, obj):
+        return obj.closed_by.get_username() if obj.closed_by_id else None
+
+    def get_finalized_by_name(self, obj):
+        return obj.finalized_by.get_username() if obj.finalized_by_id else None
+
+    def get_payment_summary(self, obj):
+        return shift_payment_summary(obj)
+
+
+class CafeShiftCreateSerializer(serializers.Serializer):
+    opening_cash = serializers.DecimalField(
+        max_digits=14, decimal_places=2, required=False, default=Decimal("0.00")
+    )
+    register_label = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+
+    def validate_opening_cash(self, value):
+        if value < 0:
+            raise serializers.ValidationError("موجودی اولیهٔ نقدی نمی‌تواند منفی باشد.")
+        return value
+
+
+class CafeShiftCloseSerializer(serializers.Serializer):
+    counted_cash = serializers.DecimalField(max_digits=14, decimal_places=2)
+    card_batch_total = serializers.DecimalField(
+        max_digits=14, decimal_places=2, required=False, allow_null=True
+    )
+    card_reference = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    transfer_total = serializers.DecimalField(
+        max_digits=14, decimal_places=2, required=False, allow_null=True
+    )
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+    declaration = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate_counted_cash(self, value):
+        if value < 0:
+            raise serializers.ValidationError("مبلغ شمارش‌شده نمی‌تواند منفی باشد.")
+        return value
+
+    def validate_card_batch_total(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("جمع کارت‌خوان نمی‌تواند منفی باشد.")
+        return value
+
+    def validate_transfer_total(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("جمع کارت‌به‌کارت نمی‌تواند منفی باشد.")
+        return value
+
+
+class ExpenseCategorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ExpenseCategory
+        fields = ["id", "name", "is_active", "created_at", "updated_at"]
+        read_only_fields = ["id", "is_active", "created_at", "updated_at"]
+
+    def validate_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("نام دسته هزینه را وارد کنید.")
+        cafe = self.context.get("cafe")
+        if cafe is not None:
+            qs = ExpenseCategory.objects.filter(cafe=cafe, name__iexact=value)
+            if self.instance is not None:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError(
+                    "دسته‌ای با این نام در این کافه ثبت شده است."
+                )
+        return value
+
+
+class ExpenseSerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(source="category.name", read_only=True)
+    created_by_name = serializers.SerializerMethodField()
+    voided_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Expense
+        fields = [
+            "id",
+            "category",
+            "category_name",
+            "title",
+            "amount",
+            "spent_at",
+            "notes",
+            "status",
+            "created_by",
+            "created_by_name",
+            "voided_by",
+            "voided_by_name",
+            "voided_at",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "category_name",
+            "status",
+            "created_by",
+            "created_by_name",
+            "voided_by",
+            "voided_by_name",
+            "voided_at",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_created_by_name(self, obj):
+        return obj.created_by.get_username() if obj.created_by_id else None
+
+    def get_voided_by_name(self, obj):
+        return obj.voided_by.get_username() if obj.voided_by_id else None
+
+    def validate_title(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("عنوان هزینه را وارد کنید.")
+        return value
+
+    def validate_amount(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("مبلغ هزینه باید بزرگ‌تر از صفر باشد.")
+        return value
+
+    def validate_category(self, value):
+        if value is None:
+            return value
+        cafe = self.context.get("cafe")
+        if cafe is not None and value.cafe_id != cafe.pk:
+            raise serializers.ValidationError("این دسته هزینه متعلق به این کافه نیست.")
+        if not value.is_active:
+            raise serializers.ValidationError("این دسته هزینه غیرفعال است.")
+        return value
+
+    def validate(self, attrs):
+        if self.instance is not None and self.instance.status == Expense.Status.VOIDED:
+            raise serializers.ValidationError("هزینهٔ ابطال‌شده قابل ویرایش نیست.")
+        return attrs
 
 
 class IngredientSerializer(serializers.ModelSerializer):

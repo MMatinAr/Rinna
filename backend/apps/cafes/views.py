@@ -34,7 +34,10 @@ from .models import (
     Cafe,
     CafeEmployee,
     CafeInvoice,
+    CafeShift,
     DigitalMenuSettings,
+    Expense,
+    ExpenseCategory,
     CafeProduct,
     CafeProductAddon,
     CafeCart,
@@ -68,6 +71,11 @@ from .serializers import (
     CafeOrderSerializer,
     CafeInvoiceSerializer,
     CafeOrderStatusUpdateSerializer,
+    CafeShiftCloseSerializer,
+    CafeShiftCreateSerializer,
+    CafeShiftSerializer,
+    ExpenseCategorySerializer,
+    ExpenseSerializer,
     CartAddItemSerializer,
     CartItemQuantitySerializer,
     CartItemRemoveSerializer,
@@ -77,14 +85,27 @@ from .serializers import (
     PublicTableSerializer,
 )
 from .services import (
+    _range_datetimes,
     archive_product,
-    build_table_qr_png,
+    build_dashboard_data,
+    build_expense_report,
+    build_inventory_report,
     build_menu_qr_png,
+    build_payment_report,
+    build_product_sales_report,
+    build_sales_report,
+    build_shifts_report,
+    build_table_qr_png,
+    close_cafe_shift,
     deactivate_addon,
+    deactivate_expense_category,
     deactivate_ingredient,
     deactivate_table,
     ensure_category_has_no_products,
     ensure_not_last_manager,
+    finalize_cafe_shift,
+    open_cafe_shift,
+    parse_date_range,
     public_menu,
     create_public_cafe_order,
     accept_cafe_order,
@@ -101,6 +122,7 @@ from .services import (
     set_cart_item_quantity,
     table_by_qr_token,
     table_qr_url,
+    void_expense,
 )
 
 
@@ -108,6 +130,12 @@ class CafeAccessMixin:
     """Resolves the cafe from the URL slug and the caller's membership in it."""
 
     membership = None
+    write_roles = frozenset({CafeEmployee.Role.MANAGER})
+    action_write_roles = {}
+
+    def can_write(self, membership):
+        allowed = self.action_write_roles.get(self.action, self.write_roles)
+        return membership.role in allowed
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -126,12 +154,7 @@ class CafeAccessMixin:
             raise PermissionDenied("این کافه فعال نیست.")
 
         is_write = request.method not in permissions.SAFE_METHODS
-        cashier_order_action = (
-            membership.role == CafeEmployee.Role.CASHIER
-            and self.__class__.__name__ == "CafeOrderViewSet"
-            and self.action in {"accept", "reject", "payment"}
-        )
-        if is_write and membership.role != CafeEmployee.Role.MANAGER and not cashier_order_action:
+        if is_write and not self.can_write(membership):
             raise PermissionDenied("فقط مدیر کافه یا صندوق‌دار مجاز به این عملیات است.")
 
         self.membership = membership
@@ -552,7 +575,7 @@ class TableOrderViewSet(TableQrGuestMixin, viewsets.ModelViewSet):
         return Response(CafeOrderSerializer(order).data)
 
 
-class CafeInvoiceViewSet(CafeAccessMixin, viewsets.ReadOnlyModelViewSet):
+class CafeInvoiceViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     """Persistent POS invoices; cashiers can read pending-payment invoices."""
 
     serializer_class = CafeInvoiceSerializer
@@ -560,7 +583,7 @@ class CafeInvoiceViewSet(CafeAccessMixin, viewsets.ReadOnlyModelViewSet):
     def get_queryset(self):
         queryset = (
             CafeInvoice.objects.filter(cafe=self.membership.cafe)
-            .select_related("order", "order__table")
+            .select_related("order", "order__table", "shift")
             .prefetch_related("order__items__addons")
         )
         invoice_status = self.request.query_params.get("status")
@@ -571,10 +594,275 @@ class CafeInvoiceViewSet(CafeAccessMixin, viewsets.ReadOnlyModelViewSet):
         return queryset
 
 
+class CafeShiftViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Cashier shifts: open, list/read, close and finalize."""
+
+    serializer_class = CafeShiftSerializer
+    write_roles = frozenset(
+        {CafeEmployee.Role.MANAGER, CafeEmployee.Role.CASHIER}
+    )
+    action_write_roles = {"finalize": frozenset({CafeEmployee.Role.MANAGER})}
+
+    def get_queryset(self):
+        queryset = (
+            CafeShift.objects.filter(cafe=self.membership.cafe)
+            .select_related("cashier", "closed_by", "finalized_by")
+        )
+        shift_status = self.request.query_params.get("status")
+        if shift_status:
+            if shift_status not in CafeShift.Status.values:
+                raise ValidationError({"status": "وضعیت شیفت معتبر نیست."})
+            queryset = queryset.filter(status=shift_status)
+        raw_from = self.request.query_params.get("from")
+        raw_to = self.request.query_params.get("to")
+        if raw_from or raw_to:
+            from_date, to_date = run_service(
+                parse_date_range,
+                query_params=self.request.query_params,
+            )
+            start, end = _range_datetimes(from_date, to_date)
+            queryset = queryset.filter(started_at__gte=start, started_at__lt=end)
+        cashier_id = self.request.query_params.get("cashierId")
+        if cashier_id:
+            if not cashier_id.isdigit():
+                raise ValidationError({"cashierId": "شناسه صندوق‌دار معتبر نیست."})
+            queryset = queryset.filter(cashier_id=int(cashier_id))
+        return queryset
+
+    @action(detail=False, methods=["get"], url_path="current", url_name="current")
+    def current(self, request, *args, **kwargs):
+        shift = (
+            self.get_queryset()
+            .filter(cashier=request.user, status=CafeShift.Status.OPEN)
+            .first()
+        )
+        if shift is None:
+            raise NotFound("شیفت بازی برای شما ثبت نشده است.")
+        return Response(self.get_serializer(shift).data)
+
+    def create(self, request, *args, **kwargs):
+        serializer = CafeShiftCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        shift = run_service(
+            open_cafe_shift,
+            cafe=self.membership.cafe,
+            user=request.user,
+            **serializer.validated_data,
+        )
+        return Response(
+            CafeShiftSerializer(shift).data, status=status.HTTP_201_CREATED
+        )
+
+    @action(detail=True, methods=["post"], url_path="close", url_name="close")
+    def close(self, request, *args, **kwargs):
+        serializer = CafeShiftCloseSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        shift = run_service(
+            close_cafe_shift,
+            shift=self.get_object(),
+            user=request.user,
+            membership=self.membership,
+            **serializer.validated_data,
+        )
+        return Response(self.get_serializer(shift).data)
+
+    @action(detail=True, methods=["post"], url_path="finalize", url_name="finalize")
+    def finalize(self, request, *args, **kwargs):
+        shift = run_service(
+            finalize_cafe_shift,
+            shift=self.get_object(),
+            user=request.user,
+            membership=self.membership,
+        )
+        return Response(self.get_serializer(shift).data)
+
+
+class ExpenseCategoryViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Operating-expense categories for one cafe; DELETE deactivates."""
+
+    serializer_class = ExpenseCategorySerializer
+    write_roles = frozenset(
+        {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
+    )
+
+    def get_queryset(self):
+        queryset = ExpenseCategory.objects.filter(cafe=self.membership.cafe)
+        active = self.request.query_params.get("active")
+        if active is not None:
+            if active.lower() == "true":
+                queryset = queryset.filter(is_active=True)
+            elif active.lower() == "false":
+                queryset = queryset.filter(is_active=False)
+            else:
+                raise ValidationError(
+                    {"active": "مقدار فیلتر وضعیت فعال بودن معتبر نیست."}
+                )
+        return queryset
+
+    def perform_create(self, serializer):
+        serializer.save(cafe=self.membership.cafe)
+
+    def destroy(self, request, *args, **kwargs):
+        deactivate_expense_category(self.get_object())
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ExpenseViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Operating expenses; editable until voided, and voided without deletion."""
+
+    serializer_class = ExpenseSerializer
+    write_roles = frozenset(
+        {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
+    )
+
+    def get_queryset(self):
+        queryset = Expense.objects.filter(cafe=self.membership.cafe).select_related(
+            "category", "created_by", "voided_by"
+        )
+        raw_from = self.request.query_params.get("from")
+        raw_to = self.request.query_params.get("to")
+        if raw_from or raw_to:
+            from_date, to_date = run_service(
+                parse_date_range,
+                query_params=self.request.query_params,
+            )
+            queryset = queryset.filter(
+                spent_at__gte=from_date, spent_at__lt=to_date
+            )
+        category_id = self.request.query_params.get("categoryId")
+        if category_id:
+            if not category_id.isdigit():
+                raise ValidationError({"categoryId": "شناسه دسته هزینه معتبر نیست."})
+            queryset = queryset.filter(category_id=int(category_id))
+        return queryset
+
+    def perform_create(self, serializer):
+        serializer.save(cafe=self.membership.cafe, created_by=self.request.user)
+
+    @action(detail=True, methods=["post"], url_path="void", url_name="void")
+    def void(self, request, *args, **kwargs):
+        expense = run_service(
+            void_expense, expense=self.get_object(), user=request.user
+        )
+        return Response(self.get_serializer(expense).data)
+
+
+class CafeDashboardViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Manager dashboard for one cafe; defaults to today."""
+
+    serializer_class = CafeInvoiceSerializer
+
+    def list(self, request, *args, **kwargs):
+        from_date, to_date = run_service(
+            parse_date_range,
+            query_params=request.query_params,
+            default_days=1,
+        )
+        data = build_dashboard_data(self.membership.cafe, from_date, to_date)
+        data["latest_invoices"] = CafeInvoiceSerializer(
+            data.pop("latest_invoices"), many=True
+        ).data
+        data["low_stock_ingredients"] = IngredientSerializer(
+            data.pop("low_stock_ingredients"), many=True
+        ).data
+        return Response(data)
+
+
+class CafeReportViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Sales, product, payment, expense, shift and inventory reports."""
+
+    serializer_class = CafeInvoiceSerializer
+
+    def _range(self):
+        return run_service(
+            parse_date_range,
+            query_params=self.request.query_params,
+            default_days=30,
+        )
+
+    @action(detail=False, methods=["get"], url_path="sales", url_name="sales")
+    def sales(self, request, *args, **kwargs):
+        from_date, to_date = self._range()
+        group_by = request.query_params.get("groupBy", "day")
+        data = run_service(
+            build_sales_report,
+            cafe=self.membership.cafe,
+            from_date=from_date,
+            to_date=to_date,
+            group_by=group_by,
+        )
+        return Response(data)
+
+    @action(detail=False, methods=["get"], url_path="products", url_name="products")
+    def products(self, request, *args, **kwargs):
+        from_date, to_date = self._range()
+        sort_by = request.query_params.get("sort", "quantity")
+        data = run_service(
+            build_product_sales_report,
+            cafe=self.membership.cafe,
+            from_date=from_date,
+            to_date=to_date,
+            sort_by=sort_by,
+        )
+        return Response(data)
+
+    @action(detail=False, methods=["get"], url_path="inventory", url_name="inventory")
+    def inventory(self, request, *args, **kwargs):
+        from_date, to_date = self._range()
+        data = build_inventory_report(self.membership.cafe, from_date, to_date)
+        return Response(data)
+
+    @action(detail=False, methods=["get"], url_path="payments", url_name="payments")
+    def payments(self, request, *args, **kwargs):
+        from_date, to_date = self._range()
+        data = build_payment_report(self.membership.cafe, from_date, to_date)
+        return Response(data)
+
+    @action(detail=False, methods=["get"], url_path="expenses", url_name="expenses")
+    def expenses(self, request, *args, **kwargs):
+        from_date, to_date = self._range()
+        raw_category = request.query_params.get("categoryId")
+        category_id = None
+        if raw_category:
+            if not raw_category.isdigit():
+                raise ValidationError({"categoryId": "شناسه دسته هزینه معتبر نیست."})
+            category_id = int(raw_category)
+        data = run_service(
+            build_expense_report,
+            cafe=self.membership.cafe,
+            from_date=from_date,
+            to_date=to_date,
+            category_id=category_id,
+        )
+        return Response(data)
+
+    @action(detail=False, methods=["get"], url_path="shifts", url_name="shifts")
+    def shifts(self, request, *args, **kwargs):
+        from_date, to_date = self._range()
+        raw_cashier = request.query_params.get("cashierId")
+        cashier_id = None
+        if raw_cashier:
+            if not raw_cashier.isdigit():
+                raise ValidationError({"cashierId": "شناسه صندوق‌دار معتبر نیست."})
+            cashier_id = int(raw_cashier)
+        data = run_service(
+            build_shifts_report,
+            cafe=self.membership.cafe,
+            from_date=from_date,
+            to_date=to_date,
+            cashier_id=cashier_id,
+        )
+        return Response(data)
+
+
 class CafeOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     """Orders of one cafe; the manager moves them forward and records cash."""
 
     serializer_class = CafeOrderSerializer
+    action_write_roles = {
+        action: frozenset({CafeEmployee.Role.MANAGER, CafeEmployee.Role.CASHIER})
+        for action in ("accept", "reject", "payment")
+    }
 
     def get_queryset(self):
         queryset = (
@@ -623,6 +911,8 @@ class CafeOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             set_cafe_order_payment,
             order=self.get_object(),
             paid=serializer.validated_data["paid"],
+            user=request.user,
+            payment_method=serializer.validated_data.get("payment_method"),
         )
         return Response(self.get_serializer(order).data)
 
