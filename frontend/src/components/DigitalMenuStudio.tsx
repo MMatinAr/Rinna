@@ -14,7 +14,6 @@ type SettingsState = {
   orderingEnabled: boolean;
   requireTableNumber: boolean;
 };
-type Table = { id: string; number: string; name: string };
 type RemoteTable = { id:number; name:string; table_number:string; qr_url:string; is_active:boolean };
 const API_BASE_RAW=import.meta.env.VITE_API_BASE_URL||"";
 const API_BASE_NO_TRAILING=API_BASE_RAW.endsWith("/")?API_BASE_RAW.slice(0,-1):API_BASE_RAW;
@@ -43,7 +42,7 @@ function StudioSelect({ value, options, onChange }: { value: string; options: Op
 }
 
 export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, storageKey, tables, toast, onManageMenu, onManageTables }: {
-  brandColor: string; cafeName: string; cafeSlug: string; storageKey: string; tables: Table[];
+  brandColor: string; cafeName: string; cafeSlug: string; storageKey: string;
   toast: (message: string) => void; onManageMenu: () => void; onManageTables: () => void;
 }) {
   const defaults: SettingsState = { theme:"minimal", appearance:"light", showImages:false, showPrices:true, showUnavailable:false, published:false, qrColor:"brand", customQrColor:"#202020", qrMode:"single", orderingEnabled:false, requireTableNumber:true };
