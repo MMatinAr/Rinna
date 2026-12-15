@@ -1,5 +1,5 @@
 import { saveCoffeeAuthSession, type CoffeeAuthSession } from "./coffeeMarketIdentity";
-import { saveBackendAuthSession, type BackendAuthSession } from "./cafeApi";
+import { saveBackendAuthSession, type BackendAuthSession } from "./cafeApiClient";
 
 export type AuthVerificationChallenge = {
   id: string;
