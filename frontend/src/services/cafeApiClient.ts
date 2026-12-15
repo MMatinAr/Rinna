@@ -47,3 +47,23 @@ export async function cafeApiFetch(path:string,init:RequestInit={}):Promise<Resp
   }
   return response;
 }
+
+export async function cafeApiGetAll<T>(path:string):Promise<T[]> {
+  const rows:T[]=[];
+  const visited=new Set<string>();
+  let current=path;
+  while(current&&!visited.has(current)){
+    visited.add(current);
+    const response=await cafeApiFetch(current);
+    if(!response.ok)throw new Error(`درخواست فهرست سرور ناموفق بود (${response.status}).`);
+    const payload=await response.json();
+    if(Array.isArray(payload)){rows.push(...payload as T[]);break;}
+    if(Array.isArray(payload.results))rows.push(...payload.results as T[]);
+    if(!payload.next)break;
+    const nextUrl=new URL(payload.next,cafeApiUrl(current));
+    let nextPath=nextUrl.pathname+nextUrl.search;
+    if(nextPath.startsWith("/api/v1/"))nextPath=nextPath.slice(7);
+    current=nextPath;
+  }
+  return rows;
+}
