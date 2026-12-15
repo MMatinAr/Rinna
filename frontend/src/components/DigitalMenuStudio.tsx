@@ -79,6 +79,7 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
     void loadServerSettings();
     return () => { active = false; };
   }, [cafeSlug]);
+  useEffect(() => { setQrColorDraft(settings.customQrColor); }, [settings.customQrColor]);
   useEffect(() => { localStorage.setItem(storageKey, JSON.stringify(settings)); }, [settings, storageKey]);
   const copyLink = async (url: string) => {
     try { await navigator.clipboard.writeText(url); toast("لینک کپی شد."); }
