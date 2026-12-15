@@ -248,6 +248,7 @@ export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddon
         if (!response.ok) throw new Error(`همگام‌سازی افزودنی «${addon.name}» ناموفق بود.`);
         const saved = await response.json();
         addonBackendIds.set(addon.id,Number(saved.id));
+        if(!existing)remoteAddons.push(saved);
       }
       setAddons(current=>current.map(addon=>addonBackendIds.has(addon.id)?{...addon,backendId:addonBackendIds.get(addon.id)}:addon));
 
@@ -287,6 +288,7 @@ export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddon
         }
         const saved = await response.json();
         const savedProductId=Number(saved.id);
+        if(!existing)remoteProducts.push({...saved,category_name:item.category});
         backendIds.set(item.id,savedProductId);
         const desiredAddonIds=item.addons.filter(addon=>addon.active!==false).map(addon=>addonBackendIds.get(addon.id)).filter((id):id is number=>typeof id==="number");
         const linksResponse=await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/menu/products/${savedProductId}/addons/`);
