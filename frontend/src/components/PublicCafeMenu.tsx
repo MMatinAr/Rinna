@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { AlertCircle, ArrowDown, Coffee, LoaderCircle, Minus, Plus, Search, ShoppingBag, Store, X } from "lucide-react";
 import "./PublicCafeMenu.css";
-import { cafeApiFetch } from "../services/cafeApi";
+import { cafeApiFetch } from "../services/cafeApiClient";
 
 type MenuSettings = {
   theme:"minimal"|"classic"|"modern"|"editorial";
