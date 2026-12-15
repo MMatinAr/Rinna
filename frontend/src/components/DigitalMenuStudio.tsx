@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { cafeApiFetch } from "../services/cafeApiClient";
+import { cafeApiFetch, cafeApiGetAll } from "../services/cafeApiClient";
 import { Check, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, Download, Eye, Palette, Settings, Sparkles, Utensils } from "lucide-react";
 
 type SettingsState = {
@@ -95,10 +95,7 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
     let active = true;
     const loadTables = async () => {
       try {
-        const response = await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/tables/`, { credentials:"include", headers:{Accept:"application/json"} });
-        if (!response.ok) throw new Error("TABLES_UNAVAILABLE");
-        const data = await response.json();
-        const rows = (Array.isArray(data) ? data : data.results || []) as RemoteTable[];
+        const rows = await cafeApiGetAll<RemoteTable>(`/cafe/${encodeURIComponent(cafeSlug)}/tables/`);
         if (active) setRemoteTables(rows.filter(table => table.is_active));
       } catch {
         if (active) setRemoteTables([]);
