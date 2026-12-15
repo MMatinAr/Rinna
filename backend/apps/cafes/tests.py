@@ -33,6 +33,7 @@ from .models import (
     Cafe,
     CafeCart,
     CafeEmployee,
+    CafeInvoice,
     DigitalMenuSettings,
     CafePartnershipRequest,
     CafeProduct,
@@ -1656,7 +1657,8 @@ class TableQrTests(CafeApiTestCase):
         response = self.client.post(self.url("cafe-order-accept", pk=order.pk))
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["status"], "registered")
+        self.assertEqual(response.data["order"]["status"], "registered")
+        self.assertEqual(response.data["status"], "pending_payment")
 
     def test_guest_opens_the_menu_from_the_token(self):
         category = ProductCategory.objects.create(cafe=self.cafe, name="قهوه گرم")
@@ -1954,7 +1956,8 @@ class CartOrderTests(CafeApiTestCase):
         )
 
         self.assertEqual(accepted.status_code, status.HTTP_200_OK)
-        self.assertEqual(accepted.data["status"], "registered")
+        self.assertEqual(accepted.data["order"]["status"], "registered")
+        self.assertEqual(accepted.data["status"], "pending_payment")
         self.assertEqual(first.status_code, status.HTTP_200_OK)
         self.assertEqual(second.data["status"], "served")
         self.assertEqual(skipped.status_code, status.HTTP_400_BAD_REQUEST)
@@ -1971,6 +1974,26 @@ class CartOrderTests(CafeApiTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
+    def test_accepting_same_order_twice_returns_one_invoice(self):
+        order = CafeOrder.objects.create(
+            cafe=self.cafe,
+            table=self.table,
+            session_token=uuid4(),
+            order_number="CF-IDEMPOTENT-1",
+            subtotal=Decimal("100.00"),
+            total_price=Decimal("100.00"),
+        )
+        self.authenticate(self.manager)
+
+        first = self.client.post(self.url("cafe-order-accept", pk=order.pk))
+        second = self.client.post(self.url("cafe-order-accept", pk=order.pk))
+
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        self.assertEqual(first.data["id"], second.data["id"])
+        self.assertEqual(CafeInvoice.objects.filter(order=order).count(), 1)
+        self.assertEqual(first.data["status"], "pending_payment")
+
     def test_manager_records_the_payment(self):
         order = self._place_order()
         self.authenticate(self.manager)
@@ -1984,6 +2007,9 @@ class CartOrderTests(CafeApiTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["payment_status"], "paid")
+        invoice = CafeInvoice.objects.get(order=order)
+        self.assertEqual(invoice.status, CafeInvoice.Status.PAID)
+        self.assertIsNotNone(invoice.paid_at)
 
     def test_cancelled_order_takes_no_payment(self):
         order = self._place_order()
