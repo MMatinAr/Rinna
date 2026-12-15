@@ -707,7 +707,8 @@ def set_cafe_order_payment(*, order: CafeOrder, paid: bool) -> CafeOrder:
     order.save(update_fields=["payment_status", "updated_at"])
     invoice = CafeInvoice.objects.select_for_update().filter(order=order).first()
     if invoice is None:
-        raise ValidationError("برای این سفارش فاکتور POS ثبت نشده است.")
+        # Backfill invoices for orders created before the approval/invoice workflow.
+        invoice = accept_cafe_order(order=order)
     invoice.status = (
         CafeInvoice.Status.PAID if paid else CafeInvoice.Status.PENDING_PAYMENT
     )
