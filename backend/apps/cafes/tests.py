@@ -1520,6 +1520,20 @@ class TableQrTests(CafeApiTestCase):
         self.assertEqual(response["Content-Type"], "image/png")
         self.assertTrue(response.content.startswith(b"\x89PNG"))
 
+    def test_manager_downloads_public_menu_qr_with_saved_background(self):
+        self.authenticate(self.manager)
+        DigitalMenuSettings.objects.create(
+            cafe=self.cafe,
+            qr_background_mode=DigitalMenuSettings.QrBackgroundMode.TRANSPARENT,
+            qr_color_mode=DigitalMenuSettings.QrColorMode.BRAND,
+        )
+
+        response = self.client.get(self.url("cafe-digital-menu-qr"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response["Content-Type"], "image/png")
+        self.assertTrue(response.content.startswith(bytes([137, 80, 78, 71])))
+
     def test_qr_address_points_at_the_front_end_page(self):
         self.authenticate(self.manager)
 
@@ -1566,6 +1580,9 @@ class TableQrTests(CafeApiTestCase):
                 "ordering_enabled": True,
                 "is_published": True,
                 "qr_mode": "per_table",
+                "complementary_color": "#c9a66b",
+                "qr_background_mode": "transparent",
+                "qr_custom_background": "#ffffff",
             },
             format="json",
         )
@@ -1574,6 +1591,8 @@ class TableQrTests(CafeApiTestCase):
         self.assertEqual(response.data["theme"], "editorial")
         self.assertTrue(response.data["show_images"])
         self.assertTrue(response.data["is_published"])
+        self.assertEqual(response.data["complementary_color"], "#c9a66b")
+        self.assertEqual(response.data["qr_background_mode"], "transparent")
 
     def test_public_order_waits_for_cashier_approval(self):
         DigitalMenuSettings.objects.create(
