@@ -31,7 +31,7 @@ class Migration(migrations.Migration):
                 max_length=7,
                 validators=[django.core.validators.RegexValidator(
                     regex="^#[0-9A-Fa-f]{6}$",
-                    message="کد رنگ باید به شکل HEX معتبر باشد.",
+                    message="رنگ باید به شکل #RRGGBB باشد.",
                 )],
             ),
         ),
