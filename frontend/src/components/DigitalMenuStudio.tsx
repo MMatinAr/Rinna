@@ -164,7 +164,11 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
   const saveQrColor = () => {
     if (settings.qrColor === "custom" && !/^#[0-9a-fA-F]{6}$/.test(qrColorDraft)) { toast("کد رنگ معتبر نیست."); return; }
     if (settings.qrColor === "custom" && !qrColorReadable(qrColorDraft)) { toast("این رنگ برای اسکن QR بیش از حد روشن است؛ رنگ تیره‌تری انتخاب کنید."); return; }
-    update({ customQrColor: qrColorDraft }); setShowQrSettings(false); toast("رنگ QR تغییر کرد.");
+    const next = { ...settings, customQrColor: qrColorDraft };
+    setSettings(next);
+    setServerSynced(false);
+    setShowQrSettings(false);
+    void persistSettings(next);
   };
 
   return <section className="cw-page cw-digital-studio">
