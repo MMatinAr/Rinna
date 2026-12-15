@@ -59,12 +59,13 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
   const [tablesLoaded, setTablesLoaded] = useState(false);
   const [tableQrImages, setTableQrImages] = useState<Record<number,string>>({});
   const [tableQrRefresh, setTableQrRefresh] = useState(0);
+  const [menuQrImageUrl, setMenuQrImageUrl] = useState("");
   const publicUrl = `${window.location.origin}/menu/${encodeURIComponent(cafeSlug)}`;
   const previewUrl = `${window.location.origin}/menu-preview/${encodeURIComponent(cafeSlug)}`;
   const requestedQrColor = settings.qrColor === "brand" ? brandColor : settings.qrColor === "black" ? "#171717" : settings.customQrColor;
   const resolvedQrColor = qrColorReadable(requestedQrColor) ? requestedQrColor : "#171717";
   const qrInk = /^#[0-9a-fA-F]{6}$/.test(resolvedQrColor) ? resolvedQrColor.slice(1) : "171717";
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=360x360&format=png&margin=14&color=${qrInk}&bgcolor=FFFFFF&data=${encodeURIComponent(publicUrl)}`;
+  const qrUrl = menuQrImageUrl;
   const update = (patch: Partial<SettingsState>) => { setSettings(current => ({ ...current, ...patch })); setServerSynced(false); };
   useEffect(() => {
     let active = true;
@@ -86,7 +87,10 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
           qrMode:data.qr_mode || current.qrMode,
           requireTableNumber:typeof data.require_table_number === "boolean" ? data.require_table_number : current.requireTableNumber,
           qrColor:data.qr_color_mode || current.qrColor,
-          customQrColor:data.qr_custom_color || current.customQrColor
+          customQrColor:data.qr_custom_color || current.customQrColor,
+          qrBackground:data.qr_background_mode || current.qrBackground,
+          customQrBackground:data.qr_custom_background || current.customQrBackground,
+          complementaryColor:data.complementary_color || current.complementaryColor
         }));
         setServerSynced(true);
       } catch { /* Keep the browser draft when the backend is not connected. */ }
@@ -129,6 +133,19 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
     return () => { active = false; objectUrls.forEach(url => URL.revokeObjectURL(url)); };
   }, [remoteTables, cafeSlug, tableQrRefresh]);
   useEffect(() => { setQrColorDraft(settings.customQrColor); }, [settings.customQrColor]);
+  useEffect(() => {
+    let active=true; let objectUrl="";
+    const loadMenuQr=async()=>{
+      try {
+        const response=await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/digital-menu/qr/`,{credentials:"include"});
+        if(!response.ok) throw new Error("QR_UNAVAILABLE");
+        const blob=await response.blob(); objectUrl=URL.createObjectURL(blob);
+        if(active) setMenuQrImageUrl(objectUrl);
+      } catch { if(active) setMenuQrImageUrl(""); }
+    };
+    void loadMenuQr();
+    return()=>{active=false;if(objectUrl)URL.revokeObjectURL(objectUrl);};
+  },[cafeSlug,settings.qrColor,settings.customQrColor,settings.qrBackground,settings.customQrBackground,brandColor,tableQrRefresh]);
   useEffect(() => { localStorage.setItem(storageKey, JSON.stringify(settings)); }, [settings, storageKey]);
   const copyLink = async (url: string) => {
     try { await navigator.clipboard.writeText(url); toast("لینک کپی شد."); }
@@ -144,7 +161,9 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
           show_prices:next.showPrices, show_unavailable:next.showUnavailable,
           is_published:next.published, ordering_enabled:next.orderingEnabled,
           qr_mode:next.qrMode, require_table_number:next.requireTableNumber,
-          qr_color_mode:next.qrColor, qr_custom_color:next.customQrColor
+          qr_color_mode:next.qrColor, qr_custom_color:next.customQrColor,
+          qr_background_mode:next.qrBackground, qr_custom_background:next.customQrBackground,
+          complementary_color:next.complementaryColor
         })
       });
       if (!response.ok) throw new Error("SETTINGS_SYNC_FAILED");
@@ -192,10 +211,10 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
         <div className="cw-digital-photo-link"><div><b>مدیریت عکس و قیمت محصولات</b><small>عکس، قیمت و انتشار را از فرم اصلی محصول مدیریت کن؛ منوی دیجیتال نسخه جداگانه‌ای از عکس نگهداری نمی‌کند.</small></div><button className="cw-button cw-button-soft" onClick={onManageMenu}><Utensils size={15}/> مدیریت منو</button></div>
       </div>
       <div className="cw-panel cw-digital-publish-panel">
-        <div className="cw-digital-qr-frame"><img src={qrUrl} alt="QR code for cafe digital menu"/></div>
+        <div className={`cw-digital-qr-frame ${settings.qrBackground==="transparent"?"is-transparent":""}`}><img src={qrUrl} alt="QR code for cafe digital menu"/>{!qrUrl&&<span>QR پس از اتصال به سرور نمایش داده می‌شود</span>}</div>
         <h2>QR عمومی منو</h2><p>{cafeName} · این کد به منوی عمومی کافه می‌رود؛ رنگ آن مستقل از قالب منو است.</p>
         <div className="cw-digital-link-box" dir="ltr"><span>{publicUrl}</span><button className="cw-icon-button" onClick={() => copyLink(publicUrl)} aria-label="کپی لینک"><ClipboardList size={16}/></button></div>
-        <div className="cw-inline-actions"><a className="cw-button cw-button-soft" href={qrUrl} target="_blank" rel="noreferrer" download="rinna-menu-qr.png"><Download size={15}/> دریافت PNG</a><button className="cw-button cw-button-soft" onClick={() => setShowQrSettings(true)}><Palette size={15}/> رنگ QR</button></div>
+        <div className="cw-inline-actions"><a className="cw-button cw-button-soft" href={qrUrl||undefined} aria-disabled={!qrUrl} download="rinna-menu-qr.png"><Download size={15}/> دریافت PNG</a><button className="cw-button cw-button-soft" onClick={() => setShowQrSettings(true)}><Palette size={15}/> رنگ QR</button></div>
         <div className="cw-digital-preview-link"><div><b>پیش‌نمایش منو</b><small>در تب جداگانه؛ حتی قبل از انتشار عمومی</small></div><button className="cw-text-button" onClick={() => window.open(previewUrl,"_blank","noopener,noreferrer")}>باز کردن پیش‌نمایش <ChevronLeft size={15}/></button></div>
         <button className={`cw-button ${settings.published ? "cw-button-soft" : "cw-button-primary"} cw-digital-publish-button`} disabled={saving} onClick={togglePublish}>{saving ? "در حال ذخیره…" : settings.published ? <><CheckCircle2 size={16}/> لغو انتشار منو</> : <><Check size={16}/> انتشار منو</>}</button>
         <button className="cw-button cw-button-soft cw-digital-save-button" disabled={saving} onClick={() => void persistSettings(settings)}><Check size={15}/> {saving ? "در حال ذخیره…" : "ذخیره تنظیمات در سرور"}</button>
