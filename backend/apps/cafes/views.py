@@ -171,6 +171,13 @@ class CafeDigitalMenuSettingsViewSet(CafeAccessMixin, viewsets.ViewSet):
         return Response(serializer.data)
 
 
+class CafeDigitalMenuPreviewViewSet(CafeAccessMixin, viewsets.ViewSet):
+    """Authenticated preview of the current menu draft, even before publication."""
+
+    def retrieve(self, request, *args, **kwargs):
+        return Response(PublicCafeMenuSerializer(public_menu(self.membership.cafe)).data)
+
+
 class PublicCafeOrderViewSet(viewsets.ViewSet):
     """Anonymous order submission from a published menu; prices are server-owned."""
 
