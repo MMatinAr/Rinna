@@ -16,7 +16,9 @@ type SettingsState = {
 };
 type Table = { id: string; number: string; name: string };
 type RemoteTable = { id:number; name:string; table_number:string; qr_url:string; is_active:boolean };
-const API_BASE=(import.meta.env.VITE_API_BASE_URL||"").replace(/\\/$/,"").replace(/\\/api\\/v1$/,"");
+const API_BASE_RAW=import.meta.env.VITE_API_BASE_URL||"";
+const API_BASE_NO_TRAILING=API_BASE_RAW.endsWith("/")?API_BASE_RAW.slice(0,-1):API_BASE_RAW;
+const API_BASE=API_BASE_NO_TRAILING.endsWith("/api/v1")?API_BASE_NO_TRAILING.slice(0,-7):API_BASE_NO_TRAILING;
 type Option = { label: string; value: string };
 
 function StudioSelect({ value, options, onChange }: { value: string; options: Option[]; onChange: (value: string) => void }) {
