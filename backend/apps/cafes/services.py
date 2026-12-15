@@ -224,15 +224,22 @@ def table_qr_url(table: CafeTable) -> str:
 
 
 def build_table_qr_png(table: CafeTable) -> bytes:
-    """The QR code image of one table as PNG bytes."""
+    """The QR code image of one table as PNG bytes using the cafe's QR color."""
+    menu_settings = DigitalMenuSettings.objects.filter(cafe=table.cafe).first()
+    fill_color = "black"
+    if menu_settings is not None:
+        if menu_settings.qr_color_mode == DigitalMenuSettings.QrColorMode.CUSTOM:
+            fill_color = menu_settings.qr_custom_color or "black"
+        elif menu_settings.qr_color_mode == DigitalMenuSettings.QrColorMode.BRAND:
+            fill_color = table.cafe.brand_color or "black"
     qr = qrcode.QRCode(
-        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        error_correction=qrcode.constants.ERROR_CORRECT_H,
         box_size=10,
-        border=3,
+        border=4,
     )
     qr.add_data(table_qr_url(table))
     qr.make(fit=True)
-    image = qr.make_image(fill_color="black", back_color="white")
+    image = qr.make_image(fill_color=fill_color, back_color="white")
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
