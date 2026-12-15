@@ -331,6 +331,10 @@ class CafeProductSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("این دسته‌بندی متعلق به این کافه نیست.")
         return value
 
+    def create(self, validated_data):
+        validated_data.pop("clear_image", False)
+        return super().create(validated_data)
+
     def update(self, instance, validated_data):
         clear_image = validated_data.pop("clear_image", False)
         if clear_image:
@@ -390,13 +394,10 @@ class PublicMenuProductSerializer(serializers.ModelSerializer):
         return obj.status == CafeProduct.Status.PUBLISHED
 
     def get_addons(self, obj):
-        active_addons = [
-            link.addon
-            for link in obj.menu_addons.select_related("addon").filter(
-                addon__status=Addon.Status.ACTIVE
-            )
-        ]
-        return PublicMenuAddonSerializer(active_addons, many=True).data
+        # public_menu() prefetches only active add-ons into this list.
+        return PublicMenuAddonSerializer(
+            [link.addon for link in obj.menu_addons], many=True
+        ).data
 
 
 class PublicMenuCategorySerializer(serializers.ModelSerializer):
