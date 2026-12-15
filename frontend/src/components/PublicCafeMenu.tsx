@@ -89,8 +89,15 @@ export default function PublicCafeMenu({previewMode=false}:{previewMode?:boolean
     const load=async()=>{
       setLoading(true);
       if(previewMode){
-        const local=localMenu(slug,true);
-        if(!cancelled){setPayload(local);setFailed(!local);setLoading(false);}
+        try{
+          const response=await fetch(`${API_BASE}/cafe/${encodeURIComponent(slug)}/digital-menu/preview/`,{credentials:"include",headers:{Accept:"application/json"}});
+          if(!response.ok)throw new Error("DRAFT_PREVIEW_UNAVAILABLE");
+          const data=await response.json();
+          if(!cancelled){setPayload(mapApiMenu(data));setFailed(false);}
+        }catch{
+          const local=localMenu(slug,true);
+          if(!cancelled){setPayload(local);setFailed(!local);}
+        }finally{if(!cancelled)setLoading(false);}
         return;
       }
       try{
