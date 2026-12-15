@@ -45,6 +45,47 @@ class Cafe(models.Model):
         return self.name
 
 
+class DigitalMenuSettings(models.Model):
+    class Theme(models.TextChoices):
+        MINIMAL = "minimal", "مینیمال"
+        CLASSIC = "classic", "کلاسیک"
+        MODERN = "modern", "مدرن"
+        EDITORIAL = "editorial", "مجله‌ای"
+
+    class Appearance(models.TextChoices):
+        LIGHT = "light", "روشن"
+        DARK = "dark", "تاریک"
+        SYSTEM = "system", "هماهنگ با دستگاه"
+
+    class QrMode(models.TextChoices):
+        SINGLE = "single", "QR عمومی کافه"
+        PER_TABLE = "per_table", "QR اختصاصی هر میز"
+
+    class QrColorMode(models.TextChoices):
+        BLACK = "black", "مشکی"
+        BRAND = "brand", "رنگ سازمانی"
+        CUSTOM = "custom", "رنگ دلخواه"
+
+    cafe = models.OneToOneField(
+        Cafe, on_delete=models.CASCADE, related_name="digital_menu_settings"
+    )
+    theme = models.CharField(max_length=20, choices=Theme.choices, default=Theme.MINIMAL)
+    appearance = models.CharField(max_length=20, choices=Appearance.choices, default=Appearance.LIGHT)
+    show_images = models.BooleanField(default=False)
+    show_prices = models.BooleanField(default=True)
+    show_unavailable = models.BooleanField(default=False)
+    is_published = models.BooleanField(default=False)
+    ordering_enabled = models.BooleanField(default=False)
+    qr_mode = models.CharField(max_length=20, choices=QrMode.choices, default=QrMode.SINGLE)
+    require_table_number = models.BooleanField(default=True)
+    qr_color_mode = models.CharField(max_length=20, choices=QrColorMode.choices, default=QrColorMode.BRAND)
+    qr_custom_color = models.CharField(max_length=7, default="#202020", validators=[HEX_COLOR_VALIDATOR])
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"تنظیمات منوی دیجیتال {self.cafe}"
+
+
 class CafeEmployee(models.Model):
     class Role(models.TextChoices):
         CASHIER = "cashier", "صندوق‌دار"
@@ -382,10 +423,12 @@ class CafeOrder(models.Model):
     """A guest order of one table; each order stands on its own."""
 
     class Status(models.TextChoices):
-        REGISTERED = "registered", "ثبت‌شده"
+        PENDING_APPROVAL = "pending_approval", "در انتظار تأیید صندوق"
+        REGISTERED = "registered", "تأییدشده"
         PREPARING = "preparing", "در حال آماده‌سازی"
         SERVED = "served", "سروشده"
         CANCELLED = "cancelled", "لغوشده"
+        REJECTED = "rejected", "ردشده"
 
     class PaymentStatus(models.TextChoices):
         UNPAID = "unpaid", "پرداخت‌نشده"
@@ -403,7 +446,7 @@ class CafeOrder(models.Model):
     session_token = models.UUIDField(db_index=True)
     order_number = models.CharField(max_length=60)
     status = models.CharField(
-        max_length=20, choices=Status.choices, default=Status.REGISTERED
+        max_length=20, choices=Status.choices, default=Status.PENDING_APPROVAL
     )
     payment_status = models.CharField(
         max_length=20,
