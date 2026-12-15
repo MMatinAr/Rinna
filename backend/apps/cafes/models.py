@@ -505,6 +505,39 @@ class CafeOrderItem(models.Model):
         return f"{self.product_title} × {self.quantity}"
 
 
+class CafeInvoice(models.Model):
+    class Status(models.TextChoices):
+        PENDING_PAYMENT = "pending_payment", "در انتظار پرداخت"
+        PAID = "paid", "پرداخت‌شده"
+        CANCELLED = "cancelled", "لغوشده"
+
+    cafe = models.ForeignKey(Cafe, on_delete=models.CASCADE, related_name="invoices")
+    order = models.OneToOneField(
+        CafeOrder, on_delete=models.PROTECT, related_name="invoice"
+    )
+    invoice_number = models.CharField(max_length=32, unique=True)
+    status = models.CharField(
+        max_length=24, choices=Status.choices, default=Status.PENDING_PAYMENT
+    )
+    subtotal = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    total_price = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(subtotal__gte=0) & models.Q(total_price__gte=0),
+                name="chk_cafe_invoice_totals_nonneg",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return self.invoice_number
+
+
 class CafeOrderItemAddon(models.Model):
     """An addon snapshot on one order line."""
 
