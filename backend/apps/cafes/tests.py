@@ -1641,7 +1641,14 @@ class TableQrTests(CafeApiTestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_cashier_can_accept_online_order(self):
-        order = self._place_order()
+        order = CafeOrder.objects.create(
+            cafe=self.cafe,
+            table=self.table,
+            session_token=uuid4(),
+            order_number="CF-CASHIER-1",
+            subtotal=Decimal("0.00"),
+            total_price=Decimal("0.00"),
+        )
         self.staff_membership.role = CafeEmployee.Role.CASHIER
         self.staff_membership.save(update_fields=["role"])
         self.authenticate(self.staff)
