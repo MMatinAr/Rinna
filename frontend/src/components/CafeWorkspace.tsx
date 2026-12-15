@@ -24,8 +24,9 @@ import type { CafeCoffeePriceProposal } from "../services/coffeeMarketCafeBridge
 
 type Role = "owner" | "accountant" | "cashier";
 type Page = "home" | "reports" | "accounting" | "menu" | "addons" | "inventory" | "users" | "digital" | "orders" | "settings" | "pos" | "shifts";
-type CafeSale = { id:string; title?:string; createdAt:string; items:{id:string;productId?:string;name:string;price:number;qty:number;note?:string;addons?:{id:string;name:string;price:number;qty:number}[]}[]; subtotal:number; discount:number; discountType?:"amount"|"percent"; total:number; payment:string; orderType:string; table:string; customer:string; shiftId?:string; cashierName?:string; sourceOrderId?:number };
+type CafeSale = { id:string; title?:string; createdAt:string; items:{id:string;productId?:string;name:string;price:number;qty:number;note?:string;addons?:{id:string;name:string;price:number;qty:number}[]}[]; subtotal:number; discount:number; discountType?:"amount"|"percent"; total:number; payment:string; orderType:string; table:string; customer:string; shiftId?:string; cashierName?:string; sourceOrderId?:number; sourceInvoiceId?:number };
 type RemoteCafeOrder = { id:number; order_number:string; status:string; payment_status:string; subtotal:string|number; total_price:string|number; notes?:string; created_at:string; table?:{id:number;name:string;table_number:string}|null; items:{id:number;cafe_product:number;product_title:string;unit_price:string|number;quantity:number;total_price:string|number;notes?:string;addons?:{id:number;addon:number;addon_title:string;price:string|number}[]}[] };
+type RemoteCafeInvoice = { id:number; invoice_number:string; status:string; order:RemoteCafeOrder };
 type CafeTable = { id:string; number:string; name:string };
 type CafeShift = { id:string; cashierName:string; startedAt:string; endedAt?:string; status:"open"|"closed"; invoiceCount:number; total:number; paymentTotals:Record<string,number>; invoiceIds:string[]; expectedCash?:number; countedCash?:number; cashVariance?:number; finalClose?:boolean };
 type CafeExpense = { id:string; title:string; category:string; amount:number; date:string; note:string };
@@ -645,7 +646,10 @@ function PosPage({cafeSlug,items,addonCatalog,tables,shifts,staffName,storageKey
    let active=true;
    const poll=async()=>{
      try{
-       const response=await fetch(`${CAFE_API_BASE}/cafe/${encodeURIComponent(cafeSlug)}/orders/?status=pending_approval`,{credentials:"include",headers:{Accept:"application/json"}});
+       const [response,invoicesResponse]=await Promise.all([
+         fetch(`${CAFE_API_BASE}/cafe/${encodeURIComponent(cafeSlug)}/orders/?status=pending_approval`,{credentials:"include",headers:{Accept:"application/json"}}),
+         fetch(`${CAFE_API_BASE}/cafe/${encodeURIComponent(cafeSlug)}/invoices/?status=pending_payment`,{credentials:"include",headers:{Accept:"application/json"}})
+       ]);
        if(!response.ok){if(active)setOnlineOrdersStatus(response.status===401||response.status===403?"unauthorized":"offline");return;}
        const data=await response.json();
        const orders=(Array.isArray(data)?data:(data.results||[])) as RemoteCafeOrder[];
@@ -657,6 +661,16 @@ function PosPage({cafeSlug,items,addonCatalog,tables,shifts,staffName,storageKey
            new Notification("سفارش آنلاین جدید",{body:`${fresh.length} سفارش منتظر تأیید صندوق است.`});
          }
        }
+       if(invoicesResponse.ok){
+         const invoiceData=await invoicesResponse.json();
+         const invoices=(Array.isArray(invoiceData)?invoiceData:(invoiceData.results||[])) as RemoteCafeInvoice[];
+         const recovered=invoices.map(invoice=>saleFromOnlineOrder(invoice.order,invoice));
+         if(active)setPending(current=>{
+           const existingOrders=new Set(current.map(sale=>sale.sourceOrderId).filter((id):id is number=>typeof id==="number"));
+           const missing=recovered.filter(sale=>typeof sale.sourceOrderId==="number"&&!existingOrders.has(sale.sourceOrderId));
+           return missing.length?[...missing,...current]:current;
+         });
+       }
        initialOnlinePoll.current=false;
        if(active){setOnlineOrders(orders);setOnlineOrdersStatus("connected");}
      }catch{if(active)setOnlineOrdersStatus("offline");}
@@ -665,19 +679,21 @@ function PosPage({cafeSlug,items,addonCatalog,tables,shifts,staffName,storageKey
    const interval=window.setInterval(()=>void poll(),8000);
    return()=>{active=false;window.clearInterval(interval);};
  },[cafeSlug,soundEnabled]);
- const saleFromOnlineOrder=(order:RemoteCafeOrder):CafeSale=>{
+ const saleFromOnlineOrder=(order:RemoteCafeOrder,invoice?:RemoteCafeInvoice):CafeSale=>{
    const lines=order.items.map(item=>{
      const addons=(item.addons||[]).map(addon=>({id:String(addon.addon),name:addon.addon_title,price:Number(addon.price),qty:item.quantity}));
      const addonUnitTotal=addons.reduce((sum,addon)=>sum+addon.price,0);
      return {id:String(item.id),productId:String(item.cafe_product),name:item.product_title,price:Math.max(0,Number(item.unit_price)-addonUnitTotal),qty:item.quantity,note:item.notes||"",addons};
    });
-   return {id:order.order_number,title:`سفارش آنلاین · ${order.order_number}`,sourceOrderId:order.id,createdAt:order.created_at,items:lines,subtotal:Number(order.subtotal),discount:0,total:Number(order.total_price),payment:"pending",orderType:order.table?"میز":"سفارش آنلاین",table:order.table?`میز ${order.table.table_number}${order.table.name?" · "+order.table.name:""}`:"",customer:"مهمان",cashierName:staffName};
+   const invoiceNumber=invoice?.invoice_number||order.order_number;
+   return {id:invoiceNumber,title:`فاکتور ${invoiceNumber}`,sourceOrderId:order.id,sourceInvoiceId:invoice?.id,createdAt:order.created_at,items:lines,subtotal:Number(order.subtotal),discount:0,total:Number(order.total_price),payment:"pending",orderType:order.table?"میز":"سفارش آنلاین",table:order.table?`میز ${order.table.table_number}${order.table.name?" · "+order.table.name:""}`:"",customer:"مهمان",cashierName:staffName};
  };
  const acceptOnlineOrder=async(order:RemoteCafeOrder)=>{
    try{
      const response=await fetch(`${CAFE_API_BASE}/cafe/${encodeURIComponent(cafeSlug)}/orders/${order.id}/accept/`,{method:"POST",credentials:"include",headers:{Accept:"application/json"}});
      if(!response.ok)throw new Error("تأیید سفارش در سرور انجام نشد.");
-     const sale=saleFromOnlineOrder(order);
+     const invoice=await response.json() as RemoteCafeInvoice;
+     const sale=saleFromOnlineOrder(order,invoice);
      setPending(current=>current.some(item=>item.sourceOrderId===order.id)?current:[sale,...current]);
      setSelectedPendingId(sale.id);
      setOnlineOrders(current=>current.filter(item=>item.id!==order.id));
