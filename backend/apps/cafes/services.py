@@ -232,6 +232,18 @@ def build_table_qr_png(table: CafeTable) -> bytes:
             fill_color = menu_settings.qr_custom_color or "black"
         elif menu_settings.qr_color_mode == DigitalMenuSettings.QrColorMode.BRAND:
             fill_color = table.cafe.brand_color or "black"
+    if isinstance(fill_color, str) and fill_color.startswith("#") and len(fill_color) == 7:
+        try:
+            channels = [int(fill_color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+            linear = [
+                channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+                for channel in channels
+            ]
+            luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+            if luminance > 0.48:
+                fill_color = "black"
+        except ValueError:
+            fill_color = "black"
     qr = qrcode.QRCode(
         error_correction=qrcode.constants.ERROR_CORRECT_H,
         box_size=10,
