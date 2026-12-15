@@ -12,6 +12,7 @@ from .models import (
     CafeCartItem,
     CafeCartItemAddon,
     CafeEmployee,
+    DigitalMenuSettings,
     CafeOrder,
     CafeOrderItem,
     CafeOrderItemAddon,
@@ -23,6 +24,57 @@ from .models import (
 )
 
 from .services import table_qr_url
+
+
+class DigitalMenuSettingsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = DigitalMenuSettings
+        fields = [
+            "theme", "appearance", "show_images", "show_prices",
+            "show_unavailable", "is_published", "ordering_enabled",
+            "qr_mode", "require_table_number", "qr_color_mode",
+            "qr_custom_color", "updated_at",
+        ]
+        read_only_fields = ["updated_at"]
+
+    def validate(self, attrs):
+        mode = attrs.get("qr_color_mode", getattr(self.instance, "qr_color_mode", "brand"))
+        color = attrs.get("qr_custom_color", getattr(self.instance, "qr_custom_color", "#202020"))
+        if mode == DigitalMenuSettings.QrColorMode.CUSTOM and not color:
+            raise serializers.ValidationError({"qr_custom_color": "برای رنگ دلخواه، کد HEX لازم است."})
+        return attrs
+
+
+class PublicDigitalMenuSettingsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = DigitalMenuSettings
+        fields = [
+            "theme", "appearance", "show_images", "show_prices",
+            "show_unavailable", "ordering_enabled", "qr_mode",
+            "require_table_number",
+        ]
+
+
+class PublicCafeOrderItemCreateSerializer(serializers.Serializer):
+    cafe_product = serializers.IntegerField(min_value=1)
+    quantity = serializers.IntegerField(min_value=1, max_value=99)
+    addon_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        default=list,
+    )
+
+
+class PublicCafeOrderCreateSerializer(serializers.Serializer):
+    table_number = serializers.CharField(max_length=30, required=False, allow_blank=True)
+    table_token = serializers.UUIDField(required=False)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+    items = PublicCafeOrderItemCreateSerializer(many=True, allow_empty=False)
+
+    def validate(self, attrs):
+        if attrs.get("table_token") and attrs.get("table_number"):
+            raise serializers.ValidationError("هم‌زمان شماره میز و توکن QR ارسال نکنید.")
+        return attrs
 
 
 class CafeSerializer(serializers.ModelSerializer):
@@ -363,6 +415,7 @@ class PublicTableSerializer(serializers.ModelSerializer):
 
 class PublicCafeMenuSerializer(serializers.Serializer):
     cafe = PublicMenuCafeSerializer()
+    settings = PublicDigitalMenuSettingsSerializer()
     categories = PublicMenuCategorySerializer(many=True)
     uncategorized_products = PublicMenuProductSerializer(many=True)
 
