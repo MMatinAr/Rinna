@@ -20,7 +20,8 @@ import type { CafeCoffeePriceProposal } from "../services/coffeeMarketCafeBridge
 
 type Role = "owner" | "accountant" | "cashier";
 type Page = "home" | "reports" | "accounting" | "menu" | "addons" | "inventory" | "users" | "digital" | "orders" | "settings" | "pos" | "shifts";
-type CafeSale = { id:string; title?:string; createdAt:string; items:{id:string;productId?:string;name:string;price:number;qty:number;note?:string;addons?:{id:string;name:string;price:number;qty:number}[]}[]; subtotal:number; discount:number; discountType?:"amount"|"percent"; total:number; payment:string; orderType:string; table:string; customer:string; shiftId?:string; cashierName?:string };
+type CafeSale = { id:string; title?:string; createdAt:string; items:{id:string;productId?:string;name:string;price:number;qty:number;note?:string;addons?:{id:string;name:string;price:number;qty:number}[]}[]; subtotal:number; discount:number; discountType?:"amount"|"percent"; total:number; payment:string; orderType:string; table:string; customer:string; shiftId?:string; cashierName?:string; sourceOrderId?:number };
+type RemoteCafeOrder = { id:number; order_number:string; status:string; payment_status:string; subtotal:string|number; total_price:string|number; notes?:string; created_at:string; table?:{id:number;name:string;table_number:string}|null; items:{id:number;cafe_product:number;product_title:string;unit_price:string|number;quantity:number;total_price:string|number;notes?:string;addons?:{id:number;addon:number;addon_title:string;price:string|number}[]}[] };
 type CafeTable = { id:string; number:string; name:string };
 type CafeShift = { id:string; cashierName:string; startedAt:string; endedAt?:string; status:"open"|"closed"; invoiceCount:number; total:number; paymentTotals:Record<string,number>; invoiceIds:string[]; expectedCash?:number; countedCash?:number; cashVariance?:number; finalClose?:boolean };
 type CafeExpense = { id:string; title:string; category:string; amount:number; date:string; note:string };
@@ -353,7 +354,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
         {page === "digital" && <DigitalMenuStudio brandColor={brandColor} cafeName={cafeName} cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} storageKey={scopedKey("digital-menu-settings")} tables={tables} toast={setToast} onManageMenu={()=>changePage("menu")} onManageTables={()=>changePage("settings")}/>}
         {page === "orders" && <OrdersPage canUpdate={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={tenantMode ? scopedKey("orders") : undefined} priceProposalStorageKey={tenantMode ? scopedKey("rinna-cafe-price-proposals") : undefined}/>}
         {page === "settings" && <SettingsPage cafeName={cafeName} setCafeName={setCafeName} brandColor={brandColor} setBrandColor={setBrandColor} showColorPicker={showColorPicker} setShowColorPicker={setShowColorPicker} dark={dark} setDark={setDark} toast={setToast} tables={tables} setTables={setTables}/>}
-        {page === "pos" && <PosPage items={items.filter((item) => item.active)} addonCatalog={addonCatalog} tables={tables} shifts={shifts} staffName={staffMember?.name || cafeAccount?.ownerName || "صندوقدار"} storageKey={scopedKey("pending-invoices")} transactions={transactions} activeInvoice={activeInvoice} setActiveInvoice={setActiveInvoice} onCheckout={(sale) => { setTransactions(current => [sale, ...current]); if(sale.shiftId) setShifts(current=>current.map(shift=>shift.id===sale.shiftId?{...shift,invoiceCount:shift.invoiceCount+1,total:shift.total+sale.total,paymentTotals:{...shift.paymentTotals,[sale.payment]:(shift.paymentTotals[sale.payment]||0)+sale.total},invoiceIds:[...shift.invoiceIds,sale.id]}:shift)); }} onNavigate={changePage} toast={setToast}/>}
+        {page === "pos" && <PosPage cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} items={items.filter((item) => item.active)} addonCatalog={addonCatalog} tables={tables} shifts={shifts} staffName={staffMember?.name || cafeAccount?.ownerName || "صندوقدار"} storageKey={scopedKey("pending-invoices")} transactions={transactions} activeInvoice={activeInvoice} setActiveInvoice={setActiveInvoice} onCheckout={(sale) => { setTransactions(current => [sale, ...current]); if(sale.shiftId) setShifts(current=>current.map(shift=>shift.id===sale.shiftId?{...shift,invoiceCount:shift.invoiceCount+1,total:shift.total+sale.total,paymentTotals:{...shift.paymentTotals,[sale.payment]:(shift.paymentTotals[sale.payment]||0)+sale.total},invoiceIds:[...shift.invoiceIds,sale.id]}:shift)); }} onNavigate={changePage} toast={setToast}/>}
         {page === "shifts" && <ShiftManagementPage shifts={shifts} setShifts={setShifts} staffName={staffMember?.name || cafeAccount?.ownerName || "صندوقدار"} toast={setToast}/>}
       </div>
       <footer className="cw-footer"><span>RINNA Cafe Workspace</span><span>نسخه آزمایشی · داده‌ها در همین مرورگر ذخیره می‌شوند</span></footer>
@@ -606,7 +607,7 @@ function PosAddonPicker({itemName,addons,search,setSearch,selected,onToggle,onCl
  const visible=addons.filter(addon=>addon.name.toLowerCase().includes(search.trim().toLowerCase()));
  return <div className="cw-modal-backdrop cw-pos-addon-backdrop" onMouseDown={onClose}><div className="cw-modal cw-pos-addon-modal" onMouseDown={event=>event.stopPropagation()}><div className="cw-modal-head"><div><span className="cw-eyebrow">ITEM ADD-ONS</span><h2>افزودنی‌های {itemName}</h2><p>انتخاب‌ها فقط برای همین آیتم در فاکتور اعمال می‌شوند.</p></div><button className="cw-icon-button" onClick={onClose}><X size={19}/></button></div><div className="cw-search cw-pos-addon-search"><Search size={18}/><input autoFocus value={search} onChange={event=>setSearch(event.target.value)} placeholder="جست‌وجوی افزودنی…"/></div><div className="cw-pos-addon-results">{visible.map(addon=>{const active=selected.some(entry=>entry.id===addon.id);return <button type="button" key={addon.id} className={"cw-pos-addon-choice"+(active?" selected":"")} onClick={()=>onToggle(addon)}><span className="cw-pos-addon-check">{active?<Check size={17}/>:<Plus size={17}/>}</span><span><b>{addon.name}</b><small>{addon.ingredients.length?number(addon.ingredients.length)+" ماده در رسپی":"بدون رسپی ثبت‌شده"}</small></span><strong>{money(addon.price)}</strong></button>;})}{!visible.length&&<div className="cw-empty"><Search size={24}/><b>افزودنی‌ای پیدا نشد</b><span>عبارت دیگری جست‌وجو کنید.</span></div>}</div><div className="cw-pos-addon-footer"><span>{number(selected.length)} افزودنی انتخاب شده</span><button className="cw-button cw-button-primary" onClick={onClose}>تأیید افزودنی‌های همین آیتم</button></div></div></div>;
 }
-function PosPage({items,addonCatalog,tables,shifts,staffName,storageKey,transactions,activeInvoice,setActiveInvoice,onCheckout,onNavigate,toast}:{items:CafeMenuItem[];addonCatalog:CafeAddon[];tables:CafeTable[];shifts:CafeShift[];staffName:string;storageKey:string;transactions:CafeSale[];activeInvoice:number;setActiveInvoice:(v:number)=>void;onCheckout:(sale:CafeSale)=>void;onNavigate:(page:Page)=>void;toast:(v:string)=>void}) {
+function PosPage({cafeSlug,items,addonCatalog,tables,shifts,staffName,storageKey,transactions,activeInvoice,setActiveInvoice,onCheckout,onNavigate,toast}:{cafeSlug:string;items:CafeMenuItem[];addonCatalog:CafeAddon[];tables:CafeTable[];shifts:CafeShift[];staffName:string;storageKey:string;transactions:CafeSale[];activeInvoice:number;setActiveInvoice:(v:number)=>void;onCheckout:(sale:CafeSale)=>void;onNavigate:(page:Page)=>void;toast:(v:string)=>void}) {
  type Line={id:string;productId?:string;name:string;price:number;qty:number;note?:string;addons:{id:string;name:string;price:number;qty:number}[]};
  type Draft={number:number;title:string;items:Line[];orderType:string;table:string;customer:string;discount:string;discountType:"amount"|"percent"};
  const [query,setQuery]=useState(""),[category,setCategory]=useState("all"),[editing,setEditing]=useState(false);
@@ -615,7 +616,82 @@ function PosPage({items,addonCatalog,tables,shifts,staffName,storageKey,transact
   const [addonTargetLine,setAddonTargetLine]=useState<string|null>(null),[addonSearch,setAddonSearch]=useState("");
   const [splitItems,setSplitItems]=useState(false),[customerFocused,setCustomerFocused]=useState(false);
   const currentShift=shifts.find(shift=>shift.status==="open");
- 
+ const [onlineOrders,setOnlineOrders]=useState<RemoteCafeOrder[]>([]);
+ const [soundEnabled,setSoundEnabled]=useState(false);
+ const seenOnlineOrderIds=useRef<Set<number>>(new Set());
+ const initialOnlinePoll=useRef(true);
+ const playOrderTone=()=>{
+   try{
+     const AudioContextClass=window.AudioContext;
+     const context=new AudioContextClass();
+     [0,0.22,0.44].forEach((delay,index)=>{
+       const oscillator=context.createOscillator(),gain=context.createGain();
+       oscillator.type="sine";oscillator.frequency.value=index===1?1040:880;
+       gain.gain.setValueAtTime(0.0001,context.currentTime+delay);
+       gain.gain.exponentialRampToValueAtTime(0.16,context.currentTime+delay+0.025);
+       gain.gain.exponentialRampToValueAtTime(0.0001,context.currentTime+delay+0.16);
+       oscillator.connect(gain);gain.connect(context.destination);
+       oscillator.start(context.currentTime+delay);oscillator.stop(context.currentTime+delay+0.18);
+     });
+     window.setTimeout(()=>void context.close(),900);
+   }catch{/* Audio is optional; the visual queue remains available. */}
+ };
+ useEffect(()=>{
+   let active=true;
+   const poll=async()=>{
+     try{
+       const response=await fetch(`/cafe/${encodeURIComponent(cafeSlug)}/orders/?status=pending_approval`,{credentials:"include",headers:{Accept:"application/json"}});
+       if(!response.ok)return;
+       const data=await response.json();
+       const orders=(Array.isArray(data)?data:(data.results||[])) as RemoteCafeOrder[];
+       const fresh=orders.filter(order=>!seenOnlineOrderIds.current.has(order.id));
+       orders.forEach(order=>seenOnlineOrderIds.current.add(order.id));
+       if(!initialOnlinePoll.current&&fresh.length){
+         if(soundEnabled)playOrderTone();
+         if(soundEnabled&&"Notification" in window&&Notification.permission==="granted"){
+           new Notification("سفارش آنلاین جدید",{body:`${fresh.length} سفارش منتظر تأیید صندوق است.`});
+         }
+       }
+       initialOnlinePoll.current=false;
+       if(active)setOnlineOrders(orders);
+     }catch{/* The API may be offline during local-only development. */}
+   };
+   void poll();
+   const interval=window.setInterval(()=>void poll(),8000);
+   return()=>{active=false;window.clearInterval(interval);};
+ },[cafeSlug,soundEnabled]);
+ const saleFromOnlineOrder=(order:RemoteCafeOrder):CafeSale=>{
+   const lines=order.items.map(item=>{
+     const addons=(item.addons||[]).map(addon=>({id:String(addon.addon),name:addon.addon_title,price:Number(addon.price),qty:item.quantity}));
+     const addonUnitTotal=addons.reduce((sum,addon)=>sum+addon.price,0);
+     return {id:String(item.id),productId:String(item.cafe_product),name:item.product_title,price:Math.max(0,Number(item.unit_price)-addonUnitTotal),qty:item.quantity,note:item.notes||"",addons};
+   });
+   return {id:order.order_number,title:`سفارش آنلاین · ${order.order_number}`,sourceOrderId:order.id,createdAt:order.created_at,items:lines,subtotal:Number(order.subtotal),discount:0,total:Number(order.total_price),payment:"pending",orderType:order.table?"میز":"سفارش آنلاین",table:order.table?`میز ${order.table.table_number}${order.table.name?" · "+order.table.name:""}`:"",customer:"مهمان",cashierName:staffName};
+ };
+ const acceptOnlineOrder=async(order:RemoteCafeOrder)=>{
+   try{
+     const response=await fetch(`/cafe/${encodeURIComponent(cafeSlug)}/orders/${order.id}/accept/`,{method:"POST",credentials:"include",headers:{Accept:"application/json"}});
+     if(!response.ok)throw new Error("تأیید سفارش در سرور انجام نشد.");
+     const sale=saleFromOnlineOrder(order);
+     setPending(current=>current.some(item=>item.sourceOrderId===order.id)?current:[sale,...current]);
+     setSelectedPendingId(sale.id);
+     setOnlineOrders(current=>current.filter(item=>item.id!==order.id));
+     toast(`سفارش ${order.order_number} تأیید و به فاکتور در انتظار پرداخت منتقل شد.`);
+   }catch(error){toast(error instanceof Error?error.message:"ارتباط با سرور برقرار نشد.");}
+ };
+ const rejectOnlineOrder=async(order:RemoteCafeOrder)=>{
+   try{
+     const response=await fetch(`/cafe/${encodeURIComponent(cafeSlug)}/orders/${order.id}/reject/`,{method:"POST",credentials:"include",headers:{Accept:"application/json"}});
+     if(!response.ok)throw new Error("رد سفارش در سرور انجام نشد.");
+     setOnlineOrders(current=>current.filter(item=>item.id!==order.id));
+     toast(`سفارش ${order.order_number} رد شد.`);
+   }catch(error){toast(error instanceof Error?error.message:"ارتباط با سرور برقرار نشد.");}
+ };
+ const enableOrderSound=()=>{
+   setSoundEnabled(true);
+   if("Notification" in window&&Notification.permission==="default")void Notification.requestPermission();
+   playOrderTone();
+ };
  
  useEffect(()=>{localStorage.setItem(storageKey,JSON.stringify(pending));window.dispatchEvent(new CustomEvent("rinna-pending-invoices-updated",{detail:{key:storageKey,invoices:pending}}));},[pending,storageKey]);
  const subtotal=draft?.items.reduce((sum,item)=>sum+item.price*item.qty+item.addons.reduce((n,addon)=>n+addon.price*addon.qty,0),0)??0;
@@ -638,7 +714,18 @@ function PosPage({items,addonCatalog,tables,shifts,staffName,storageKey,transact
   const resetInvoiceAddons=()=>{setSplitItems(false);setAddonTargetLine(null);setAddonSearch("");};
  const createPending=()=>{const sale=buildSale("pending");if(!sale)return;setPending(current=>[sale,...current]);setSelectedPendingId(sale.id);setDraft(null);setEditing(false);resetInvoiceAddons();toast("فاکتور در انتظار پرداخت ایجاد شد.");};
  const payDirect=(method:string)=>{const sale=buildSale(method);if(!sale)return;onCheckout(sale);setDraft(null);setEditing(false);resetInvoiceAddons();toast("فاکتور "+sale.id+" با روش "+paymentLabel(method)+" ثبت شد.");};
-  const confirmPayment=(sale:CafeSale,method:string)=>{if(!currentShift){toast("ابتدا از بخش مدیریت شیفت، یک شیفت را شروع کنید.");return;}onCheckout({...sale,payment:method,createdAt:new Date().toISOString(),shiftId:currentShift.id,cashierName:staffName});setPending(current=>current.filter(item=>item.id!==sale.id));toast("فاکتور "+sale.id+" با روش "+paymentLabel(method)+" ثبت شد.");};
+  const confirmPayment=async(sale:CafeSale,method:string)=>{
+    if(!currentShift){toast("ابتدا از بخش مدیریت شیفت، یک شیفت را شروع کنید.");return;}
+    if(sale.sourceOrderId){
+      try{
+        const response=await fetch(`/cafe/${encodeURIComponent(cafeSlug)}/orders/${sale.sourceOrderId}/payment/`,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({paid:true})});
+        if(!response.ok)throw new Error("ثبت پرداخت سفارش آنلاین در سرور ناموفق بود.");
+      }catch(error){toast(error instanceof Error?error.message:"ارتباط با سرور برقرار نشد.");return;}
+    }
+    onCheckout({...sale,payment:method,createdAt:new Date().toISOString(),shiftId:currentShift.id,cashierName:staffName});
+    setPending(current=>current.filter(item=>item.id!==sale.id));
+    toast("فاکتور "+sale.id+" با روش "+paymentLabel(method)+" ثبت شد.");
+  };
  const openInvoice=(sale:CafeSale)=>{setDraft({number:Number(sale.id.replace(/\D/g,""))||activeInvoice,title:sale.title||"",items:sale.items.map(item=>({...item,productId:item.productId||item.id,note:item.note||"",addons:item.addons||[]})),orderType:sale.orderType,table:sale.table||(tables[0]?`میز ${tables[0].number||""} · ${tables[0].name}`:""),customer:sale.customer,discount:String(sale.discountType==="percent"&&sale.subtotal?sale.discount/sale.subtotal*100:sale.discount),discountType:sale.discountType||"amount"});setPending(current=>current.filter(item=>item.id!==sale.id));setEditing(true);setCategory("all");};
  const invoiceCard=(sale:CafeSale,paid:boolean)=><article className="cw-pos-invoice-card" key={sale.id} id={"cw-"+sale.id}>
   <div className="cw-pos-invoice-head"><div><span>{sale.title||(sale.orderType==="میز"?sale.table:sale.orderType)||"فاکتور"}</span><b>{sale.id}</b></div><span className={paid?"cw-pos-paid":"cw-pos-waiting"}>{paid?paymentLabel(sale.payment):"در انتظار پرداخت"}</span></div>
@@ -675,7 +762,7 @@ function PosPage({items,addonCatalog,tables,shifts,staffName,storageKey,transact
     <div className="cw-payment-hover cw-pos-direct-pay"><button type="button" className="cw-button cw-button-soft cw-payment-trigger">ثبت و پرداخت مستقیم · کارت‌خوان <ChevronDown size={15}/></button><div className="cw-payment-menu">{paymentOptions.map(option=><button key={option.value} onClick={()=>payDirect(option.value)}>{option.label}<Check size={14}/></button>)}</div></div>
    </div></div>
   </>}
-  {!editing&&<><section className="cw-pos-pending-section"><div className="cw-panel-heading"><div><h2>فاکتورهای در انتظار پرداخت</h2><p>اولویت اول صندوق · برای پرداخت روش پرداخت را انتخاب کنید.</p></div><span className="cw-panel-tag">{number(pending.length)} فاکتور</span></div><div className="cw-pos-pending-list">{pending.length?pending.map(sale=>invoiceCard(sale,false)):<div className="cw-empty cw-empty-compact"><Receipt size={22}/><b>فاکتور در انتظار پرداختی وجود ندارد</b><span>برای شروع، روی «فاکتور جدید» بزنید.</span></div>}</div></section>
+  {!editing&&<><section className={`cw-pos-online-orders ${onlineOrders.length?"has-new":""}`}><div className="cw-pos-online-orders-head"><div><h2>سفارش‌های آنلاین جدید</h2><p>سفارش‌ها ابتدا نیاز به تأیید صندوق‌دار دارند؛ پس از تأیید وارد فاکتورهای پرداخت‌نشده می‌شوند.</p></div><div><span className="cw-panel-tag">{number(onlineOrders.length)} در انتظار تأیید</span> <button type="button" className={`cw-pos-online-sound ${soundEnabled?"enabled":""}`} onClick={enableOrderSound}>{soundEnabled?"صدای اعلان فعال است":"فعال‌سازی صدای اعلان"}</button></div></div>{onlineOrders.length?<div className="cw-pos-online-orders-list">{onlineOrders.map(order=><article className="cw-pos-online-order-card" key={order.id}><header><b>{order.order_number}</b><span>نیازمند تأیید</span></header><div className="cw-pos-online-order-meta"><span>{order.table?`میز ${order.table.table_number}${order.table.name?" · "+order.table.name:""}`:"بدون میز"}</span><span>{new Date(order.created_at).toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit"})}</span></div><div className="cw-pos-online-order-lines">{order.items.map(item=><span key={item.id}><span>{item.product_title} × {number(item.quantity)}</span><b>{money(Number(item.total_price))}</b></span>)}</div>{order.notes&&<small>{order.notes}</small>}<div className="cw-pos-online-order-footer"><strong>{money(Number(order.total_price))}</strong><div className="cw-pos-online-order-actions"><button className="reject" onClick={()=>void rejectOnlineOrder(order)}>رد سفارش</button><button className="accept" onClick={()=>void acceptOnlineOrder(order)}>تأیید و ساخت فاکتور</button></div></div></article>)}</div>:<div className="cw-empty cw-empty-compact"><Bell size={20}/><b>سفارش تأییدنشده‌ای وجود ندارد</b><span>هنگام ثبت سفارش مهمان، اینجا نمایش داده می‌شود.</span></div>}</section><section className="cw-pos-pending-section"><div className="cw-panel-heading"><div><h2>فاکتورهای در انتظار پرداخت</h2><p>اولویت اول صندوق · برای پرداخت روش پرداخت را انتخاب کنید.</p></div><span className="cw-panel-tag">{number(pending.length)} فاکتور</span></div><div className="cw-pos-pending-list">{pending.length?pending.map(sale=>invoiceCard(sale,false)):<div className="cw-empty cw-empty-compact"><Receipt size={22}/><b>فاکتور در انتظار پرداختی وجود ندارد</b><span>برای شروع، روی «فاکتور جدید» بزنید.</span></div>}</div></section>
     
     {!editing&&<div className="cw-pos-tabs"><div className="cw-pos-tab-caption">فاکتورهای در انتظار پرداخت</div><div className="cw-pos-open-tabs">{pending.map(sale=><button key={sale.id} className={selectedPendingId===sale.id?"active":""} onClick={()=>{setSelectedPendingId(sale.id);document.getElementById("cw-"+sale.id)?.scrollIntoView({behavior:"smooth",block:"nearest"});}}>{sale.title||sale.id}</button>)}</div><span className="cw-pos-pending-count">{number(pending.length)}</span><button className="cw-pos-new-tab" onClick={startInvoice}><Plus size={17}/> فاکتور جدید</button></div>}
   <section className="cw-pos-recent-section"><div className="cw-panel-heading"><div><h2>۱۰ فاکتور اخیر</h2><p>آخرین فاکتورهای پرداخت‌شده</p></div><span className="cw-panel-tag">{number(recent.length)} فاکتور</span></div><div className="cw-pos-pending-list">{recent.length?recent.map(sale=>invoiceCard(sale,true)):<div className="cw-empty cw-empty-compact"><Receipt size={22}/><b>هنوز فاکتور ثبت‌شده‌ای وجود ندارد</b></div>}</div></section>
