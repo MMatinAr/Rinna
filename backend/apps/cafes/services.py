@@ -646,8 +646,12 @@ def advance_cafe_order_status(*, order: CafeOrder, new_status: str) -> CafeOrder
 def set_cafe_order_payment(*, order: CafeOrder, paid: bool) -> CafeOrder:
     """Cash payment is recorded by hand; the gateway comes later."""
     order = CafeOrder.objects.select_for_update().get(pk=order.pk)
-    if order.status == CafeOrder.Status.CANCELLED:
-        raise ValidationError("سفارش لغوشده پرداخت نمی‌گیرد.")
+    if order.status in {
+        CafeOrder.Status.PENDING_APPROVAL,
+        CafeOrder.Status.CANCELLED,
+        CafeOrder.Status.REJECTED,
+    }:
+        raise ValidationError("این سفارش هنوز تأیید نشده یا قابل پرداخت نیست.")
     order.payment_status = (
         CafeOrder.PaymentStatus.PAID if paid else CafeOrder.PaymentStatus.UNPAID
     )
