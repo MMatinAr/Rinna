@@ -1,4 +1,5 @@
 import { saveCoffeeAuthSession, type CoffeeAuthSession } from "./coffeeMarketIdentity";
+import { saveBackendAuthSession, type BackendAuthSession } from "./cafeApi";
 
 export type AuthVerificationChallenge = {
   id: string;
@@ -6,6 +7,7 @@ export type AuthVerificationChallenge = {
   returnTo: string;
   destination: "coffee-market" | "cafe-portal" | "roastery";
   coffeeSession?: CoffeeAuthSession;
+  backendAuth?: BackendAuthSession;
   cafePortal?: { slug: string; username: string; role: "owner" | "staff" };
   roasteryUsername?: string;
 };
@@ -69,6 +71,7 @@ export function completeAuthVerification(inputCode: string): { success: boolean;
   if (code !== "1111") return { success: false, reason: "invalid" };
 
   if (challenge.coffeeSession) saveCoffeeAuthSession(challenge.coffeeSession);
+  if (challenge.backendAuth) saveBackendAuthSession(challenge.backendAuth);
   if (challenge.cafePortal) localStorage.setItem(CAFE_ACCESS_KEY, JSON.stringify(challenge.cafePortal));
   if (challenge.destination === "roastery") {
     localStorage.setItem(ROASTERY_ACCESS_KEY, JSON.stringify({
