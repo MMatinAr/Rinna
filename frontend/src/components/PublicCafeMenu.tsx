@@ -39,7 +39,7 @@ function localMenu(slug:string,allowDraft:boolean):PublicMenuPayload|null {
       showUnavailable:asBool(settings.showUnavailable,false),published:Boolean(settings.published),
       orderingEnabled:Boolean(settings.orderingEnabled),qrMode:settings.qrMode||"single",
       requireTableNumber:asBool(settings.requireTableNumber,true)
-    },categories:[...new Set(items.map((item:any)=>item.category).filter(Boolean))].map((name:string,index:number)=>({id:name,name,sortOrder:index})),
+    },categories:Array.from(new Set<string>(items.map((item:any)=>String(item.category||"")).filter((value:string)=>Boolean(value)))).map((name,index)=>({id:name,name,sortOrder:index})),
     items:items.map((item:any)=>({id:String(item.id),name:item.name,category:item.category,description:item.description||"",price:Number(item.price||0),available:Boolean(item.active),imageUrl:item.imageUrl,addons:(item.addons||[]).map((addon:any)=>({id:String(addon.id),name:addon.name,price:Number(addon.price||0)}))}))};
   } catch {return null;}
 }
