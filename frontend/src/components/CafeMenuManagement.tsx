@@ -302,7 +302,7 @@ export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddon
       }
 
       setItems(current=>current.map(item=>backendIds.has(item.id)?{...item,backendId:backendIds.get(item.id),imageRemoved:false,addons:item.addons.map(addon=>addonBackendIds.has(addon.id)?{...addon,backendId:addonBackendIds.get(addon.id)}:addon)}:item));
-      toast(`${number(backendIds.size)} محصول با قیمت، وضعیت انتشار و تصاویر به منوی سرور همگام شد.`);
+      toast(`${number(backendIds.size)} محصول و ${number(addonBackendIds.size)} افزودنی، همراه با قیمت، وضعیت انتشار، تصاویر و اتصال‌های محصول همگام شدند.`);
     } catch (error) {
       toast(error instanceof Error?error.message:"همگام‌سازی منوی آنلاین انجام نشد.");
     } finally {
