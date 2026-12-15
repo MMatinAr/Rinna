@@ -681,7 +681,7 @@ def accept_cafe_order(*, order: CafeOrder) -> CafeInvoice:
         invoice = CafeInvoice.objects.create(
             cafe=order.cafe,
             order=order,
-            invoice_number=f"TEMP-{uuid4().hex}",
+            invoice_number=f"TEMP-{uuid4().hex[:24]}",
             status=CafeInvoice.Status.PENDING_PAYMENT,
             subtotal=order.subtotal,
             total_price=order.total_price,
