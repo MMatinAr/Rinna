@@ -3,14 +3,17 @@ from django.urls import path
 from .views import (
     AddonViewSet,
     CafeEmployeeViewSet,
+    CafeOrderViewSet,
     CafeProductAddonViewSet,
     CafeProductViewSet,
+    CafeRoasteryCartItemViewSet,
+    CafeRoasteryCartViewSet,
+    CafeRoasteryOrderViewSet,
     CafeTableViewSet,
     CafeViewSet,
     ProductCategoryViewSet,
     PublicCafeMenuViewSet,
     PublicCafePartnershipRequestViewSet,
-    CafeOrderViewSet,
     PublicCafeTableMenuView,
     TableCartItemViewSet,
     TableCartViewSet,
@@ -126,6 +129,38 @@ urlpatterns = [
         "<str:cafe_slug>/orders/<int:pk>/payment/",
         CafeOrderViewSet.as_view({"post": "payment"}),
         name="cafe-order-payment",
+    ),
+    path(
+        "<str:cafe_slug>/roastery-cart/",
+        CafeRoasteryCartViewSet.as_view({"get": "list"}),
+        name="cafe-roastery-cart-list",
+    ),
+    path(
+        "<str:cafe_slug>/roastery-cart/items/",
+        CafeRoasteryCartViewSet.as_view({"post": "add_item"}),
+        name="cafe-roastery-cart-item-add",
+    ),
+    path(
+        "<str:cafe_slug>/roastery-cart/items/<int:pk>/",
+        CafeRoasteryCartItemViewSet.as_view(
+            {"patch": "partial_update", "delete": "destroy"}
+        ),
+        name="cafe-roastery-cart-item-detail",
+    ),
+    path(
+        "<str:cafe_slug>/roastery-orders/",
+        CafeRoasteryOrderViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-roastery-order-list",
+    ),
+    path(
+        "<str:cafe_slug>/roastery-orders/<int:pk>/",
+        CafeRoasteryOrderViewSet.as_view({"get": "retrieve"}),
+        name="cafe-roastery-order-detail",
+    ),
+    path(
+        "<str:cafe_slug>/roastery-orders/<int:pk>/cancel/",
+        CafeRoasteryOrderViewSet.as_view({"post": "cancel"}),
+        name="cafe-roastery-order-cancel",
     ),
     path(
         "<str:cafe_slug>/menu/",

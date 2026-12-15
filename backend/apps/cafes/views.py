@@ -7,6 +7,25 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
 from apps.roasteries.api_errors import run_service
+from apps.roasteries.models import (
+    RoasteryCart,
+    RoasteryCartItem,
+    RoasteryPurchaseOrder,
+)
+from apps.roasteries.serializers import (
+    CafeRoasteryOrderCreateSerializer,
+    CartItemCreateSerializer,
+    CartItemUpdateSerializer,
+    RoasteryCartItemSerializer,
+    RoasteryCartSerializer,
+    RoasteryPurchaseOrderSerializer,
+)
+from apps.roasteries.services import (
+    add_to_cart as add_to_roastery_cart,
+    cancel_buyer_order as cancel_roastery_buyer_order,
+    place_order as place_roastery_order,
+    set_cart_item_quantity as set_roastery_cart_item_quantity,
+)
 
 from .models import (
     Addon,
@@ -481,3 +500,99 @@ class CafeOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             paid=serializer.validated_data["paid"],
         )
         return Response(self.get_serializer(order).data)
+
+
+class CafeRoasteryCartViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Active roastery carts for a cafe; all staff can read, only managers modify."""
+
+    serializer_class = RoasteryCartSerializer
+
+    def get_queryset(self):
+        return (
+            RoasteryCart.objects.filter(
+                cafe=self.membership.cafe, status=RoasteryCart.Status.ACTIVE
+            )
+            .select_related("roastery")
+            .prefetch_related("items__roastery_product_variant__roastery_product")
+            .order_by("-created_at")
+        )
+
+    @action(detail=False, methods=["post"], url_path="items")
+    def add_item(self, request, *args, **kwargs):
+        serializer = CartItemCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        cart = run_service(
+            add_to_roastery_cart,
+            user=request.user,
+            cafe=self.membership.cafe,
+            **serializer.validated_data,
+        )
+        return Response(
+            RoasteryCartSerializer(cart).data, status=status.HTTP_201_CREATED
+        )
+
+
+class CafeRoasteryCartItemViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Update or remove items inside a cafe's active roastery cart."""
+
+    serializer_class = RoasteryCartItemSerializer
+
+    def get_queryset(self):
+        return RoasteryCartItem.objects.filter(
+            cart__cafe=self.membership.cafe,
+            cart__status=RoasteryCart.Status.ACTIVE,
+        ).select_related("cart__roastery", "roastery_product_variant")
+
+    def partial_update(self, request, *args, **kwargs):
+        item = self.get_object()
+        serializer = CartItemUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        run_service(
+            set_roastery_cart_item_quantity,
+            item=item,
+            **serializer.validated_data,
+        )
+        return Response(RoasteryCartSerializer(item.cart).data)
+
+    def destroy(self, request, *args, **kwargs):
+        item = self.get_object()
+        item.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CafeRoasteryOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Roastery purchase orders placed by a cafe."""
+
+    serializer_class = RoasteryPurchaseOrderSerializer
+
+    def get_queryset(self):
+        return (
+            RoasteryPurchaseOrder.objects.filter(cafe=self.membership.cafe)
+            .select_related("roastery")
+            .prefetch_related("items")
+        )
+
+    def get_serializer_class(self):
+        if self.action == "create":
+            return CafeRoasteryOrderCreateSerializer
+        return RoasteryPurchaseOrderSerializer
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        order = run_service(
+            place_roastery_order,
+            user=request.user,
+            **serializer.validated_data,
+        )
+        return Response(
+            RoasteryPurchaseOrderSerializer(order).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, *args, **kwargs):
+        order = run_service(
+            cancel_roastery_buyer_order, order=self.get_object()
+        )
+        return Response(RoasteryPurchaseOrderSerializer(order).data)

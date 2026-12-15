@@ -17,6 +17,17 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework.throttling import ScopedRateThrottle
 
+from apps.accounts.models import Customer
+from apps.roasteries.models import (
+    Roastery,
+    RoasteryCart,
+    RoasteryProduct,
+    RoasteryProductVariant,
+    RoasteryPurchaseOrder,
+    RoasteryShippingMethod,
+)
+from apps.roasteries.services import ensure_owner_membership
+
 from .models import (
     Addon,
     Cafe,
@@ -2009,3 +2020,349 @@ class CartOrderTests(CafeApiTestCase):
             format="json",
         )
         return CafeOrder.objects.get(order_number=response.data["order_number"])
+
+
+class CafeRoasteryBuyerTests(CafeApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.cafe.mobile_phone = "09123456789"
+        self.cafe.province = "تهران"
+        self.cafe.city = "تهران"
+        self.cafe.address_text = "خیابان ولیعصر، پلاک ۱۰"
+        self.cafe.save()
+
+        self.roastery_owner = User.objects.create_user(
+            username="roastery_owner_for_cafe", password="Owner-pass-2026"
+        )
+        self.roastery = Roastery.objects.create(
+            owner=self.roastery_owner,
+            name="رستری بهار",
+            slug="bahar-roastery",
+            status=Roastery.Status.ACTIVE,
+        )
+        ensure_owner_membership(self.roastery)
+        self.product = RoasteryProduct.objects.create(
+            roastery=self.roastery,
+            name="قهوه کلمبیا",
+            publication_status=RoasteryProduct.PublicationStatus.PUBLISHED,
+        )
+        self.variant = RoasteryProductVariant.objects.create(
+            roastery_product=self.product,
+            quantity=1000,
+            unit=RoasteryProductVariant.Unit.GRAM,
+            price=Decimal("1200000.00"),
+            stock_quantity=10,
+        )
+        self.shipping_method = RoasteryShippingMethod.objects.create(
+            roastery=self.roastery,
+            name="پیک اختصاصی",
+            method_type=RoasteryShippingMethod.MethodType.COURIER,
+            shipping_cost=Decimal("50000.00"),
+        )
+
+    def add_cart_item(self, quantity=2, cafe=None):
+        return self.client.post(
+            self.url("cafe-roastery-cart-item-add", cafe=cafe),
+            {
+                "roastery_product_variant": self.variant.id,
+                "quantity": quantity,
+            },
+            format="json",
+        )
+
+    def test_manager_can_manage_cart_items_and_staff_can_only_read(self):
+        self.authenticate(self.manager)
+        added = self.add_cart_item(quantity=2)
+        self.assertEqual(added.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(added.data["cafe"], self.cafe.id)
+        item_id = added.data["items"][0]["id"]
+
+        self.authenticate(self.staff)
+        listed = self.client.get(self.url("cafe-roastery-cart-list"))
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(listed.data["results"]), 1)
+        self.assertEqual(listed.data["results"][0]["cafe"], self.cafe.id)
+
+        self.assertEqual(
+            self.add_cart_item(quantity=1).status_code, status.HTTP_403_FORBIDDEN
+        )
+        self.assertEqual(
+            self.client.patch(
+                self.url("cafe-roastery-cart-item-detail", pk=item_id),
+                {"quantity": 3},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.delete(
+                self.url("cafe-roastery-cart-item-detail", pk=item_id)
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.authenticate(self.manager)
+        patched = self.client.patch(
+            self.url("cafe-roastery-cart-item-detail", pk=item_id),
+            {"quantity": 3},
+            format="json",
+        )
+        self.assertEqual(patched.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(patched.data["subtotal"]), Decimal("3600000.00"))
+
+        deleted = self.client.delete(
+            self.url("cafe-roastery-cart-item-detail", pk=item_id)
+        )
+        self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_place_order_uses_cafe_profile_defaults_and_deducts_stock(self):
+        self.authenticate(self.manager)
+        cart_id = self.add_cart_item(quantity=2).data["id"]
+
+        response = self.client.post(
+            self.url("cafe-roastery-order-list"),
+            {"cart": cart_id, "shipping_method": self.shipping_method.id},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["cafe"], self.cafe.id)
+        self.assertIsNone(response.data["customer"])
+        self.assertEqual(response.data["recipient_name"], self.cafe.name)
+        self.assertEqual(response.data["recipient_phone"], "09123456789")
+        self.assertEqual(response.data["province"], "تهران")
+        self.assertEqual(response.data["city"], "تهران")
+        self.assertEqual(response.data["delivery_address"], "خیابان ولیعصر، پلاک ۱۰")
+        self.assertEqual(Decimal(response.data["total_price"]), Decimal("2450000.00"))
+
+        self.variant.refresh_from_db()
+        self.assertEqual(self.variant.stock_quantity, 8)
+        self.assertEqual(
+            RoasteryCart.objects.get(pk=cart_id).status,
+            RoasteryCart.Status.CONVERTED,
+        )
+
+    def test_place_order_allows_per_order_delivery_overrides(self):
+        self.authenticate(self.manager)
+        cart_id = self.add_cart_item(quantity=1).data["id"]
+
+        response = self.client.post(
+            self.url("cafe-roastery-order-list"),
+            {
+                "cart": cart_id,
+                "shipping_method": self.shipping_method.id,
+                "recipient_name": "انبار مرکزی",
+                "recipient_phone": "09120001122",
+                "province": "البرز",
+                "city": "کرج",
+                "postal_code": "3149712345",
+                "delivery_address": "بلوار طالقانی، پلاک ۵",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["recipient_name"], "انبار مرکزی")
+        self.assertEqual(response.data["recipient_phone"], "09120001122")
+        self.assertEqual(response.data["province"], "البرز")
+        self.assertEqual(response.data["city"], "کرج")
+        self.assertEqual(response.data["postal_code"], "3149712345")
+        self.assertEqual(response.data["delivery_address"], "بلوار طالقانی، پلاک ۵")
+
+    def test_place_order_rejects_missing_delivery_fields_when_profile_is_blank(self):
+        self.cafe.mobile_phone = ""
+        self.cafe.province = ""
+        self.cafe.city = ""
+        self.cafe.address_text = ""
+        self.cafe.save()
+
+        self.authenticate(self.manager)
+        cart_id = self.add_cart_item(quantity=1).data["id"]
+
+        response = self.client.post(
+            self.url("cafe-roastery-order-list"),
+            {"cart": cart_id, "shipping_method": self.shipping_method.id},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        for field in ("recipient_phone", "province", "city", "delivery_address"):
+            self.assertIn(field, response.data)
+
+    def test_staff_can_read_orders_but_only_manager_can_place_or_cancel(self):
+        self.authenticate(self.manager)
+        cart_id = self.add_cart_item(quantity=2).data["id"]
+        created = self.client.post(
+            self.url("cafe-roastery-order-list"),
+            {"cart": cart_id, "shipping_method": self.shipping_method.id},
+            format="json",
+        )
+        order_id = created.data["id"]
+
+        self.authenticate(self.staff)
+        self.assertEqual(
+            self.client.get(self.url("cafe-roastery-order-list")).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-roastery-order-detail", pk=order_id)
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-roastery-order-list"),
+                {"cart": cart_id, "shipping_method": self.shipping_method.id},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-roastery-order-cancel", pk=order_id)
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.authenticate(self.manager)
+        cancelled = self.client.post(
+            self.url("cafe-roastery-order-cancel", pk=order_id)
+        )
+        self.assertEqual(cancelled.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            cancelled.data["order_status"],
+            RoasteryPurchaseOrder.Status.CANCELLED,
+        )
+        self.variant.refresh_from_db()
+        self.assertEqual(self.variant.stock_quantity, 10)
+
+    def test_isolation_from_personal_market_other_cafes_and_outsiders(self):
+        # Anonymous and outsider access checks
+        self.assertEqual(
+            self.client.get(self.url("cafe-roastery-cart-list")).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.authenticate(self.outsider)
+        self.assertEqual(
+            self.client.get(self.url("cafe-roastery-cart-list")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Create a cafe cart and order as self.manager
+        self.authenticate(self.manager)
+        cart_resp = self.add_cart_item(quantity=1)
+        cart_id = cart_resp.data["id"]
+        item_id = cart_resp.data["items"][0]["id"]
+
+        # Personal /market/cart/ must not include the cafe's cart
+        personal_carts = self.client.get(reverse("market-cart-list"))
+        self.assertEqual(personal_carts.status_code, status.HTTP_200_OK)
+        self.assertEqual(personal_carts.data["results"], [])
+
+        # Another cafe managed by the same user cannot see or touch self.cafe's cart
+        other_cafe = Cafe.objects.create(
+            name="کافه دوم", slug="second-cafe", city="تهران"
+        )
+        CafeEmployee.objects.create(
+            cafe=other_cafe, user=self.manager, role=CafeEmployee.Role.MANAGER
+        )
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-roastery-cart-list", cafe=other_cafe)
+            ).data["results"],
+            [],
+        )
+        self.assertEqual(
+            self.client.patch(
+                self.url("cafe-roastery-cart-item-detail", cafe=other_cafe, pk=item_id),
+                {"quantity": 2},
+                format="json",
+            ).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+        order_id = self.client.post(
+            self.url("cafe-roastery-order-list"),
+            {"cart": cart_id, "shipping_method": self.shipping_method.id},
+            format="json",
+        ).data["id"]
+
+        # Personal /market/orders/ and other cafe must not see the order
+        self.assertEqual(
+            self.client.get(reverse("market-order-list")).data["results"], []
+        )
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-roastery-order-detail", cafe=other_cafe, pk=order_id)
+            ).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+        # Roastery workspace sees the cafe order cleanly
+        self.authenticate(self.roastery_owner)
+        roastery_orders = self.client.get(reverse("roastery-order-list"))
+        self.assertEqual(roastery_orders.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(roastery_orders.data["results"]), 1)
+        self.assertEqual(roastery_orders.data["results"][0]["cafe"], self.cafe.id)
+        self.assertIsNone(roastery_orders.data["results"][0]["customer"])
+
+    def test_database_constraints_enforce_buyer_xor_and_active_cafe_cart_uniqueness(self):
+        customer = Customer.objects.create(user=self.manager)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                RoasteryCart.objects.create(
+                    roastery=self.roastery,
+                    customer=customer,
+                    cafe=self.cafe,
+                    created_by_user=self.manager,
+                )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                RoasteryCart.objects.create(
+                    roastery=self.roastery,
+                    customer=None,
+                    cafe=None,
+                    created_by_user=self.manager,
+                )
+
+        RoasteryCart.objects.create(
+            roastery=self.roastery,
+            cafe=self.cafe,
+            created_by_user=self.manager,
+        )
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                RoasteryCart.objects.create(
+                    roastery=self.roastery,
+                    cafe=self.cafe,
+                    created_by_user=self.manager,
+                )
+
+        order_fields = dict(
+            roastery=self.roastery,
+            created_by_user=self.manager,
+            order_number="RST-XOR-1",
+            recipient_name="گیرنده",
+            recipient_phone="09123456789",
+            province="تهران",
+            city="تهران",
+            delivery_address="نشانی",
+            shipping_method_name="پیک",
+            shipping_cost=Decimal("0.00"),
+            subtotal=Decimal("1000.00"),
+            total_price=Decimal("1000.00"),
+        )
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                RoasteryPurchaseOrder.objects.create(
+                    customer=customer, cafe=self.cafe, **order_fields
+                )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                RoasteryPurchaseOrder.objects.create(
+                    customer=None, cafe=None, **{**order_fields, "order_number": "RST-XOR-2"}
+                )

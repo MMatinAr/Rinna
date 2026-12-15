@@ -402,6 +402,7 @@ class RoasteryCartSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "roastery",
+            "cafe",
             "status",
             "items",
             "subtotal",
@@ -459,6 +460,7 @@ class RoasteryPurchaseOrderSerializer(serializers.ModelSerializer):
             "order_number",
             "roastery",
             "customer",
+            "cafe",
             "order_status",
             "payment_status",
             "payment_method",
@@ -522,6 +524,97 @@ class RoasteryOrderCreateSerializer(serializers.Serializer):
         if value and not POSTAL_CODE_RE.fullmatch(value):
             raise serializers.ValidationError("کد پستی باید ۱۰ رقم باشد.")
         return value
+
+
+class CafeRoasteryOrderCreateSerializer(serializers.Serializer):
+    """Checkout for a cafe buying from a roastery; defaults come from the cafe profile."""
+
+    cart = serializers.IntegerField()
+    shipping_method = serializers.IntegerField()
+    recipient_name = serializers.CharField(
+        max_length=180, required=False, allow_blank=True, default=""
+    )
+    recipient_phone = serializers.CharField(
+        max_length=32, required=False, allow_blank=True, default=""
+    )
+    province = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    city = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    postal_code = serializers.CharField(
+        max_length=20, required=False, allow_blank=True, default=""
+    )
+    delivery_address = serializers.CharField(
+        required=False, allow_blank=True, default=""
+    )
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+    payment_method = serializers.CharField(
+        max_length=40, required=False, allow_blank=True, default=""
+    )
+
+    def validate_cart(self, value):
+        cart = RoasteryCart.objects.filter(
+            pk=value,
+            cafe=self.context["cafe"],
+            status=RoasteryCart.Status.ACTIVE,
+        ).first()
+        if cart is None:
+            raise serializers.ValidationError("سبد خرید فعالی با این شناسه یافت نشد.")
+        return cart
+
+    def validate_shipping_method(self, value):
+        method = RoasteryShippingMethod.objects.filter(pk=value).first()
+        if method is None:
+            raise serializers.ValidationError("روش ارسال انتخاب‌شده معتبر نیست.")
+        return method
+
+    def validate_postal_code(self, value):
+        value = re.sub(r"[\s\-]", "", normalize_digits(value))
+        if value and not POSTAL_CODE_RE.fullmatch(value):
+            raise serializers.ValidationError("کد پستی باید ۱۰ رقم باشد.")
+        return value
+
+    def validate(self, attrs):
+        cafe = self.context["cafe"]
+        recipient_name = (attrs.get("recipient_name") or "").strip() or cafe.name.strip()
+        recipient_phone = (
+            attrs.get("recipient_phone") or ""
+        ).strip() or cafe.mobile_phone.strip()
+        province = (attrs.get("province") or "").strip() or cafe.province.strip()
+        city = (attrs.get("city") or "").strip() or cafe.city.strip()
+        delivery_address = (
+            attrs.get("delivery_address") or ""
+        ).strip() or cafe.address_text.strip()
+
+        errors = {}
+        if not recipient_name:
+            errors["recipient_name"] = "نام گیرنده را وارد کنید."
+        if not recipient_phone:
+            errors["recipient_phone"] = "شماره تماس گیرنده را وارد کنید."
+        else:
+            try:
+                recipient_phone = normalize_iran_mobile(recipient_phone)
+            except serializers.ValidationError as exc:
+                errors["recipient_phone"] = exc.detail[0]
+        if not province:
+            errors["province"] = "استان تحویل را وارد کنید یا در پروفایل کافه ثبت کنید."
+        if not city:
+            errors["city"] = "شهر تحویل را وارد کنید یا در پروفایل کافه ثبت کنید."
+        if not delivery_address:
+            errors["delivery_address"] = (
+                "نشانی تحویل را وارد کنید یا در پروفایل کافه ثبت کنید."
+            )
+        if errors:
+            raise serializers.ValidationError(errors)
+
+        attrs["recipient_name"] = recipient_name
+        attrs["recipient_phone"] = recipient_phone
+        attrs["province"] = province
+        attrs["city"] = city
+        attrs["delivery_address"] = delivery_address
+        return attrs
 
 
 class RoasteryOrderStatusSerializer(serializers.Serializer):

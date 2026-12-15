@@ -40,7 +40,7 @@
 4. فاز کافه ۲: منوی کافه — دسته‌بندی، محصول با چهار وضعیت (`draft/published/unavailable/archived`)، افزودنی با دو وضعیت، جدول اتصال محصول-افزودنی، و منوی عمومی مشتری بدون ورود (`GET /cafe/<slug>/menu/`).
 5. فاز کافه ۳: QR هر میز و چرخش توکن، منوی مهمان با اسکن QR، سبد سروری مهمان با افزودنی‌ها، ثبت و پیگیری سفارش مهمان، و مدیریت وضعیت و پرداخت نقدی سفارش از سوی مدیر کافه.
 
-آمار سلامت در آخرین اجرا: `manage.py check` بدون خطا، `makemigrations --check --dry-run` بدون تغییر، کل تست‌ها ۳۱۹ تست سبز. مایگریشن‌های اعمال‌شده: `accounts/0001..0004`، `leads` و `marketplace` اولیه، `roasteries/0001..0004` و `0012`، `cafes/0001..0004` (و `token_blacklist`).
+آمار سلامت در آخرین اجرا: `manage.py check` بدون خطا، `makemigrations --check --dry-run` بدون تغییر، کل تست‌ها ۳۲۶ تست سبز. مایگریشن‌های اعمال‌شده: `accounts/0001..0004`، `leads` و `marketplace` اولیه، `roasteries/0001..0004`، `0012` و `0013`، `cafes/0001..0004` (و `token_blacklist`).
 
 فازهای باقی‌مانده در بخش ۱۰ آمده است.
 
@@ -255,6 +255,10 @@ docs/                مستندهای پروژه
 | `GET /cafe/<slug>/tables/<id>/qr/` و `POST .../qr-rotate/` | عضو (چرخش توکن: مدیر) |
 | `GET /cafe/<slug>/orders/` و `<id>/` | عضو (فیلتر `?status=` با اعتبارسنجی) |
 | `POST /cafe/<slug>/orders/<id>/status/` و `.../payment/` | مدیر کافه |
+| `GET /cafe/<slug>/roastery-cart/` | عضو (سبدهای فعال خرید کافه از رستری‌ها) |
+| `POST /cafe/<slug>/roastery-cart/items/` و `PATCH/DELETE .../<id>/` | مدیر کافه |
+| `GET /cafe/<slug>/roastery-orders/` و `<id>/` | عضو |
+| `POST /cafe/<slug>/roastery-orders/` و `.../<id>/cancel/` | مدیر کافه (نشانی پیش‌فرض از پروفایل کافه با امکان بازنویسی) |
 | CRUD `/cafe/<slug>/menu/categories/` | عضو (نوشتن: مدیر) |
 | CRUD `/cafe/<slug>/menu/products/` | عضو (نوشتن: مدیر) — حذف = بایگانی؛ سریالایزر `addons` و `category_name` خواندنی دارد |
 | CRUD `/cafe/<slug>/menu/addons/` | عضو (نوشتن: مدیر) — حذف = غیرفعال |

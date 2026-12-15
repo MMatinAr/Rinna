@@ -336,7 +336,7 @@ class RoasteryPartnershipRequest(models.Model):
 
 
 class RoasteryCart(models.Model):
-    """One active cart per roastery and buyer; the cafe buyer is added with the cafe section."""
+    """One active cart per roastery and buyer (personal customer or cafe)."""
 
     class Status(models.TextChoices):
         ACTIVE = "active", "فعال"
@@ -347,7 +347,18 @@ class RoasteryCart(models.Model):
         Roastery, on_delete=models.PROTECT, related_name="carts"
     )
     customer = models.ForeignKey(
-        Customer, on_delete=models.PROTECT, related_name="roastery_carts"
+        Customer,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="roastery_carts",
+    )
+    cafe = models.ForeignKey(
+        "cafes.Cafe",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="roastery_carts",
     )
     created_by_user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -364,13 +375,26 @@ class RoasteryCart(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["roastery", "customer"],
-                condition=models.Q(status="active"),
+                condition=models.Q(status="active", customer__isnull=False),
                 name="uq_active_cart_per_roastery_customer",
+            ),
+            models.UniqueConstraint(
+                fields=["roastery", "cafe"],
+                condition=models.Q(status="active", cafe__isnull=False),
+                name="uq_active_cart_roastery_cafe",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(customer__isnull=False, cafe__isnull=True)
+                    | models.Q(customer__isnull=True, cafe__isnull=False)
+                ),
+                name="chk_rcart_buyer_xor",
             ),
         ]
 
     def __str__(self) -> str:
-        return f"سبد {self.roastery} — {self.customer}"
+        buyer = self.cafe or self.customer
+        return f"سبد {self.roastery} — {buyer}"
 
 
 class RoasteryCartItem(models.Model):
@@ -419,7 +443,18 @@ class RoasteryPurchaseOrder(models.Model):
         Roastery, on_delete=models.PROTECT, related_name="purchase_orders"
     )
     customer = models.ForeignKey(
-        Customer, on_delete=models.PROTECT, related_name="roastery_purchase_orders"
+        Customer,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="roastery_purchase_orders",
+    )
+    cafe = models.ForeignKey(
+        "cafes.Cafe",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="roastery_purchase_orders",
     )
     created_by_user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -473,6 +508,13 @@ class RoasteryPurchaseOrder(models.Model):
                     & models.Q(total_price__gte=0)
                 ),
                 name="chk_roastery_order_amounts_nonnegative",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(customer__isnull=False, cafe__isnull=True)
+                    | models.Q(customer__isnull=True, cafe__isnull=False)
+                ),
+                name="chk_rorder_buyer_xor",
             ),
         ]
 

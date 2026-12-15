@@ -198,14 +198,17 @@ def _ensure_stock(variant: RoasteryProductVariant, quantity: int) -> None:
 
 
 def add_to_cart(
-    *, user, roastery_product_variant: RoasteryProductVariant, quantity: int
+    *, user, roastery_product_variant: RoasteryProductVariant, quantity: int, cafe=None
 ) -> RoasteryCart:
     variant = roastery_product_variant
+    buyer_lookup = (
+        {"cafe": cafe} if cafe is not None else {"customer": get_customer_profile(user)}
+    )
     cart, _ = RoasteryCart.objects.get_or_create(
         roastery=variant.roastery_product.roastery,
-        customer=get_customer_profile(user),
         status=RoasteryCart.Status.ACTIVE,
         defaults={"created_by_user": user},
+        **buyer_lookup,
     )
     item = cart.items.filter(roastery_product_variant=variant).first()
     if item is None:
@@ -285,6 +288,7 @@ def place_order(
     order = RoasteryPurchaseOrder.objects.create(
         roastery=cart.roastery,
         customer=cart.customer,
+        cafe=cart.cafe,
         created_by_user=user,
         shipping_method=method,
         shipping_method_name=method.name,
