@@ -11,6 +11,8 @@ from .views import (
     CafeRoasteryOrderViewSet,
     CafeTableViewSet,
     CafeViewSet,
+    CafeDigitalMenuSettingsViewSet,
+    PublicCafeOrderViewSet,
     ProductCategoryViewSet,
     PublicCafeMenuViewSet,
     PublicCafePartnershipRequestViewSet,
@@ -109,6 +111,18 @@ urlpatterns = [
         "<str:cafe_slug>/tables/<int:pk>/qr-rotate/",
         CafeTableViewSet.as_view({"post": "qr_rotate"}),
         name="cafe-table-qr-rotate",
+    ),
+    path(
+        "<str:cafe_slug>/digital-menu/settings/",
+        CafeDigitalMenuSettingsViewSet.as_view(
+            {"get": "retrieve", "patch": "partial_update"}
+        ),
+        name="cafe-digital-menu-settings",
+    ),
+    path(
+        "<str:cafe_slug>/public-orders/",
+        PublicCafeOrderViewSet.as_view({"post": "create"}),
+        name="cafe-public-order-create",
     ),
     path(
         "<str:cafe_slug>/orders/",
