@@ -12,6 +12,7 @@ from .views import (
     CafeTableViewSet,
     CafeViewSet,
     CafeDigitalMenuSettingsViewSet,
+    CafeDigitalMenuPreviewViewSet,
     PublicCafeOrderViewSet,
     ProductCategoryViewSet,
     PublicCafeMenuViewSet,
@@ -118,6 +119,11 @@ urlpatterns = [
             {"get": "retrieve", "patch": "partial_update"}
         ),
         name="cafe-digital-menu-settings",
+    ),
+    path(
+        "<str:cafe_slug>/digital-menu/preview/",
+        CafeDigitalMenuPreviewViewSet.as_view({"get": "retrieve"}),
+        name="cafe-digital-menu-preview",
     ),
     path(
         "<str:cafe_slug>/public-orders/",
