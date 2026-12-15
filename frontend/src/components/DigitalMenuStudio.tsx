@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { cafeApiFetch } from "../services/cafeApi";
 import { Check, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, Download, Eye, Palette, Settings, Sparkles, Utensils } from "lucide-react";
 
 type SettingsState = {
@@ -15,9 +16,6 @@ type SettingsState = {
   requireTableNumber: boolean;
 };
 type RemoteTable = { id:number; name:string; table_number:string; qr_url:string; is_active:boolean };
-const API_BASE_RAW=import.meta.env.VITE_API_BASE_URL||"";
-const API_BASE_NO_TRAILING=API_BASE_RAW.endsWith("/")?API_BASE_RAW.slice(0,-1):API_BASE_RAW;
-const API_BASE=API_BASE_NO_TRAILING.endsWith("/api/v1")?API_BASE_NO_TRAILING.slice(0,-7):API_BASE_NO_TRAILING;
 type Option = { label: string; value: string };
 const qrColorLuminance = (hex:string) => {
   if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return 1;
@@ -69,7 +67,7 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
     let active = true;
     const loadServerSettings = async () => {
       try {
-        const response = await fetch(`${API_BASE}/cafe/${encodeURIComponent(cafeSlug)}/digital-menu/settings/`, { credentials:"include", headers:{Accept:"application/json"} });
+        const response = await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/digital-menu/settings/`, { credentials:"include", headers:{Accept:"application/json"} });
         if (!response.ok) return;
         const data = await response.json();
         if (!active) return;
@@ -97,7 +95,7 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
     let active = true;
     const loadTables = async () => {
       try {
-        const response = await fetch(`${API_BASE}/cafe/${encodeURIComponent(cafeSlug)}/tables/`, { credentials:"include", headers:{Accept:"application/json"} });
+        const response = await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/tables/`, { credentials:"include", headers:{Accept:"application/json"} });
         if (!response.ok) throw new Error("TABLES_UNAVAILABLE");
         const data = await response.json();
         const rows = (Array.isArray(data) ? data : data.results || []) as RemoteTable[];
@@ -115,7 +113,7 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
     const loadQrImages = async () => {
       const pairs = await Promise.all(remoteTables.map(async table => {
         try {
-          const response = await fetch(`${API_BASE}/cafe/${encodeURIComponent(cafeSlug)}/tables/${table.id}/qr/`, { credentials:"include" });
+          const response = await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/tables/${table.id}/qr/`, { credentials:"include" });
           if (!response.ok) return null;
           const blob = await response.blob();
           const objectUrl = URL.createObjectURL(blob);
