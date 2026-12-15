@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, Download, Eye, Palette, QrCode, Settings, Sparkles, Utensils } from "lucide-react";
-import type { CSSProperties } from "react";
+import { Check, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, Download, Eye, Palette, Settings, Sparkles, Utensils } from "lucide-react";
 
 type SettingsState = {
   theme: "minimal" | "classic" | "modern" | "editorial";
@@ -111,7 +110,7 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
       </div>
       <div className="cw-panel cw-digital-publish-panel">
         <div className="cw-digital-qr-frame"><img src={qrUrl} alt="QR code for cafe digital menu"/></div>
-        <h2>QR عمومی منو</h2><p>این کد به منوی عمومی کافه می‌رود؛ رنگ آن مستقل از قالب منو است.</p>
+        <h2>QR عمومی منو</h2><p>{cafeName} · این کد به منوی عمومی کافه می‌رود؛ رنگ آن مستقل از قالب منو است.</p>
         <div className="cw-digital-link-box" dir="ltr"><span>{publicUrl}</span><button className="cw-icon-button" onClick={() => copyLink(publicUrl)} aria-label="کپی لینک"><ClipboardList size={16}/></button></div>
         <div className="cw-inline-actions"><a className="cw-button cw-button-soft" href={qrUrl} target="_blank" rel="noreferrer" download="rinna-menu-qr.png"><Download size={15}/> دریافت PNG</a><button className="cw-button cw-button-soft" onClick={() => setShowQrSettings(true)}><Palette size={15}/> رنگ QR</button></div>
         <div className="cw-digital-preview-link"><div><b>پیش‌نمایش منو</b><small>در تب جداگانه؛ حتی قبل از انتشار عمومی</small></div><button className="cw-text-button" onClick={() => window.open(previewUrl,"_blank","noopener,noreferrer")}>باز کردن پیش‌نمایش <ChevronLeft size={15}/></button></div>
