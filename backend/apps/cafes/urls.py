@@ -140,6 +140,16 @@ urlpatterns = [
         name="cafe-order-status",
     ),
     path(
+        "<str:cafe_slug>/orders/<int:pk>/accept/",
+        CafeOrderViewSet.as_view({"post": "accept"}),
+        name="cafe-order-accept",
+    ),
+    path(
+        "<str:cafe_slug>/orders/<int:pk>/reject/",
+        CafeOrderViewSet.as_view({"post": "reject"}),
+        name="cafe-order-reject",
+    ),
+    path(
         "<str:cafe_slug>/orders/<int:pk>/payment/",
         CafeOrderViewSet.as_view({"post": "payment"}),
         name="cafe-order-payment",
