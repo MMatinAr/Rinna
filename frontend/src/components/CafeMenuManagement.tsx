@@ -208,7 +208,7 @@ export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddon
   const incompleteCount = items.filter(item => !item.ingredients.length || item.recipeNeedsReview).length;
 
   const openNewItem = () => setEditorItem({ id: "custom-" + Date.now(), name: "", category: category === "all" ? "اسپرسو بار" : category, price: 0, cost: 0, description: "", active: false, ingredients: [], addons: [], source: "custom", profitMultiplier: 2.8, unit: "عدد" });
-  const syncProductsToBackend = async (products: CafeMenuItem[]) => {
+  const syncProductsToBackend = async (products: CafeMenuItem[], addonCatalog: CafeAddon[] = addons) => {
     if (!cafeSlug || !getBackendAuthSession()) {
       toast("برای همگام‌سازی منو، ابتدا با حساب متصل به بک‌اند وارد شوید.");
       return;
@@ -238,7 +238,7 @@ export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddon
       const addonsPayload = await addonsResponse.json();
       const remoteAddons = (Array.isArray(addonsPayload) ? addonsPayload : addonsPayload.results || []) as {id:number;name:string;price:string|number;status:string}[];
       const addonBackendIds = new Map<string,number>();
-      for (const addon of addons) {
+      for (const addon of addonCatalog) {
         const existing = remoteAddons.find(remote => remote.id === addon.backendId || remote.name === addon.name);
         const payload = { name:addon.name.trim(), description:"", price:String(Math.max(0,addon.price)), status:addon.active===false?"inactive":"active" };
         const endpoint = existing
@@ -331,9 +331,12 @@ export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddon
   const saveAddon = (_reviewed = true, recipeMultiplier = editorAddon?.profitMultiplier ?? 2.8) => {
     if (!editorAddon?.name.trim()) return;
     const ingredients = onRecipeSave(editorAddon.ingredients);
-    setAddons(current => current.some(item => item.id === editorAddon.id) ? current.map(item => item.id === editorAddon.id ? { ...editorAddon, name: editorAddon.name.trim(), ingredients, profitMultiplier: recipeMultiplier } : item) : [{ ...editorAddon, name: editorAddon.name.trim(), ingredients, profitMultiplier: recipeMultiplier }, ...current]);
+    const updatedAddon={...editorAddon,name:editorAddon.name.trim(),ingredients,profitMultiplier:recipeMultiplier};
+    const nextAddons=addons.some(item=>item.id===updatedAddon.id)?addons.map(item=>item.id===updatedAddon.id?updatedAddon:item):[updatedAddon,...addons];
+    setAddons(nextAddons);
     setEditorAddon(null);
-    toast("افزودنی و رسپی آن ذخیره شدند.");
+    if(getBackendAuthSession())void syncProductsToBackend(items,nextAddons);
+    else toast("افزودنی و رسپی در همین مرورگر ذخیره شدند؛ برای انتشار آنلاین باید با حساب بک‌اند همگام شوند.");
   };
   const addAddon = () => setEditorAddon({ id: "addon-" + Date.now(), name: "", price: 0, ingredients: [], active: false, profitMultiplier: 2.8, unit: "عدد" });
   const addTemplates = (categoryName?: string) => {
