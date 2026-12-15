@@ -220,7 +220,7 @@ def public_menu(cafe: Cafe) -> dict:
 
 def table_qr_url(table: CafeTable) -> str:
     """The front end address that one table's QR code opens."""
-    return f"{settings.FRONTEND_BASE_URL}/cafe/{table.cafe.slug}/table/{table.qr_token}"
+    return f"{settings.FRONTEND_BASE_URL}/menu/{table.cafe.slug}?tableToken={table.qr_token}"
 
 
 def build_table_qr_png(table: CafeTable) -> bytes:
