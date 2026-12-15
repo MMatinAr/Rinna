@@ -126,6 +126,11 @@ urlpatterns = [
         name="cafe-digital-menu-settings",
     ),
     path(
+        "<str:cafe_slug>/digital-menu/qr/",
+        CafeDigitalMenuSettingsViewSet.as_view({"get": "qr"}),
+        name="cafe-digital-menu-qr",
+    ),
+    path(
         "<str:cafe_slug>/digital-menu/preview/",
         CafeDigitalMenuPreviewViewSet.as_view({"get": "retrieve"}),
         name="cafe-digital-menu-preview",
