@@ -19,6 +19,7 @@ from .models import (
     CafeCartItem,
     CafeCartItemAddon,
     CafeEmployee,
+    CafeInvoice,
     DigitalMenuSettings,
     CafeOrder,
     CafeOrderItem,
@@ -662,6 +663,35 @@ def advance_cafe_order_status(*, order: CafeOrder, new_status: str) -> CafeOrder
 
 
 @transaction.atomic
+def accept_cafe_order(*, order: CafeOrder) -> CafeInvoice:
+    """Approve a guest order and create exactly one persistent POS invoice."""
+    order = CafeOrder.objects.select_for_update().get(pk=order.pk)
+    if order.status == CafeOrder.Status.PENDING_APPROVAL:
+        order.status = CafeOrder.Status.REGISTERED
+        order.save(update_fields=["status", "updated_at"])
+    elif order.status not in {
+        CafeOrder.Status.REGISTERED,
+        CafeOrder.Status.PREPARING,
+        CafeOrder.Status.SERVED,
+    }:
+        raise ValidationError("این سفارش قابل تأیید نیست.")
+
+    invoice = CafeInvoice.objects.filter(order=order).first()
+    if invoice is None:
+        invoice = CafeInvoice.objects.create(
+            cafe=order.cafe,
+            order=order,
+            invoice_number=f"TEMP-{uuid4().hex}",
+            status=CafeInvoice.Status.PENDING_PAYMENT,
+            subtotal=order.subtotal,
+            total_price=order.total_price,
+        )
+        invoice.invoice_number = f"RIN-{invoice.pk:07d}"
+        invoice.save(update_fields=["invoice_number", "updated_at"])
+    return invoice
+
+
+@transaction.atomic
 def set_cafe_order_payment(*, order: CafeOrder, paid: bool) -> CafeOrder:
     """Cash payment is recorded by hand; the gateway comes later."""
     order = CafeOrder.objects.select_for_update().get(pk=order.pk)
@@ -675,4 +705,12 @@ def set_cafe_order_payment(*, order: CafeOrder, paid: bool) -> CafeOrder:
         CafeOrder.PaymentStatus.PAID if paid else CafeOrder.PaymentStatus.UNPAID
     )
     order.save(update_fields=["payment_status", "updated_at"])
+    invoice = CafeInvoice.objects.select_for_update().filter(order=order).first()
+    if invoice is None:
+        raise ValidationError("برای این سفارش فاکتور POS ثبت نشده است.")
+    invoice.status = (
+        CafeInvoice.Status.PAID if paid else CafeInvoice.Status.PENDING_PAYMENT
+    )
+    invoice.paid_at = timezone.now() if paid else None
+    invoice.save(update_fields=["status", "paid_at", "updated_at"])
     return order
