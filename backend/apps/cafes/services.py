@@ -19,6 +19,7 @@ from .models import (
     CafeCartItem,
     CafeCartItemAddon,
     CafeEmployee,
+    DigitalMenuSettings,
     CafeOrder,
     CafeOrderItem,
     CafeOrderItemAddon,
@@ -203,8 +204,15 @@ def public_menu(cafe: Cafe) -> dict:
             category.menu_products = grouped[category.id]
             menu_categories.append(category)
 
+    menu_settings = DigitalMenuSettings.objects.filter(cafe=cafe).first()
+    if menu_settings is None:
+        # Keep the legacy public menu readable until a manager opens and saves
+        # the new settings screen for the first time.
+        menu_settings = DigitalMenuSettings(cafe=cafe, is_published=True)
+
     return {
         "cafe": cafe,
+        "settings": menu_settings,
         "categories": menu_categories,
         "uncategorized_products": uncategorized,
     }
@@ -502,6 +510,91 @@ def place_cafe_order(*, cart: CafeCart, notes: str = "") -> CafeOrder:
     return order
 
 
+@transaction.atomic
+def create_public_cafe_order(
+    *,
+    cafe: Cafe,
+    items: list[dict],
+    table_number: str = "",
+    table_token=None,
+    notes: str = "",
+) -> CafeOrder:
+    """Create an order from the public menu using server-owned prices and products."""
+    cafe = Cafe.objects.select_for_update().get(pk=cafe.pk)
+    if cafe.status != Cafe.Status.ACTIVE:
+        raise ValidationError("این کافه فعال نیست.")
+
+    menu_settings = DigitalMenuSettings.objects.filter(cafe=cafe).first()
+    if menu_settings is None or not menu_settings.is_published:
+        raise ValidationError("منوی این کافه منتشر نشده است.")
+    if not menu_settings.ordering_enabled:
+        raise ValidationError("سفارش‌گیری آنلاین این کافه فعال نیست.")
+
+    table = None
+    if menu_settings.qr_mode == DigitalMenuSettings.QrMode.PER_TABLE:
+        if not table_token:
+            raise ValidationError({"table_token": "برای سفارش، QR اختصاصی میز را اسکن کنید."})
+        table = table_by_qr_token(table_token)
+        if table.cafe_id != cafe.pk:
+            raise ValidationError({"table_token": "این QR متعلق به این کافه نیست."})
+    elif table_number:
+        table = CafeTable.objects.filter(
+            cafe=cafe, table_number=table_number.strip(), is_active=True
+        ).first()
+        if table is None:
+            raise ValidationError({"table_number": "شماره میز معتبر یا فعال نیست."})
+    elif menu_settings.require_table_number:
+        raise ValidationError({"table_number": "شماره میز را وارد کنید."})
+
+    if not items:
+        raise ValidationError({"items": "سبد سفارش خالی است."})
+
+    order_lines = []
+    subtotal = Decimal("0.00")
+    for line in items:
+        product = _menu_product(cafe, line["cafe_product"])
+        addons = _chosen_addons(product, line.get("addon_ids", []))
+        quantity = line["quantity"]
+        _ensure_item_quantity(quantity)
+        unit_price = _unit_price(product, addons)
+        line_total = unit_price * quantity
+        subtotal += line_total
+        order_lines.append((product, addons, quantity, unit_price, line_total))
+
+    order = CafeOrder.objects.create(
+        cafe=cafe,
+        table=table,
+        session_token=uuid4(),
+        order_number=f"new-{uuid4().hex}",
+        status=CafeOrder.Status.PENDING_APPROVAL,
+        subtotal=subtotal,
+        total_price=subtotal,
+        notes=notes,
+    )
+    order.order_number = f"CF-{order.pk:06d}"
+    order.save(update_fields=["order_number"])
+
+    for product, addons, quantity, unit_price, line_total in order_lines:
+        order_item = CafeOrderItem.objects.create(
+            order=order,
+            cafe_product=product,
+            product_title=product.name,
+            unit_price=unit_price,
+            quantity=quantity,
+            total_price=line_total,
+        )
+        CafeOrderItemAddon.objects.bulk_create([
+            CafeOrderItemAddon(
+                order_item=order_item,
+                addon=addon,
+                addon_title=addon.name,
+                price=addon.price,
+            )
+            for addon in addons
+        ])
+    return order
+
+
 def order_for_session(*, table: CafeTable, order_number: str, session_token):
     order = (
         CafeOrder.objects.filter(
@@ -520,6 +613,10 @@ def order_for_session(*, table: CafeTable, order_number: str, session_token):
 
 
 CAFE_ORDER_STATUS_TRANSITIONS = {
+    CafeOrder.Status.PENDING_APPROVAL: {
+        CafeOrder.Status.REGISTERED,
+        CafeOrder.Status.REJECTED,
+    },
     CafeOrder.Status.REGISTERED: {
         CafeOrder.Status.PREPARING,
         CafeOrder.Status.CANCELLED,
@@ -530,6 +627,7 @@ CAFE_ORDER_STATUS_TRANSITIONS = {
     },
     CafeOrder.Status.SERVED: set(),
     CafeOrder.Status.CANCELLED: set(),
+    CafeOrder.Status.REJECTED: set(),
 }
 
 
