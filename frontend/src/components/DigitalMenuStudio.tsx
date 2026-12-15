@@ -62,9 +62,6 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
   const [menuQrImageUrl, setMenuQrImageUrl] = useState("");
   const publicUrl = `${window.location.origin}/menu/${encodeURIComponent(cafeSlug)}`;
   const previewUrl = `${window.location.origin}/menu-preview/${encodeURIComponent(cafeSlug)}`;
-  const requestedQrColor = settings.qrColor === "brand" ? brandColor : settings.qrColor === "black" ? "#171717" : settings.customQrColor;
-  const resolvedQrColor = qrColorReadable(requestedQrColor) ? requestedQrColor : "#171717";
-  const qrInk = /^#[0-9a-fA-F]{6}$/.test(resolvedQrColor) ? resolvedQrColor.slice(1) : "171717";
   const qrUrl = menuQrImageUrl;
   const update = (patch: Partial<SettingsState>) => { setSettings(current => ({ ...current, ...patch })); setServerSynced(false); };
   useEffect(() => {
@@ -180,6 +177,7 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
   const saveQrColor = () => {
     if (settings.qrColor === "custom" && !/^#[0-9a-fA-F]{6}$/.test(qrColorDraft)) { toast("کد رنگ معتبر نیست."); return; }
     if (settings.qrColor === "custom" && !qrColorReadable(qrColorDraft)) { toast("این رنگ برای اسکن QR بیش از حد روشن است؛ رنگ تیره‌تری انتخاب کنید."); return; }
+    if(settings.qrBackground==="custom"&&!/^#[0-9a-fA-F]{6}$/.test(settings.customQrBackground)){toast("کد رنگ پس‌زمینه معتبر نیست.");return;}
     const next = { ...settings, customQrColor: qrColorDraft };
     setSettings(next);
     setServerSynced(false);
@@ -202,6 +200,11 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
           ] as const).map(option => <button type="button" key={option.id} className={`cw-digital-option cw-digital-style-option ${option.id} ${settings.theme === option.id ? "selected" : ""}`} onClick={() => update({ theme: option.id })}>
             <span className="cw-digital-style-swatch"><i/><i/><i/></span><b>{option.name}</b><small>{option.desc}</small>
           </button>)}
+        </div>
+        <div className="cw-digital-settings-heading cw-digital-subheading"><div><h2>رنگ‌های قالب</h2><p>رنگ اصلی از هویت کافه گرفته می‌شود؛ رنگ مکمل را خودت انتخاب کن.</p></div></div>
+        <div className="cw-digital-palette-controls">
+          <label><span>رنگ اصلی کافه</span><div className="cw-digital-color-chip"><i style={{background:brandColor}}/><b>{brandColor}</b></div></label>
+          <label><span>رنگ مکمل منو</span><div className="cw-digital-color-control"><input type="color" value={settings.complementaryColor} onChange={event=>update({complementaryColor:event.target.value})}/><input className="cw-input" value={settings.complementaryColor} onChange={event=>update({complementaryColor:event.target.value})} dir="ltr" maxLength={7}/></div></label>
         </div>
         <div className="cw-digital-settings-heading cw-digital-subheading"><div><h2>رفتار و نمایش</h2><p>گزینه‌های نمای منوی مهمان</p></div></div>
         <div className="cw-setting-row"><span>حالت رنگ</span><StudioSelect value={settings.appearance} options={[{label:"روشن",value:"light"},{label:"تاریک",value:"dark"},{label:"هماهنگ با دستگاه مهمان",value:"system"}]} onChange={value => update({appearance:value as SettingsState["appearance"]})}/></div>
@@ -230,7 +233,12 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
     {showQrSettings && <div className="cw-modal-backdrop" onMouseDown={() => setShowQrSettings(false)}><div className="cw-modal cw-small-modal" onMouseDown={event => event.stopPropagation()}><div className="cw-modal-head"><div><span className="cw-eyebrow">QR COLOR PICKER</span><h2>انتخاب رنگ QR Code</h2><p>رنگ QR مستقل از ظاهر منو است.</p></div><button className="cw-icon-button" onClick={() => setShowQrSettings(false)}>×</button></div>
       <div className="cw-theme-options"><button className={settings.qrColor === "brand" ? "selected" : ""} onClick={() => update({qrColor:"brand"})}><span className="cw-color-dot" style={{background:brandColor}}/><b>رنگ سازمانی</b></button><button className={settings.qrColor === "black" ? "selected" : ""} onClick={() => update({qrColor:"black"})}><span className="cw-color-dot" style={{background:"#171717"}}/><b>مشکی</b></button><button className={settings.qrColor === "custom" ? "selected" : ""} onClick={() => update({qrColor:"custom"})}><span className="cw-color-dot" style={{background:qrColorDraft}}/><b>رنگ دلخواه</b></button></div>
       {settings.qrColor === "custom" && <div className="cw-digital-color-control"><input type="color" value={qrColorDraft} onChange={event => setQrColorDraft(event.target.value)} aria-label="انتخاب رنگ QR"/><input className="cw-input" value={qrColorDraft} onChange={event => setQrColorDraft(event.target.value)} aria-label="کد رنگ QR"/></div>}
-      <div className="cw-digital-inline-note">برای اسکن مطمئن، رنگ QR باید روی زمینه سفید کنتراست کافی داشته باشد.</div><div className="cw-modal-actions"><button className="cw-button cw-button-soft" onClick={() => setShowQrSettings(false)}>بستن</button><button className="cw-button cw-button-primary" onClick={saveQrColor}>ذخیره رنگ</button></div>
+      <h3 className="cw-digital-modal-label">پس‌زمینه QR</h3>
+      <div className="cw-theme-options cw-qr-background-options">
+        {([{value:"transparent",label:"شفاف",color:"linear-gradient(45deg,#ddd 25%,transparent 25%,transparent 75%,#ddd 75%),linear-gradient(45deg,#ddd 25%,#fff 25%,#fff 75%,#ddd 75%)"},{value:"black",label:"مشکی",color:"#171717"},{value:"white",label:"سفید",color:"#fff"},{value:"brand",label:"رنگ سازمانی",color:brandColor},{value:"custom",label:"رنگ دلخواه",color:settings.customQrBackground}] as const).map(option=><button type="button" key={option.value} className={settings.qrBackground===option.value?"selected":""} onClick={()=>update({qrBackground:option.value})}><span className="cw-color-dot" style={{background:option.color}}/><b>{option.label}</b></button>)}
+      </div>
+      {settings.qrBackground==="custom"&&<div className="cw-digital-color-control"><input type="color" value={settings.customQrBackground} onChange={event=>update({customQrBackground:event.target.value})}/><input className="cw-input" value={settings.customQrBackground} onChange={event=>update({customQrBackground:event.target.value})} dir="ltr" maxLength={7}/></div>}
+      <div className="cw-digital-inline-note">برای اسکن مطمئن، سرور کنتراست رنگ QR و پس‌زمینه را کنترل می‌کند و در صورت نیاز رنگ خوانا انتخاب می‌کند.</div><div className="cw-modal-actions"><button className="cw-button cw-button-soft" onClick={() => setShowQrSettings(false)}>بستن</button><button className="cw-button cw-button-primary" onClick={saveQrColor}>ذخیره رنگ</button></div>
     </div></div>}
   </section>;
 }
