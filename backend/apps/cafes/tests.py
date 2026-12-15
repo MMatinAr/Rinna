@@ -1532,6 +1532,23 @@ class TableQrTests(CafeApiTestCase):
 
         self.assertNotEqual(self.table.qr_token, other.qr_token)
 
+    def test_manager_can_preview_unpublished_menu(self):
+        product = CafeProduct.objects.create(
+            cafe=self.cafe,
+            name="اسپرسو پیش‌نویس",
+            price=80000,
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.get(self.url("cafe-digital-menu-preview"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data["uncategorized_products"][0]["name"],
+            product.name,
+        )
+
     def test_manager_updates_digital_menu_settings(self):
         self.authenticate(self.manager)
 
@@ -1582,6 +1599,27 @@ class TableQrTests(CafeApiTestCase):
         self.assertEqual(response.data["payment_status"], "unpaid")
         self.assertEqual(response.data["total_price"], "160000.00")
         self.assertEqual(response.data["table"]["table_number"], "7")
+
+    def test_per_table_public_order_uses_qr_token(self):
+        DigitalMenuSettings.objects.create(
+            cafe=self.cafe,
+            is_published=True,
+            ordering_enabled=True,
+            qr_mode=DigitalMenuSettings.QrMode.PER_TABLE,
+            require_table_number=False,
+        )
+        product = CafeProduct.objects.create(
+            cafe=self.cafe, name="اسپرسو", price=80000,
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        response = self.client.post(
+            reverse("cafe-public-order-create", kwargs={"cafe_slug": self.cafe.slug}),
+            {"table_token": str(self.table.qr_token), "items": [{"cafe_product": product.pk, "quantity": 1}]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["table"]["table_number"], "7")
+        self.assertEqual(response.data["status"], "pending_approval")
 
     def test_public_order_rejects_unknown_table(self):
         DigitalMenuSettings.objects.create(
