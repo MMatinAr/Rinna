@@ -51,6 +51,8 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
   const [saving, setSaving] = useState(false);
   const [remoteTables, setRemoteTables] = useState<RemoteTable[]>([]);
   const [tablesLoaded, setTablesLoaded] = useState(false);
+  const [tableQrImages, setTableQrImages] = useState<Record<number,string>>({});
+  const [tableQrRefresh, setTableQrRefresh] = useState(0);
   const publicUrl = `${window.location.origin}/menu/${encodeURIComponent(cafeSlug)}`;
   const previewUrl = `${window.location.origin}/menu-preview/${encodeURIComponent(cafeSlug)}`;
   const resolvedQrColor = settings.qrColor === "brand" ? brandColor : settings.qrColor === "black" ? "#171717" : settings.customQrColor;
@@ -101,6 +103,27 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
     void loadTables();
     return () => { active = false; };
   }, [cafeSlug]);
+  useEffect(() => {
+    let active = true;
+    const objectUrls: string[] = [];
+    const loadQrImages = async () => {
+      const pairs = await Promise.all(remoteTables.map(async table => {
+        try {
+          const response = await fetch(`${API_BASE}/cafe/${encodeURIComponent(cafeSlug)}/tables/${table.id}/qr/`, { credentials:"include" });
+          if (!response.ok) return null;
+          const blob = await response.blob();
+          const objectUrl = URL.createObjectURL(blob);
+          objectUrls.push(objectUrl);
+          return [table.id, objectUrl] as const;
+        } catch { return null; }
+      }));
+      if (active) setTableQrImages(Object.fromEntries(pairs.filter((pair): pair is readonly [number,string] => Boolean(pair))));
+      else objectUrls.forEach(url => URL.revokeObjectURL(url));
+    };
+    if (remoteTables.length) void loadQrImages();
+    else setTableQrImages({});
+    return () => { active = false; objectUrls.forEach(url => URL.revokeObjectURL(url)); };
+  }, [remoteTables, cafeSlug, tableQrRefresh]);
   useEffect(() => { setQrColorDraft(settings.customQrColor); }, [settings.customQrColor]);
   useEffect(() => { localStorage.setItem(storageKey, JSON.stringify(settings)); }, [settings, storageKey]);
   const copyLink = async (url: string) => {
@@ -121,7 +144,7 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
         })
       });
       if (!response.ok) throw new Error("SETTINGS_SYNC_FAILED");
-      setServerSynced(true); toast("تنظیمات در سرور ذخیره شد.");
+      setServerSynced(true); setTableQrRefresh(value => value + 1); toast("تنظیمات در سرور ذخیره شد.");
     } catch {
       setServerSynced(false); toast("تنظیمات در مرورگر ذخیره شد؛ برای همگام‌سازی سرور، اتصال حساب بک‌اند لازم است.");
     } finally { setSaving(false); }
@@ -173,7 +196,7 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
     <div className="cw-panel cw-digital-order-settings">
       <div className="cw-digital-settings-heading"><div><h2>سفارش‌گیری از میز</h2><p>فعال‌سازی سفارش، مسیر QR و شماره میز را کنترل کن.</p></div><label className="cw-setting-row"><span><b>فعال‌سازی سفارش آنلاین</b><small>با خاموش بودن، منو فقط نمایشی است.</small></span><input type="checkbox" checked={settings.orderingEnabled} onChange={event => update({orderingEnabled:event.target.checked})}/></label></div>
       <div className="cw-setting-row"><span>روش QR</span><StudioSelect value={settings.qrMode} options={[{label:"یک QR عمومی برای کافه",value:"single"},{label:"QR اختصاصی برای هر میز",value:"per_table"}]} onChange={value => update({qrMode:value as SettingsState["qrMode"]})}/></div>
-      {settings.qrMode === "single" ? <label className="cw-setting-row"><span><b>دریافت شماره میز هنگام سفارش</b><small>شماره میز توسط سرور اعتبارسنجی می‌شود.</small></span><input type="checkbox" checked={settings.requireTableNumber} onChange={event => update({requireTableNumber:event.target.checked})}/></label> : <div className="cw-digital-table-qr-section"><div className="cw-digital-table-status"><div><b>{new Intl.NumberFormat("fa-IR").format(remoteTables.length)} میز فعال متصل به سرور</b><small>{tablesLoaded ? "QR هر میز با توکن واقعی بک‌اند ساخته شده است." : "در حال دریافت فهرست میزها…"}</small></div><button className="cw-button cw-button-soft" onClick={onManageTables}><Settings size={15}/> مدیریت میزها</button></div>{remoteTables.length ? <div className="cw-digital-table-qr-grid">{remoteTables.map(table=>{const url=`https://api.qrserver.com/v1/create-qr-code/?size=220x220&format=png&margin=12&color=${qrInk}&bgcolor=FFFFFF&data=${encodeURIComponent(table.qr_url)}`;return <article key={table.id}><img src={url} alt={`QR میز ${table.table_number}`}/><b>{table.name || `میز ${table.table_number}`}</b><a href={url} target="_blank" rel="noreferrer" download={`rinna-table-${table.table_number}.png`}>دریافت QR میز</a></article>;})}</div> : <div className="cw-digital-inline-note">{tablesLoaded ? "فهرست میزهای سرور خالی است یا دسترسی به حساب بک‌اند برقرار نیست. برای ساخت QR امن، ابتدا میزها را در بک‌اند تعریف کنید." : "برای ساخت QRهای اختصاصی، فهرست میزهای فعال از سرور دریافت می‌شود."}</div>}</div>}
+      {settings.qrMode === "single" ? <label className="cw-setting-row"><span><b>دریافت شماره میز هنگام سفارش</b><small>شماره میز توسط سرور اعتبارسنجی می‌شود.</small></span><input type="checkbox" checked={settings.requireTableNumber} onChange={event => update({requireTableNumber:event.target.checked})}/></label> : <div className="cw-digital-table-qr-section"><div className="cw-digital-table-status"><div><b>{new Intl.NumberFormat("fa-IR").format(remoteTables.length)} میز فعال متصل به سرور</b><small>{tablesLoaded ? "QR هر میز با توکن واقعی بک‌اند ساخته شده است." : "در حال دریافت فهرست میزها…"}</small></div><button className="cw-button cw-button-soft" onClick={onManageTables}><Settings size={15}/> مدیریت میزها</button></div>{remoteTables.length ? <div className="cw-digital-table-qr-grid">{remoteTables.map(table=>{const imageUrl=tableQrImages[table.id];return <article key={table.id}>{imageUrl?<img src={imageUrl} alt={`QR میز ${table.table_number}`}/>:<span className="cw-digital-table-qr-loading">QR</span>}<b>{table.name || `میز ${table.table_number}`}</b>{imageUrl?<a href={imageUrl} download={`rinna-table-${table.table_number}.png`}>دریافت QR میز</a>:<small>در انتظار دریافت QR امن از سرور</small>}</article>;})}</div> : <div className="cw-digital-inline-note">{tablesLoaded ? "فهرست میزهای سرور خالی است یا دسترسی به حساب بک‌اند برقرار نیست. برای ساخت QR امن، ابتدا میزها را در بک‌اند تعریف کنید." : "برای ساخت QRهای اختصاصی، فهرست میزهای فعال از سرور دریافت می‌شود."}</div>}</div>}
       {settings.orderingEnabled && <div className="cw-digital-inline-note">سفارش جدید ابتدا به صندوق می‌رود و در وضعیت «در انتظار تأیید» باقی می‌ماند. پس از تأیید صندوق‌دار، فاکتور در انتظار پرداخت ساخته می‌شود؛ سفارش به‌تنهایی فروش قطعی نیست.</div>}
     </div>
     {showQrSettings && <div className="cw-modal-backdrop" onMouseDown={() => setShowQrSettings(false)}><div className="cw-modal cw-small-modal" onMouseDown={event => event.stopPropagation()}><div className="cw-modal-head"><div><span className="cw-eyebrow">QR COLOR PICKER</span><h2>انتخاب رنگ QR Code</h2><p>رنگ QR مستقل از ظاهر منو است.</p></div><button className="cw-icon-button" onClick={() => setShowQrSettings(false)}>×</button></div>
