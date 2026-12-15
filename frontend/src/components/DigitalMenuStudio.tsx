@@ -41,7 +41,7 @@ function StudioSelect({ value, options, onChange }: { value: string; options: Op
   </div>;
 }
 
-export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, storageKey, tables, toast, onManageMenu, onManageTables }: {
+export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, storageKey, toast, onManageMenu, onManageTables }: {
   brandColor: string; cafeName: string; cafeSlug: string; storageKey: string;
   toast: (message: string) => void; onManageMenu: () => void; onManageTables: () => void;
 }) {
