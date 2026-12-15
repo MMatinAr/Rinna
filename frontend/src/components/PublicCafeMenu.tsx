@@ -22,7 +22,7 @@ type PublicMenuPayload = {
 type CartLine = { key:string; item:PublicMenuItem; quantity:number; addonIds:string[] };
 const API_BASE=(import.meta.env.VITE_API_BASE_URL||"").replace(/\/$/,"").replace(/\/api\/v1$/,"");
 const money=(value:number)=>new Intl.NumberFormat("fa-IR").format(Math.round(value))+" تومان";
-const mediaUrl=(value?:string)=>!value?undefined:/^https?:\\/\\//i.test(value)?value:`${API_BASE}${value.startsWith("/")?value:"/"+value}`;
+const mediaUrl=(value?:string)=>!value?undefined:(value.startsWith("http://")||value.startsWith("https://"))?value:`${API_BASE}${value.startsWith("/")?value:"/"+value}`;
 const asBool=(value:unknown,fallback:boolean)=>typeof value==="boolean"?value:fallback;
 
 function localMenu(slug:string,allowDraft:boolean):PublicMenuPayload|null {
