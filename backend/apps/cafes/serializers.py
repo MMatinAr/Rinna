@@ -293,6 +293,7 @@ class CafeProductAddonSerializer(serializers.ModelSerializer):
 
 
 class CafeProductSerializer(serializers.ModelSerializer):
+    clear_image = serializers.BooleanField(write_only=True, required=False, default=False)
     price = serializers.DecimalField(
         max_digits=14,
         decimal_places=2,
@@ -313,6 +314,7 @@ class CafeProductSerializer(serializers.ModelSerializer):
             "name",
             "description",
             "image",
+            "clear_image",
             "price",
             "status",
             "addons",
@@ -328,6 +330,14 @@ class CafeProductSerializer(serializers.ModelSerializer):
         if value.cafe_id != self.context["cafe"].id:
             raise serializers.ValidationError("این دسته‌بندی متعلق به این کافه نیست.")
         return value
+
+    def update(self, instance, validated_data):
+        clear_image = validated_data.pop("clear_image", False)
+        if clear_image:
+            if instance.image:
+                instance.image.delete(save=False)
+            instance.image = ""
+        return super().update(instance, validated_data)
 
 
 class AddonSerializer(serializers.ModelSerializer):
