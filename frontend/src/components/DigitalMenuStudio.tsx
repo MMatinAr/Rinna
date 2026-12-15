@@ -61,7 +61,7 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
     let active = true;
     const loadServerSettings = async () => {
       try {
-        const response = await fetch(`/cafe/${encodeURIComponent(cafeSlug)}/digital-menu/settings/`, { credentials:"include", headers:{Accept:"application/json"} });
+        const response = await fetch(`${API_BASE}/cafe/${encodeURIComponent(cafeSlug)}/digital-menu/settings/`, { credentials:"include", headers:{Accept:"application/json"} });
         if (!response.ok) return;
         const data = await response.json();
         if (!active) return;
