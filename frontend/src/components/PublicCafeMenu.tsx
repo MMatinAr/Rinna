@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { AlertCircle, ArrowDown, Coffee, LoaderCircle, Minus, Plus, Search, ShoppingBag, Store, X } from "lucide-react";
 import "./PublicCafeMenu.css";
+import { cafeApiFetch } from "../services/cafeApi";
 
 type MenuSettings = {
   theme:"minimal"|"classic"|"modern"|"editorial";
@@ -92,7 +93,7 @@ export default function PublicCafeMenu({previewMode=false}:{previewMode?:boolean
       setLoading(true);
       if(previewMode){
         try{
-          const response=await fetch(`${API_BASE}/cafe/${encodeURIComponent(slug)}/digital-menu/preview/`,{credentials:"include",headers:{Accept:"application/json"}});
+          const response=await cafeApiFetch(`/cafe/${encodeURIComponent(slug)}/digital-menu/preview/`,{credentials:"include",headers:{Accept:"application/json"}});
           if(!response.ok)throw new Error("DRAFT_PREVIEW_UNAVAILABLE");
           const data=await response.json();
           if(!cancelled){setPayload(mapApiMenu(data));setFailed(false);}
