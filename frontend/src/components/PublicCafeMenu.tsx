@@ -20,7 +20,9 @@ type PublicMenuPayload = {
   items:PublicMenuItem[];
 };
 type CartLine = { key:string; item:PublicMenuItem; quantity:number; addonIds:string[] };
-const API_BASE=(import.meta.env.VITE_API_BASE_URL||"").replace(/\/$/,"").replace(/\/api\/v1$/,"");
+const API_BASE_RAW=import.meta.env.VITE_API_BASE_URL||"";
+const API_BASE_NO_TRAILING=API_BASE_RAW.endsWith("/")?API_BASE_RAW.slice(0,-1):API_BASE_RAW;
+const API_BASE=API_BASE_NO_TRAILING.endsWith("/api/v1")?API_BASE_NO_TRAILING.slice(0,-7):API_BASE_NO_TRAILING;
 const money=(value:number)=>new Intl.NumberFormat("fa-IR").format(Math.round(value))+" تومان";
 const mediaUrl=(value?:string)=>!value?undefined:(value.startsWith("http://")||value.startsWith("https://"))?value:`${API_BASE}${value.startsWith("/")?value:"/"+value}`;
 const asBool=(value:unknown,fallback:boolean)=>typeof value==="boolean"?value:fallback;
