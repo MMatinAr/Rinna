@@ -60,7 +60,9 @@ export async function cafeApiGetAll<T>(path:string):Promise<T[]> {
     if(Array.isArray(payload)){rows.push(...payload as T[]);break;}
     if(Array.isArray(payload.results))rows.push(...payload.results as T[]);
     if(!payload.next)break;
-    const nextUrl=new URL(payload.next,cafeApiUrl(current));
+    const currentUrl=cafeApiUrl(current);
+    const baseUrl=currentUrl.startsWith("http")?currentUrl:window.location.origin+currentUrl;
+    const nextUrl=new URL(payload.next,baseUrl);
     let nextPath=nextUrl.pathname+nextUrl.search;
     if(nextPath.startsWith("/api/v1/"))nextPath=nextPath.slice(7);
     current=nextPath;
