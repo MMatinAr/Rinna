@@ -38,7 +38,8 @@ class DigitalMenuSettingsSerializer(serializers.ModelSerializer):
             "theme", "appearance", "show_images", "show_prices",
             "show_unavailable", "is_published", "ordering_enabled",
             "qr_mode", "require_table_number", "qr_color_mode",
-            "qr_custom_color", "updated_at",
+            "qr_custom_color", "qr_background_mode", "qr_custom_background",
+            "complementary_color", "updated_at",
         ]
         read_only_fields = ["updated_at"]
 
@@ -47,6 +48,10 @@ class DigitalMenuSettingsSerializer(serializers.ModelSerializer):
         color = attrs.get("qr_custom_color", getattr(self.instance, "qr_custom_color", "#202020"))
         if mode == DigitalMenuSettings.QrColorMode.CUSTOM and not color:
             raise serializers.ValidationError({"qr_custom_color": "برای رنگ دلخواه، کد HEX لازم است."})
+        background_mode = attrs.get("qr_background_mode", getattr(self.instance, "qr_background_mode", "white"))
+        background = attrs.get("qr_custom_background", getattr(self.instance, "qr_custom_background", "#ffffff"))
+        if background_mode == DigitalMenuSettings.QrBackgroundMode.CUSTOM and not background:
+            raise serializers.ValidationError({"qr_custom_background": "برای پس‌زمینه دلخواه، کد HEX لازم است."})
         return attrs
 
 
@@ -56,7 +61,7 @@ class PublicDigitalMenuSettingsSerializer(serializers.ModelSerializer):
         fields = [
             "theme", "appearance", "show_images", "show_prices",
             "show_unavailable", "ordering_enabled", "qr_mode",
-            "require_table_number",
+            "require_table_number", "complementary_color",
         ]
 
 
