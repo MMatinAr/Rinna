@@ -149,6 +149,9 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
     catch { toast("کپی خودکار ممکن نیست؛ لینک را دستی انتخاب و کپی کنید."); }
   };
   const persistSettings = async (next: SettingsState) => {
+    if(!/^#[0-9a-fA-F]{6}$/.test(next.complementaryColor)){toast("کد رنگ مکمل معتبر نیست.");return;}
+    if(next.qrBackground==="custom"&&!/^#[0-9a-fA-F]{6}$/.test(next.customQrBackground)){toast("کد رنگ پس‌زمینه QR معتبر نیست.");return;}
+    if(next.qrColor==="custom"&&(!/^#[0-9a-fA-F]{6}$/.test(next.customQrColor)||!qrColorReadable(next.customQrColor))){toast("رنگ QR برای اسکن مناسب نیست؛ رنگ تیره‌تری انتخاب کنید.");return;}
     setSaving(true);
     try {
       const response = await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/digital-menu/settings/`, {
