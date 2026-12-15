@@ -51,6 +51,34 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
   const qrInk = /^#[0-9a-fA-F]{6}$/.test(resolvedQrColor) ? resolvedQrColor.slice(1) : "171717";
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=360x360&format=png&margin=14&color=${qrInk}&bgcolor=FFFFFF&data=${encodeURIComponent(publicUrl)}`;
   const update = (patch: Partial<SettingsState>) => { setSettings(current => ({ ...current, ...patch })); setServerSynced(false); };
+  useEffect(() => {
+    let active = true;
+    const loadServerSettings = async () => {
+      try {
+        const response = await fetch(`/cafe/${encodeURIComponent(cafeSlug)}/digital-menu/settings/`, { credentials:"include", headers:{Accept:"application/json"} });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!active) return;
+        setSettings(current => ({
+          ...current,
+          theme:data.theme || current.theme,
+          appearance:data.appearance || current.appearance,
+          showImages:typeof data.show_images === "boolean" ? data.show_images : current.showImages,
+          showPrices:typeof data.show_prices === "boolean" ? data.show_prices : current.showPrices,
+          showUnavailable:typeof data.show_unavailable === "boolean" ? data.show_unavailable : current.showUnavailable,
+          published:typeof data.is_published === "boolean" ? data.is_published : current.published,
+          orderingEnabled:typeof data.ordering_enabled === "boolean" ? data.ordering_enabled : current.orderingEnabled,
+          qrMode:data.qr_mode || current.qrMode,
+          requireTableNumber:typeof data.require_table_number === "boolean" ? data.require_table_number : current.requireTableNumber,
+          qrColor:data.qr_color_mode || current.qrColor,
+          customQrColor:data.qr_custom_color || current.customQrColor
+        }));
+        setServerSynced(true);
+      } catch { /* Keep the browser draft when the backend is not connected. */ }
+    };
+    void loadServerSettings();
+    return () => { active = false; };
+  }, [cafeSlug]);
   useEffect(() => { localStorage.setItem(storageKey, JSON.stringify(settings)); }, [settings, storageKey]);
   const copyLink = async (url: string) => {
     try { await navigator.clipboard.writeText(url); toast("لینک کپی شد."); }
