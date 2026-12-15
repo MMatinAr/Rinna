@@ -107,29 +107,29 @@
 .theme-classic .public-menu-footer{color:#8b744f}
 
 /* 3. Modern: dark canvas, electric accent, oversized image tiles and a responsive grid. */
-.theme-modern{width:min(100%,1180px);padding:clamp(18px,3vw,34px);border:1px solid color-mix(in srgb,var(--public-accent) 38%,#293d47);border-radius:30px;background:color-mix(in srgb,var(--public-accent) 10%,#101b22);color:#f2f7f5;box-shadow:0 30px 80px #07111666;font-family:"DM Sans","Vazirmatn",sans-serif}
-.theme-modern .public-menu-header{padding:12px 12px 28px;border-color:#2b3c43}
+.theme-modern{width:min(100%,1180px);padding:clamp(18px,3vw,34px);border:1px solid color-mix(in srgb,var(--public-accent) 38%,#293d47);border-radius:30px;background:var(--pm-surface);color:var(--pm-text);box-shadow:0 30px 80px #07111666;font-family:"DM Sans","Vazirmatn",sans-serif}
+.theme-modern .public-menu-header{padding:12px 12px 28px;border-color:var(--pm-border)}
 .theme-modern .public-menu-logo{width:70px;height:70px;flex-basis:70px;border-radius:22px;background:var(--public-complement);color:#17220d}
 .theme-modern .public-menu-header h1{font-size:clamp(28px,5vw,42px);font-weight:900;letter-spacing:-1.6px}
 .theme-modern .public-menu-header p,.theme-modern .public-menu-eyebrow{color:#a2b3b6}
-.theme-modern .public-menu-live{border-color:#33484e;background:#192a30;color:var(--public-complement)}
-.theme-modern .public-menu-search{border:1px solid color-mix(in srgb,var(--public-accent) 28%,#30434a);border-radius:14px;background:#19282e;color:#a6b8bb}
-.theme-modern .public-menu-search input{color:#f2f7f5}
+.theme-modern .public-menu-live{border-color:#33484e;background:var(--pm-bg);color:var(--public-complement)}
+.theme-modern .public-menu-search{border:1px solid color-mix(in srgb,var(--public-accent) 28%,#30434a);border-radius:14px;background:var(--pm-bg);color:var(--pm-muted)}
+.theme-modern .public-menu-search input{color:var(--pm-text)}
 .theme-modern .public-menu-categories{background:#101b22}
-.theme-modern .public-menu-categories button{border-color:color-mix(in srgb,var(--public-accent) 35%,#34484e);background:#19282e;color:#c5d2d1}
+.theme-modern .public-menu-categories button{border-color:var(--pm-border);background:var(--pm-bg);color:var(--pm-muted)}
 .theme-modern .public-menu-categories button.active{border-color:var(--public-complement);background:var(--public-complement);color:#17220d}
 .theme-modern .public-menu-items{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .theme-modern .public-menu-item{display:flex;flex-direction:column;align-items:stretch;gap:11px;padding:11px;border:1px solid #30434a;border-radius:19px;background:#19282e}
-.theme-modern .public-menu-item-image{width:100%;height:170px;flex-basis:auto;border-radius:12px;background:#23363d}
+.theme-modern .public-menu-item-image{width:100%;height:170px;flex-basis:auto;border-radius:12px;background:var(--pm-bg)}
 .theme-modern .public-menu-item-placeholder{border:1px dashed #476067;color:#d6ff4f}
 .theme-modern .public-menu-item-copy{min-height:92px}
 .theme-modern .public-menu-item-category{color:#d6ff4f}
 .theme-modern .public-menu-item h2{font-size:15px}
-.theme-modern .public-menu-item p{color:#a6b8bb}
-.theme-modern .public-menu-item-actions{display:flex;align-items:center;justify-content:space-between;width:100%;padding-top:10px;border-top:1px solid #30434a}
+.theme-modern .public-menu-item p{color:var(--pm-muted)}
+.theme-modern .public-menu-item-actions{display:flex;align-items:center;justify-content:space-between;width:100%;padding-top:10px;border-top:1px solid var(--pm-border)}
 .theme-modern .public-menu-item-actions>strong{color:#d6ff4f}
-.theme-modern .public-menu-add-button{border:0;background:var(--public-complement);color:#17220d}
-.theme-modern .public-menu-add-button i{background:#17220d}
+.theme-modern .public-menu-add-button{border:0;background:var(--public-accent);color:#fff}
+.theme-modern .public-menu-add-button i{background:var(--public-complement);color:#17220d}
 .theme-modern .public-menu-addons summary{color:#d6ff4f}
 .theme-modern .public-menu-footer{color:#a6b8bb}
 
