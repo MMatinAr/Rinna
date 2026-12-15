@@ -29,7 +29,7 @@ erDiagram
   CAFE_PRODUCT ||--o{ CAFE_CART_ITEM : selected
   CAFE ||--o{ CAFE_ORDER : receives
   CAFE_TABLE o|--o{ CAFE_ORDER : assigned
-  CAFE_ORDER ||--|{ CAFE_ORDER_ITEM : snapshots
+  CAFE_ORDER ||--|| CAFE_INVOICE : invoiced\n  CAFE_ORDER ||--|{ CAFE_ORDER_ITEM : snapshots
   CAFE_PRODUCT ||--o{ CAFE_ORDER_ITEM : source
   CAFE_ORDER_ITEM ||--o{ CAFE_ORDER_ITEM_ADDON : snapshots
   ADDON ||--o{ CAFE_ORDER_ITEM_ADDON : source
@@ -101,7 +101,7 @@ flowchart TD
 | GET / PATCH | /cafe/{slug}/digital-menu/settings/ | دریافت و ذخیره تنظیمات منو |
 | GET | /cafe/{slug}/menu/ | دریافت منوی عمومی و تنظیمات نمایشی |\n| GET | /cafe/{slug}/digital-menu/preview/ | پیش‌نمایش احراز هویت‌شده، حتی پیش از انتشار |
 | POST | /cafe/{slug}/public-orders/ | ثبت سفارش از QR عمومی یا اختصاصی |
-| GET | /cafe/{slug}/orders/?status=pending_approval | صف سفارش‌های منتظر تأیید در POS |
+| GET | /cafe/{slug}/orders/?status=pending_approval | صف سفارش‌های منتظر تأیید در POS |\n| GET | /cafe/{slug}/invoices/?status=pending_payment | فاکتورهای پرداخت‌نشده POS برای بازیابی پس از refresh |
 | POST | /cafe/{slug}/orders/{id}/accept/ | تأیید سفارش توسط مدیر یا صندوق‌دار |
 | POST | /cafe/{slug}/orders/{id}/reject/ | رد سفارش توسط مدیر یا صندوق‌دار |
 | POST | /cafe/{slug}/orders/{id}/payment/ | ثبت پرداخت سفارش تأییدشده |
