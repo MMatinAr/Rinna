@@ -79,6 +79,7 @@ from .serializers import (
 from .services import (
     archive_product,
     build_table_qr_png,
+    build_menu_qr_png,
     deactivate_addon,
     deactivate_ingredient,
     deactivate_table,
@@ -185,6 +186,13 @@ class CafeDigitalMenuSettingsViewSet(CafeAccessMixin, viewsets.ViewSet):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data)
+
+    def qr(self, request, *args, **kwargs):
+        image = build_menu_qr_png(self.membership.cafe)
+        response = HttpResponse(image, content_type="image/png")
+        response["Cache-Control"] = "private, no-store"
+        response["Content-Disposition"] = 'inline; filename="rinna-menu-qr.png"'
+        return response
 
 
 class CafeDigitalMenuPreviewViewSet(CafeAccessMixin, viewsets.ViewSet):
