@@ -11,6 +11,9 @@ type SettingsState = {
   published: boolean;
   qrColor: "brand" | "black" | "custom";
   customQrColor: string;
+  qrBackground: "transparent" | "black" | "white" | "brand" | "custom";
+  customQrBackground: string;
+  complementaryColor: string;
   qrMode: "single" | "per_table";
   orderingEnabled: boolean;
   requireTableNumber: boolean;
@@ -43,7 +46,7 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
   brandColor: string; cafeName: string; cafeSlug: string; storageKey: string;
   toast: (message: string) => void; onManageMenu: () => void; onManageTables: () => void;
 }) {
-  const defaults: SettingsState = { theme:"minimal", appearance:"light", showImages:false, showPrices:true, showUnavailable:false, published:false, qrColor:"brand", customQrColor:"#202020", qrMode:"single", orderingEnabled:false, requireTableNumber:true };
+  const defaults: SettingsState = { theme:"minimal", appearance:"light", showImages:false, showPrices:true, showUnavailable:false, published:false, qrColor:"brand", customQrColor:"#202020", qrBackground:"white", customQrBackground:"#ffffff", complementaryColor:"#c9a66b", qrMode:"single", orderingEnabled:false, requireTableNumber:true };
   const [settings, setSettings] = useState<SettingsState>(() => {
     try { return { ...defaults, ...JSON.parse(localStorage.getItem(storageKey) || "{}") }; }
     catch { return defaults; }
