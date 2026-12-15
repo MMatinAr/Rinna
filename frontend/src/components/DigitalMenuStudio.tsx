@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { cafeApiFetch, cafeApiGetAll } from "../services/cafeApiClient";
 import { Check, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, Download, Eye, Palette, Settings, Sparkles, Utensils } from "lucide-react";
 
@@ -198,7 +198,7 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
             { id:"modern", name:"مدرن", desc:"رنگ‌های جسور، کارت‌های برجسته و شبکه پویا" },
             { id:"editorial", name:"مجله‌ای", desc:"عنوان بزرگ، تصویر شاخص و چیدمان نامتقارن" }
           ] as const).map(option => <button type="button" key={option.id} className={`cw-digital-option cw-digital-style-option ${option.id} ${settings.theme === option.id ? "selected" : ""}`} onClick={() => update({ theme: option.id })}>
-            <span className="cw-digital-style-swatch"><i/><i/><i/></span><b>{option.name}</b><small>{option.desc}</small>
+            <span className="cw-digital-style-swatch" style={{"--preview-brand":brandColor,"--preview-complement":settings.complementaryColor} as CSSProperties}><i/><i/><i/></span><b>{option.name}</b><small>{option.desc}</small>
           </button>)}
         </div>
         <div className="cw-digital-settings-heading cw-digital-subheading"><div><h2>رنگ‌های قالب</h2><p>رنگ اصلی از هویت کافه گرفته می‌شود؛ رنگ مکمل را خودت انتخاب کن.</p></div></div>
