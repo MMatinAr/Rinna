@@ -20,6 +20,12 @@ const API_BASE_RAW=import.meta.env.VITE_API_BASE_URL||"";
 const API_BASE_NO_TRAILING=API_BASE_RAW.endsWith("/")?API_BASE_RAW.slice(0,-1):API_BASE_RAW;
 const API_BASE=API_BASE_NO_TRAILING.endsWith("/api/v1")?API_BASE_NO_TRAILING.slice(0,-7):API_BASE_NO_TRAILING;
 type Option = { label: string; value: string };
+const qrColorLuminance = (hex:string) => {
+  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return 1;
+  const channels=[1,3,5].map(index=>parseInt(hex.slice(index,index+2),16)/255).map(value=>value<=0.04045?value/12.92:Math.pow((value+0.055)/1.055,2));
+  return 0.2126*channels[0]+0.7152*channels[1]+0.0722*channels[2];
+};
+const qrColorReadable = (hex:string) => qrColorLuminance(hex) <= 0.48;
 
 function StudioSelect({ value, options, onChange }: { value: string; options: Option[]; onChange: (value: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -55,7 +61,8 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
   const [tableQrRefresh, setTableQrRefresh] = useState(0);
   const publicUrl = `${window.location.origin}/menu/${encodeURIComponent(cafeSlug)}`;
   const previewUrl = `${window.location.origin}/menu-preview/${encodeURIComponent(cafeSlug)}`;
-  const resolvedQrColor = settings.qrColor === "brand" ? brandColor : settings.qrColor === "black" ? "#171717" : settings.customQrColor;
+  const requestedQrColor = settings.qrColor === "brand" ? brandColor : settings.qrColor === "black" ? "#171717" : settings.customQrColor;
+  const resolvedQrColor = qrColorReadable(requestedQrColor) ? requestedQrColor : "#171717";
   const qrInk = /^#[0-9a-fA-F]{6}$/.test(resolvedQrColor) ? resolvedQrColor.slice(1) : "171717";
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=360x360&format=png&margin=14&color=${qrInk}&bgcolor=FFFFFF&data=${encodeURIComponent(publicUrl)}`;
   const update = (patch: Partial<SettingsState>) => { setSettings(current => ({ ...current, ...patch })); setServerSynced(false); };
@@ -156,6 +163,7 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
   };
   const saveQrColor = () => {
     if (settings.qrColor === "custom" && !/^#[0-9a-fA-F]{6}$/.test(qrColorDraft)) { toast("کد رنگ معتبر نیست."); return; }
+    if (settings.qrColor === "custom" && !qrColorReadable(qrColorDraft)) { toast("این رنگ برای اسکن QR بیش از حد روشن است؛ رنگ تیره‌تری انتخاب کنید."); return; }
     update({ customQrColor: qrColorDraft }); setShowQrSettings(false); toast("رنگ QR تغییر کرد.");
   };
 
