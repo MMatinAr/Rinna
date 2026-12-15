@@ -33,6 +33,7 @@ from .models import (
     Cafe,
     CafeCart,
     CafeEmployee,
+    DigitalMenuSettings,
     CafePartnershipRequest,
     CafeProduct,
     CafeProductAddon,
@@ -1522,14 +1523,95 @@ class TableQrTests(CafeApiTestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(
             response.data["qr_url"],
-            f"{settings.FRONTEND_BASE_URL}/cafe/{self.cafe.slug}"
-            f"/table/{self.table.qr_token}",
+            f"{settings.FRONTEND_BASE_URL}/menu/{self.cafe.slug}"
+            f"?tableToken={self.table.qr_token}",
         )
 
     def test_each_table_gets_its_own_token(self):
         other = CafeTable.objects.create(cafe=self.cafe, table_number="8")
 
         self.assertNotEqual(self.table.qr_token, other.qr_token)
+
+    def test_manager_updates_digital_menu_settings(self):
+        self.authenticate(self.manager)
+
+        response = self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {
+                "theme": "editorial",
+                "appearance": "dark",
+                "show_images": True,
+                "ordering_enabled": True,
+                "is_published": True,
+                "qr_mode": "per_table",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["theme"], "editorial")
+        self.assertTrue(response.data["show_images"])
+        self.assertTrue(response.data["is_published"])
+
+    def test_public_order_waits_for_cashier_approval(self):
+        DigitalMenuSettings.objects.create(
+            cafe=self.cafe,
+            is_published=True,
+            ordering_enabled=True,
+            qr_mode=DigitalMenuSettings.QrMode.SINGLE,
+            require_table_number=True,
+        )
+        product = CafeProduct.objects.create(
+            cafe=self.cafe,
+            name="اسپرسو",
+            price=80000,
+            status=CafeProduct.Status.PUBLISHED,
+        )
+
+        response = self.client.post(
+            reverse("cafe-public-order-create", kwargs={"cafe_slug": self.cafe.slug}),
+            {
+                "table_number": "7",
+                "items": [{"cafe_product": product.pk, "quantity": 2}],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["status"], "pending_approval")
+        self.assertEqual(response.data["payment_status"], "unpaid")
+        self.assertEqual(response.data["total_price"], "160000.00")
+        self.assertEqual(response.data["table"]["table_number"], "7")
+
+    def test_public_order_rejects_unknown_table(self):
+        DigitalMenuSettings.objects.create(
+            cafe=self.cafe,
+            is_published=True,
+            ordering_enabled=True,
+            qr_mode=DigitalMenuSettings.QrMode.SINGLE,
+            require_table_number=True,
+        )
+        product = CafeProduct.objects.create(
+            cafe=self.cafe, name="اسپرسو", price=80000,
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        response = self.client.post(
+            reverse("cafe-public-order-create", kwargs={"cafe_slug": self.cafe.slug}),
+            {"table_number": "999", "items": [{"cafe_product": product.pk, "quantity": 1}]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_cashier_can_accept_online_order(self):
+        order = self._place_order()
+        self.staff_membership.role = CafeEmployee.Role.CASHIER
+        self.staff_membership.save(update_fields=["role"])
+        self.authenticate(self.staff)
+
+        response = self.client.post(self.url("cafe-order-accept", pk=order.pk))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], "registered")
 
     def test_guest_opens_the_menu_from_the_token(self):
         category = ProductCategory.objects.create(cafe=self.cafe, name="قهوه گرم")
