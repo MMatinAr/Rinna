@@ -5,7 +5,7 @@ import {
   Check, AlertTriangle, Layers3, Power, Copy, ImagePlus, RefreshCw
 } from "lucide-react";
 import { cafeCategories, cafeStarterCatalog, type CafeAddon, type CafeIngredient, type CafeMenuItem } from "../data/cafeCatalog";
-import { cafeApiFetch, getBackendAuthSession } from "../services/cafeApiClient";
+import { cafeApiFetch, cafeApiGetAll, getBackendAuthSession } from "../services/cafeApiClient";
 import "./CafeMenuManagement.css";
 
 type StockItem = { id?: string; name: string; unit: string; qty: number; min: number; unitPrice?: number };
@@ -215,10 +215,7 @@ export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddon
     }
     setSyncingProducts(true);
     try {
-      const categoriesResponse = await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/menu/categories/`);
-      if (!categoriesResponse.ok) throw new Error("دریافت دسته‌بندی‌های سرور ناموفق بود.");
-      const categoriesPayload = await categoriesResponse.json();
-      const categories = (Array.isArray(categoriesPayload) ? categoriesPayload : categoriesPayload.results || []) as {id:number;name:string;sort_order?:number}[];
+      const categories = await cafeApiGetAll<{id:number;name:string;sort_order?:number}>(`/cafe/${encodeURIComponent(cafeSlug)}/menu/categories/`);
       const categoryIds = new Map(categories.map(item => [item.name, item.id]));
       const categoryNames = [...new Set(products.map(item => item.category.trim()).filter(Boolean))];
       for (const name of categoryNames) {
@@ -233,10 +230,7 @@ export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddon
         categories.push(created);
       }
 
-      const addonsResponse = await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/menu/addons/`);
-      if (!addonsResponse.ok) throw new Error("دریافت افزودنی‌های سرور ناموفق بود.");
-      const addonsPayload = await addonsResponse.json();
-      const remoteAddons = (Array.isArray(addonsPayload) ? addonsPayload : addonsPayload.results || []) as {id:number;name:string;price:string|number;status:string}[];
+      const remoteAddons = await cafeApiGetAll<{id:number;name:string;price:string|number;status:string}>(`/cafe/${encodeURIComponent(cafeSlug)}/menu/addons/`);
       const addonBackendIds = new Map<string,number>();
       for (const addon of addonCatalog) {
         const existing = remoteAddons.find(remote => remote.id === addon.backendId || remote.name === addon.name);
@@ -252,10 +246,7 @@ export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddon
       }
       setAddons(current=>current.map(addon=>addonBackendIds.has(addon.id)?{...addon,backendId:addonBackendIds.get(addon.id)}:addon));
 
-      const productsResponse = await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/menu/products/`);
-      if (!productsResponse.ok) throw new Error("دریافت محصولات سرور ناموفق بود.");
-      const productsPayload = await productsResponse.json();
-      const remoteProducts = (Array.isArray(productsPayload) ? productsPayload : productsPayload.results || []) as {id:number;name:string;category_name?:string|null;image?:string|null}[];
+      const remoteProducts = await cafeApiGetAll<{id:number;name:string;category_name?:string|null;image?:string|null}>(`/cafe/${encodeURIComponent(cafeSlug)}/menu/products/`);
       const backendIds = new Map<string,number>();
 
       for (const item of products) {
