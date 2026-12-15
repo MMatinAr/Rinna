@@ -22,6 +22,7 @@ type PublicMenuPayload = {
 type CartLine = { key:string; item:PublicMenuItem; quantity:number; addonIds:string[] };
 const API_BASE=(import.meta.env.VITE_API_BASE_URL||"").replace(/\/$/,"").replace(/\/api\/v1$/,"");
 const money=(value:number)=>new Intl.NumberFormat("fa-IR").format(Math.round(value))+" تومان";
+const mediaUrl=(value?:string)=>!value?undefined:/^https?:\\/\\//i.test(value)?value:`${API_BASE}${value.startsWith("/")?value:"/"+value}`;
 const asBool=(value:unknown,fallback:boolean)=>typeof value==="boolean"?value:fallback;
 
 function localMenu(slug:string,allowDraft:boolean):PublicMenuPayload|null {
@@ -49,7 +50,7 @@ function mapApiMenu(data:any):PublicMenuPayload {
   for(const category of data.categories||[])for(const product of category.products||[])items.push({
     id:String(product.id),name:product.name,categoryId:String(category.id),category:category.name,
     description:product.description||"",price:Number(product.price||0),available:Boolean(product.is_orderable),
-    imageUrl:product.image||undefined,addons:(product.addons||[]).map((addon:any)=>({id:String(addon.id),name:addon.name,price:Number(addon.price||0),description:addon.description||""}))
+    imageUrl:mediaUrl(product.image),addons:(product.addons||[]).map((addon:any)=>({id:String(addon.id),name:addon.name,price:Number(addon.price||0),description:addon.description||""}))
   });
   for(const product of data.uncategorized_products||[])items.push({
     id:String(product.id),name:product.name,description:product.description||"",
@@ -57,7 +58,7 @@ function mapApiMenu(data:any):PublicMenuPayload {
     addons:(product.addons||[]).map((addon:any)=>({id:String(addon.id),name:addon.name,price:Number(addon.price||0),description:addon.description||""}))
   });
   const raw=data.settings||{};
-  return {cafe:{slug:data.cafe?.slug,name:data.cafe?.name||"کافه",brandColor:data.cafe?.brand_color||"#547a68",logo:data.cafe?.logo},settings:{
+  return {cafe:{slug:data.cafe?.slug,name:data.cafe?.name||"کافه",brandColor:data.cafe?.brand_color||"#547a68",logo:mediaUrl(data.cafe?.logo)},settings:{
     theme:raw.theme||"minimal",appearance:raw.appearance||"light",
     showImages:asBool(raw.show_images,false),showPrices:asBool(raw.show_prices,true),
     showUnavailable:asBool(raw.show_unavailable,false),published:asBool(raw.is_published,true),
