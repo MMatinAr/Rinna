@@ -66,6 +66,13 @@ class DigitalMenuSettings(models.Model):
         BRAND = "brand", "رنگ سازمانی"
         CUSTOM = "custom", "رنگ دلخواه"
 
+    class QrBackgroundMode(models.TextChoices):
+        TRANSPARENT = "transparent", "شفاف"
+        BLACK = "black", "مشکی"
+        WHITE = "white", "سفید"
+        BRAND = "brand", "رنگ سازمانی"
+        CUSTOM = "custom", "رنگ دلخواه"
+
     cafe = models.OneToOneField(
         Cafe, on_delete=models.CASCADE, related_name="digital_menu_settings"
     )
@@ -80,6 +87,9 @@ class DigitalMenuSettings(models.Model):
     require_table_number = models.BooleanField(default=True)
     qr_color_mode = models.CharField(max_length=20, choices=QrColorMode.choices, default=QrColorMode.BRAND)
     qr_custom_color = models.CharField(max_length=7, default="#202020", validators=[HEX_COLOR_VALIDATOR])
+    qr_background_mode = models.CharField(max_length=20, choices=QrBackgroundMode.choices, default=QrBackgroundMode.WHITE)
+    qr_custom_background = models.CharField(max_length=7, default="#ffffff", validators=[HEX_COLOR_VALIDATOR])
+    complementary_color = models.CharField(max_length=7, default="#c9a66b", validators=[HEX_COLOR_VALIDATOR])
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self) -> str:
