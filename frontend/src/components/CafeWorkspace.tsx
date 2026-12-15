@@ -13,12 +13,10 @@ import {
   type CafeAddon, type CafeIngredient, type CafeMenuItem
 } from "../data/cafeCatalog";
 import "./CafeWorkspace.css";
-const CAFE_API_BASE_RAW=import.meta.env.VITE_API_BASE_URL||"";
-const CAFE_API_BASE_NO_TRAILING=CAFE_API_BASE_RAW.endsWith("/")?CAFE_API_BASE_RAW.slice(0,-1):CAFE_API_BASE_RAW;
-const CAFE_API_BASE=CAFE_API_BASE_NO_TRAILING.endsWith("/api/v1")?CAFE_API_BASE_NO_TRAILING.slice(0,-7):CAFE_API_BASE_NO_TRAILING;
 
 import { CafeMenuManagement } from "./CafeMenuManagement";
 import DigitalMenuStudio from "./DigitalMenuStudio";
+import { cafeApiFetch } from "../services/cafeApi";
 import type { CafeAccount, CafeStaffAccount } from "../data/cafeOnboarding";
 import type { CafeCoffeePriceProposal } from "../services/coffeeMarketCafeBridge";
 
@@ -647,8 +645,8 @@ function PosPage({cafeSlug,items,addonCatalog,tables,shifts,staffName,storageKey
    const poll=async()=>{
      try{
        const [response,invoicesResponse]=await Promise.all([
-         fetch(`${CAFE_API_BASE}/cafe/${encodeURIComponent(cafeSlug)}/orders/?status=pending_approval`,{credentials:"include",headers:{Accept:"application/json"}}),
-         fetch(`${CAFE_API_BASE}/cafe/${encodeURIComponent(cafeSlug)}/invoices/?status=pending_payment`,{credentials:"include",headers:{Accept:"application/json"}})
+         cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/orders/?status=pending_approval`,{credentials:"include",headers:{Accept:"application/json"}}),
+         cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/invoices/?status=pending_payment`,{credentials:"include",headers:{Accept:"application/json"}})
        ]);
        if(!response.ok){if(active)setOnlineOrdersStatus(response.status===401||response.status===403?"unauthorized":"offline");return;}
        const data=await response.json();
@@ -690,7 +688,7 @@ function PosPage({cafeSlug,items,addonCatalog,tables,shifts,staffName,storageKey
  };
  const acceptOnlineOrder=async(order:RemoteCafeOrder)=>{
    try{
-     const response=await fetch(`${CAFE_API_BASE}/cafe/${encodeURIComponent(cafeSlug)}/orders/${order.id}/accept/`,{method:"POST",credentials:"include",headers:{Accept:"application/json"}});
+     const response=await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/orders/${order.id}/accept/`,{method:"POST",credentials:"include",headers:{Accept:"application/json"}});
      if(!response.ok)throw new Error("تأیید سفارش در سرور انجام نشد.");
      const invoice=await response.json() as RemoteCafeInvoice;
      const sale=saleFromOnlineOrder(order,invoice);
@@ -702,7 +700,7 @@ function PosPage({cafeSlug,items,addonCatalog,tables,shifts,staffName,storageKey
  };
  const rejectOnlineOrder=async(order:RemoteCafeOrder)=>{
    try{
-     const response=await fetch(`${CAFE_API_BASE}/cafe/${encodeURIComponent(cafeSlug)}/orders/${order.id}/reject/`,{method:"POST",credentials:"include",headers:{Accept:"application/json"}});
+     const response=await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/orders/${order.id}/reject/`,{method:"POST",credentials:"include",headers:{Accept:"application/json"}});
      if(!response.ok)throw new Error("رد سفارش در سرور انجام نشد.");
      setOnlineOrders(current=>current.filter(item=>item.id!==order.id));
      toast(`سفارش ${order.order_number} رد شد.`);
@@ -739,7 +737,7 @@ function PosPage({cafeSlug,items,addonCatalog,tables,shifts,staffName,storageKey
     if(!currentShift){toast("ابتدا از بخش مدیریت شیفت، یک شیفت را شروع کنید.");return;}
     if(sale.sourceOrderId){
       try{
-        const response=await fetch(`${CAFE_API_BASE}/cafe/${encodeURIComponent(cafeSlug)}/orders/${sale.sourceOrderId}/payment/`,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({paid:true})});
+        const response=await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/orders/${sale.sourceOrderId}/payment/`,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({paid:true})});
         if(!response.ok)throw new Error("ثبت پرداخت سفارش آنلاین در سرور ناموفق بود.");
       }catch(error){toast(error instanceof Error?error.message:"ارتباط با سرور برقرار نشد.");return;}
     }
