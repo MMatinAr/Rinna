@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { cafeApiFetch } from "../services/cafeApi";
+import { cafeApiFetch } from "../services/cafeApiClient";
 import { Check, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, Download, Eye, Palette, Settings, Sparkles, Utensils } from "lucide-react";
 
 type SettingsState = {
@@ -137,7 +137,7 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
   const persistSettings = async (next: SettingsState) => {
     setSaving(true);
     try {
-      const response = await fetch(`${API_BASE}/cafe/${encodeURIComponent(cafeSlug)}/digital-menu/settings/`, {
+      const response = await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/digital-menu/settings/`, {
         method:"PATCH", credentials:"include", headers:{"Content-Type":"application/json","Accept":"application/json"},
         body:JSON.stringify({
           theme:next.theme, appearance:next.appearance, show_images:next.showImages,
