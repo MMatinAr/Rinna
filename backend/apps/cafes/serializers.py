@@ -390,9 +390,13 @@ class PublicMenuProductSerializer(serializers.ModelSerializer):
         return obj.status == CafeProduct.Status.PUBLISHED
 
     def get_addons(self, obj):
-        return PublicMenuAddonSerializer(
-            [link.addon for link in obj.menu_addons], many=True
-        ).data
+        active_addons = [
+            link.addon
+            for link in obj.menu_addons.select_related("addon").filter(
+                addon__status=Addon.Status.ACTIVE
+            )
+        ]
+        return PublicMenuAddonSerializer(active_addons, many=True).data
 
 
 class PublicMenuCategorySerializer(serializers.ModelSerializer):
