@@ -655,3 +655,9 @@
  .cw-digital-studio .cw-setting-row{align-items:center}
  .cw-qr-background-options{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+.cw-digital-studio .cw-button,.cw-digital-studio .cw-text-button{white-space:nowrap}
+.cw-digital-studio .cw-digital-preview-link,.cw-digital-studio .cw-digital-photo-link{min-width:0}
+.cw-digital-studio .cw-digital-preview-link>div,.cw-digital-studio .cw-digital-photo-link>div{flex:1}
+.cw-digital-studio .cw-digital-publish-button,.cw-digital-studio .cw-digital-save-button{min-height:46px}
+.cw-digital-studio .cw-digital-select .cw-select-trigger{height:44px}
