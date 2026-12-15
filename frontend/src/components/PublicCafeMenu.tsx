@@ -7,7 +7,7 @@ type MenuSettings = {
   theme:"minimal"|"classic"|"modern"|"editorial";
   appearance:"light"|"dark"|"system";
   showImages:boolean; showPrices:boolean; showUnavailable:boolean; published:boolean;
-  orderingEnabled:boolean; qrMode:"single"|"per_table"; requireTableNumber:boolean;
+  orderingEnabled:boolean; qrMode:"single"|"per_table"; requireTableNumber:boolean; complementaryColor:string;
 };
 type MenuAddon = { id:string; name:string; price:number; description?:string };
 type PublicMenuItem = {
@@ -41,7 +41,7 @@ function localMenu(slug:string,allowDraft:boolean):PublicMenuPayload|null {
       showImages:asBool(settings.showImages,false),showPrices:asBool(settings.showPrices,true),
       showUnavailable:asBool(settings.showUnavailable,false),published:Boolean(settings.published),
       orderingEnabled:Boolean(settings.orderingEnabled),qrMode:settings.qrMode||"single",
-      requireTableNumber:asBool(settings.requireTableNumber,true)
+      requireTableNumber:asBool(settings.requireTableNumber,true),complementaryColor:settings.complementaryColor||brandColor
     },categories:Array.from(new Set<string>(items.map((item:any)=>String(item.category||"")).filter((value:string)=>Boolean(value)))).map((name,index)=>({id:name,name,sortOrder:index})),
     items:items.map((item:any)=>({id:String(item.id),name:item.name,category:item.category,description:item.description||"",price:Number(item.price||0),available:Boolean(item.active),imageUrl:item.imageUrl,addons:(item.addons||[]).map((addon:any)=>({id:String(addon.id),name:addon.name,price:Number(addon.price||0)}))}))};
   } catch {return null;}
@@ -66,7 +66,7 @@ function mapApiMenu(data:any):PublicMenuPayload {
     showImages:asBool(raw.show_images,false),showPrices:asBool(raw.show_prices,true),
     showUnavailable:asBool(raw.show_unavailable,false),published:asBool(raw.is_published,true),
     orderingEnabled:Boolean(raw.ordering_enabled),qrMode:raw.qr_mode||"single",
-    requireTableNumber:asBool(raw.require_table_number,true)
+    requireTableNumber:asBool(raw.require_table_number,true),complementaryColor:raw.complementary_color||data.cafe?.brand_color||"#547a68"
   },categories,items};
 }
 
@@ -185,7 +185,7 @@ export default function PublicCafeMenu({previewMode=false}:{previewMode?:boolean
   if(loading)return <main className="public-menu-shell" dir="rtl"><div className="public-menu-loading"><LoaderCircle className="public-menu-spin" size={28}/><span>در حال دریافت منوی کافه…</span></div></main>;
   if(failed||!payload)return <main className="public-menu-shell" dir="rtl"><div className="public-menu-unavailable"><span><Store size={25}/></span><h1>{previewMode?"پیش‌نمایش آماده نیست":"منو در دسترس نیست"}</h1><p>{previewMode?"برای دیدن پیش‌نمایش، ابتدا محصولات و تنظیمات منو را در همین حساب ذخیره کنید.":"این کافه هنوز منوی دیجیتال خود را منتشر نکرده یا سرویس منوی عمومی در دسترس نیست."}</p><a href="/">بازگشت به RINNA</a></div></main>;
 
-  return <main className={`public-menu-shell appearance-${appearance} ${previewMode?"is-preview":""}`} dir="rtl" style={{"--public-accent":accent} as CSSProperties}>
+  return <main className={`public-menu-shell appearance-${appearance} ${previewMode?"is-preview":""}`} dir="rtl" style={{"--public-accent":accent,"--public-complement":payload.settings.complementaryColor||accent} as CSSProperties}>
     <div className={`public-menu-page theme-${theme} ${showImages?"has-images":"text-only"}`}>
       {previewMode&&<div className="public-menu-preview-ribbon"><span>PREVIEW MODE</span><b>این صفحه فقط پیش‌نمایش است و عمومی نیست.</b></div>}
       <header className="public-menu-header public-menu-reveal">
