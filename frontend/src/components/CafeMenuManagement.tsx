@@ -5,7 +5,7 @@ import {
   Check, AlertTriangle, Layers3, Power, Copy, ImagePlus, RefreshCw
 } from "lucide-react";
 import { cafeCategories, cafeStarterCatalog, type CafeAddon, type CafeIngredient, type CafeMenuItem } from "../data/cafeCatalog";
-import { cafeApiFetch, getBackendAuthSession } from "../services/cafeApi";
+import { cafeApiFetch, getBackendAuthSession } from "../services/cafeApiClient";
 import "./CafeMenuManagement.css";
 
 type StockItem = { id?: string; name: string; unit: string; qty: number; min: number; unitPrice?: number };
