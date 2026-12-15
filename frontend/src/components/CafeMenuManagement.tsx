@@ -268,13 +268,13 @@ export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddon
         form.append("name",item.name.trim());
         form.append("description",item.description || "");
         form.append("price",String(Math.max(0,item.price)));
-        form.append("status",item.active?"published":"draft");
+        form.append("status",item.active?"published":"unavailable");
         if (categoryId) form.append("category",String(categoryId));
         if (item.imageUrl?.startsWith("data:image/")) {
           const imageResponse = await fetch(item.imageUrl);
           const imageBlob = await imageResponse.blob();
           form.append("image",imageBlob,`${item.id}.webp`);
-        } else if (item.imageRemoved && existing?.image) {
+        } else if (item.imageRemoved && productId) {
           form.append("clear_image","true");
         }
         const endpoint = productId
