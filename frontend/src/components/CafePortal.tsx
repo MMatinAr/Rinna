@@ -3,7 +3,7 @@ import CafeWorkspace from "./CafeWorkspace";
 import { ArrowRight, Check, CheckCircle2, ChefHat, ChevronDown, Eye, EyeOff, KeyRound, LogOut, Plus, RefreshCw, ShieldCheck, Store, UserRound, Users } from "lucide-react";
 import { readCafeAccounts, saveCafeAccounts, type CafeAccount, type CafeStaffAccount } from "../data/cafeOnboarding";
 import { clearCoffeeAuthSession, getCoffeeAuthSession } from "../services/coffeeMarketIdentity";
-import { cafeApiUrl, clearBackendAuthSession, type BackendAuthSession } from "../services/cafeApi";
+import { cafeApiUrl, clearBackendAuthSession, type BackendAuthSession } from "../services/cafeApiClient";
 import { beginAuthVerification, clearCafePortalAccess, hasCafePortalAccess } from "../services/authVerification";
 import "./CafeOnboarding.css";
 
