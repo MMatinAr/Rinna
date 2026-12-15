@@ -99,7 +99,7 @@ flowchart TD
 | متد | مسیر | کاربرد |
 |---|---|---|
 | GET / PATCH | /cafe/{slug}/digital-menu/settings/ | دریافت و ذخیره تنظیمات منو |
-| GET | /cafe/{slug}/menu/ | دریافت منوی عمومی و تنظیمات نمایشی |
+| GET | /cafe/{slug}/menu/ | دریافت منوی عمومی و تنظیمات نمایشی |\n| GET | /cafe/{slug}/digital-menu/preview/ | پیش‌نمایش احراز هویت‌شده، حتی پیش از انتشار |
 | POST | /cafe/{slug}/public-orders/ | ثبت سفارش از QR عمومی یا اختصاصی |
 | GET | /cafe/{slug}/orders/?status=pending_approval | صف سفارش‌های منتظر تأیید در POS |
 | POST | /cafe/{slug}/orders/{id}/accept/ | تأیید سفارش توسط مدیر یا صندوق‌دار |
