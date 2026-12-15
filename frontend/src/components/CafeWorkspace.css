@@ -611,3 +611,6 @@
 .cw-digital-table-qr-grid img{width:116px;height:116px;object-fit:contain;background:#fff;border-radius:8px}
 .cw-digital-table-qr-grid b{font-size:11px}
 .cw-digital-table-qr-grid a{color:var(--cw-accent);font-size:10px;font-weight:800;text-decoration:none}
+
+.cw-digital-table-qr-loading{width:116px;height:116px;display:grid;place-items:center;border:1px dashed var(--cw-border);border-radius:8px;background:var(--cw-surface-2);color:var(--cw-muted);font-size:12px;font-weight:900;letter-spacing:2px}
+.cw-digital-table-qr-grid article>small{color:var(--cw-muted);font-size:9px}
