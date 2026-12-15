@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetSt
 import {
   Utensils, Plus, Package, Search, Pencil, Trash2, CheckCircle2, BookOpen,
   SlidersHorizontal, X, Coffee, ShoppingBag, ChevronDown,
-  Check, AlertTriangle, Layers3, Power, Copy, ImagePlus
+  Check, AlertTriangle, Layers3, Power, Copy, ImagePlus, RefreshCw
 } from "lucide-react";
 import { cafeCategories, cafeStarterCatalog, type CafeAddon, type CafeIngredient, type CafeMenuItem } from "../data/cafeCatalog";
+import { cafeApiFetch, getBackendAuthSession } from "../services/cafeApi";
 import "./CafeMenuManagement.css";
 
 type StockItem = { id?: string; name: string; unit: string; qty: number; min: number; unitPrice?: number };
@@ -177,8 +178,8 @@ function RecipeEditor({ title, name, setName, ingredients, setIngredients, inven
   </div>;
 }
 
-export function CafeMenuManagement({ items, setItems, addons, setAddons, inventoryItems, onRecipeSave, toast, materialsContent, onScanMenu }: {
-  items: CafeMenuItem[]; setItems: Dispatch<SetStateAction<CafeMenuItem[]>>;
+export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddons, inventoryItems, onRecipeSave, toast, materialsContent, onScanMenu }: {
+  cafeSlug: string; items: CafeMenuItem[]; setItems: Dispatch<SetStateAction<CafeMenuItem[]>>;
   addons: CafeAddon[]; setAddons: Dispatch<SetStateAction<CafeAddon[]>>;
   inventoryItems: StockItem[]; onRecipeSave: (ingredients: CafeIngredient[]) => CafeIngredient[];
   toast: (message: string) => void; materialsContent: ReactNode; onScanMenu: () => void;
@@ -195,6 +196,7 @@ export function CafeMenuManagement({ items, setItems, addons, setAddons, invento
   const [bulkAction, setBulkAction] = useState("activate");
   const [bulkValue, setBulkValue] = useState("10");
   const [bulkCategory, setBulkCategory] = useState("اسپرسو بار");
+  const [syncingProducts, setSyncingProducts] = useState(false);
 
   const visibleItems = useMemo(() => items.filter(item =>
     (category === "all" || item.category === category) &&
@@ -206,6 +208,78 @@ export function CafeMenuManagement({ items, setItems, addons, setAddons, invento
   const incompleteCount = items.filter(item => !item.ingredients.length || item.recipeNeedsReview).length;
 
   const openNewItem = () => setEditorItem({ id: "custom-" + Date.now(), name: "", category: category === "all" ? "اسپرسو بار" : category, price: 0, cost: 0, description: "", active: false, ingredients: [], addons: [], source: "custom", profitMultiplier: 2.8, unit: "عدد" });
+  const syncProductsToBackend = async (products: CafeMenuItem[]) => {
+    if (!cafeSlug || !getBackendAuthSession()) {
+      toast("برای همگام‌سازی منو، ابتدا با حساب متصل به بک‌اند وارد شوید.");
+      return;
+    }
+    setSyncingProducts(true);
+    try {
+      const categoriesResponse = await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/menu/categories/`);
+      if (!categoriesResponse.ok) throw new Error("دریافت دسته‌بندی‌های سرور ناموفق بود.");
+      const categoriesPayload = await categoriesResponse.json();
+      const categories = (Array.isArray(categoriesPayload) ? categoriesPayload : categoriesPayload.results || []) as {id:number;name:string;sort_order?:number}[];
+      const categoryIds = new Map(categories.map(item => [item.name, item.id]));
+      const categoryNames = [...new Set(products.map(item => item.category.trim()).filter(Boolean))];
+      for (const name of categoryNames) {
+        if (categoryIds.has(name)) continue;
+        const response = await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/menu/categories/`, {
+          method:"POST", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({name,sort_order:categories.length})
+        });
+        if (!response.ok) throw new Error(`ساخت دسته‌بندی «${name}» در سرور ناموفق بود.`);
+        const created = await response.json();
+        categoryIds.set(name, created.id);
+        categories.push(created);
+      }
+
+      const productsResponse = await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/menu/products/`);
+      if (!productsResponse.ok) throw new Error("دریافت محصولات سرور ناموفق بود.");
+      const productsPayload = await productsResponse.json();
+      const remoteProducts = (Array.isArray(productsPayload) ? productsPayload : productsPayload.results || []) as {id:number;name:string;category_name?:string|null;image?:string|null}[];
+      const backendIds = new Map<string,number>();
+
+      for (const item of products) {
+        const categoryId = categoryIds.get(item.category);
+        const existing = remoteProducts.find(product =>
+          product.id === item.backendId ||
+          (product.name === item.name && (product.category_name || "") === item.category)
+        );
+        const productId = item.backendId || existing?.id;
+        const form = new FormData();
+        form.append("name",item.name.trim());
+        form.append("description",item.description || "");
+        form.append("price",String(Math.max(0,item.price)));
+        form.append("status",item.active?"published":"draft");
+        if (categoryId) form.append("category",String(categoryId));
+        if (item.imageUrl?.startsWith("data:image/")) {
+          const imageResponse = await fetch(item.imageUrl);
+          const imageBlob = await imageResponse.blob();
+          form.append("image",imageBlob,`${item.id}.webp`);
+        } else if (item.imageRemoved && existing?.image) {
+          form.append("clear_image","true");
+        }
+        const endpoint = productId
+          ? `/cafe/${encodeURIComponent(cafeSlug)}/menu/products/${productId}/`
+          : `/cafe/${encodeURIComponent(cafeSlug)}/menu/products/`;
+        const response = await cafeApiFetch(endpoint,{method:productId?"PATCH":"POST",body:form});
+        if (!response.ok) {
+          const error = await response.json().catch(()=>({}));
+          throw new Error(typeof error.detail==="string"?error.detail:`همگام‌سازی محصول «${item.name}» ناموفق بود.`);
+        }
+        const saved = await response.json();
+        backendIds.set(item.id,Number(saved.id));
+      }
+
+      setItems(current=>current.map(item=>backendIds.has(item.id)?{...item,backendId:backendIds.get(item.id),imageRemoved:false}:item));
+      toast(`${number(backendIds.size)} محصول با قیمت، وضعیت انتشار و تصاویر به منوی سرور همگام شد.`);
+    } catch (error) {
+      toast(error instanceof Error?error.message:"همگام‌سازی منوی آنلاین انجام نشد.");
+    } finally {
+      setSyncingProducts(false);
+    }
+  };
+
   const saveItem = (recipeReviewed = false, recipeMultiplier = editorItem?.profitMultiplier ?? 2.8) => {
     if (!editorItem?.name.trim()) return;
     const ingredients = onRecipeSave(editorItem.ingredients);
@@ -214,7 +288,8 @@ export function CafeMenuManagement({ items, setItems, addons, setAddons, invento
     const updated = { ...editorItem, name: editorItem.name.trim(), ingredients, cost, profitMultiplier: recipeMultiplier, companionPriceModelVersion: 2, recipeNeedsReview: editorItem.recipeNeedsReview ? (!recipeReviewed || hasIncompleteRecipe) : false };
     setItems(current => current.some(item => item.id === updated.id) ? current.map(item => item.id === updated.id ? updated : item) : [updated, ...current]);
     setEditorItem(null);
-    toast("محصول و رسپی ذخیره شدند؛ مواد جدید به فهرست مواد اولیه متصل شدند.");
+    if(getBackendAuthSession()) void syncProductsToBackend([updated]);
+    else toast("محصول و رسپی در همین مرورگر ذخیره شدند؛ برای انتشار بین دستگاه‌ها، همگام‌سازی بک‌اند لازم است.");
   };
   const saveAddon = (_reviewed = true, recipeMultiplier = editorAddon?.profitMultiplier ?? 2.8) => {
     if (!editorAddon?.name.trim()) return;
@@ -264,7 +339,7 @@ export function CafeMenuManagement({ items, setItems, addons, setAddons, invento
   return <section className="cm-workspace">
     <header className="cm-page-heading">
       <div><span className="cm-kicker">CAFE MENU</span><h1>مدیریت منو</h1><p>محصولات، افزودنی‌ها، رسپی و مواد اولیه کافه</p></div>
-      <div className="cm-page-actions"><button className="cm-button cm-button-quiet" onClick={onScanMenu}><ShoppingBag size={16}/> اسکن منو</button><button className="cm-button cm-button-primary" onClick={openNewItem}><Plus size={17}/> محصول جدید</button></div>
+      <div className="cm-page-actions"><button className="cm-button cm-button-quiet" onClick={onScanMenu}><ShoppingBag size={16}/> اسکن منو</button><button className="cm-button cm-button-quiet" disabled={syncingProducts} onClick={()=>void syncProductsToBackend(items)}><RefreshCw size={15} className={syncingProducts?"cm-spin":""}/> {syncingProducts?"در حال همگام‌سازی…":"همگام‌سازی منوی آنلاین"}</button><button className="cm-button cm-button-primary" onClick={openNewItem}><Plus size={17}/> محصول جدید</button></div>
     </header>
     <div className="cm-tabs" role="tablist" aria-label="مدیریت منو">
       <button role="tab" aria-selected={tab === "products"} className={tab === "products" ? "active" : ""} onClick={() => setTab("products")}><Utensils size={17}/><span>محصولات و رسپی‌ها</span><b>{number(items.length)}</b></button>
