@@ -342,6 +342,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
         {page === "accounting" && <AccountingPage sales={transactions} expenses={expenses} setExpenses={setExpenses} toast={setToast}/> }
         
         {page === "menu" && <CafeMenuManagement
+          cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"}
           items={items}
           setItems={setItems}
           addons={addonCatalog}
