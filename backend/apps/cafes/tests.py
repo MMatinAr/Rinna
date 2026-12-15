@@ -1746,7 +1746,7 @@ class CartOrderTests(CafeApiTestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response.data["status"], "registered")
+        self.assertEqual(response.data["status"], "pending_approval")
         self.assertEqual(response.data["payment_status"], "unpaid")
         self.assertEqual(response.data["total_price"], "190000.00")
         item = response.data["items"][0]
@@ -1809,6 +1809,7 @@ class CartOrderTests(CafeApiTestCase):
         order = self._place_order()
         self.authenticate(self.manager)
 
+        accepted = self.client.post(self.url("cafe-order-accept", pk=order.pk))
         first = self.client.post(
             self.url("cafe-order-status", pk=order.pk),
             {"status": "preparing"},
@@ -1825,6 +1826,8 @@ class CartOrderTests(CafeApiTestCase):
             format="json",
         )
 
+        self.assertEqual(accepted.status_code, status.HTTP_200_OK)
+        self.assertEqual(accepted.data["status"], "registered")
         self.assertEqual(first.status_code, status.HTTP_200_OK)
         self.assertEqual(second.data["status"], "served")
         self.assertEqual(skipped.status_code, status.HTTP_400_BAD_REQUEST)
@@ -1845,6 +1848,7 @@ class CartOrderTests(CafeApiTestCase):
         order = self._place_order()
         self.authenticate(self.manager)
 
+        self.client.post(self.url("cafe-order-accept", pk=order.pk))
         response = self.client.post(
             self.url("cafe-order-payment", pk=order.pk),
             {"paid": True},
