@@ -154,7 +154,8 @@ class CafeDigitalMenuSettingsViewSet(CafeAccessMixin, viewsets.ViewSet):
 
     def _settings(self):
         settings_obj, _ = DigitalMenuSettings.objects.get_or_create(
-            cafe=self.membership.cafe
+            cafe=self.membership.cafe,
+            defaults={"is_published": True},
         )
         return settings_obj
 
