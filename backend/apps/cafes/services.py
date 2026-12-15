@@ -228,39 +228,76 @@ def table_qr_url(table: CafeTable) -> str:
     return f"{settings.FRONTEND_BASE_URL}/menu/{table.cafe.slug}?tableToken={table.qr_token}"
 
 
-def build_table_qr_png(table: CafeTable) -> bytes:
-    """The QR code image of one table as PNG bytes using the cafe's QR color."""
-    menu_settings = DigitalMenuSettings.objects.filter(cafe=table.cafe).first()
-    fill_color = "black"
+def _hex_luminance(color: str) -> float:
+    try:
+        channels = [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+        linear = [
+            channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+            for channel in channels
+        ]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    except (TypeError, ValueError, IndexError):
+        return 0.0
+
+
+def _digital_menu_qr_png(cafe: Cafe, data: str) -> bytes:
+    menu_settings = DigitalMenuSettings.objects.filter(cafe=cafe).first()
+    foreground = "#171717"
+    background = "white"
+    transparent = False
     if menu_settings is not None:
         if menu_settings.qr_color_mode == DigitalMenuSettings.QrColorMode.CUSTOM:
-            fill_color = menu_settings.qr_custom_color or "black"
+            foreground = menu_settings.qr_custom_color or foreground
         elif menu_settings.qr_color_mode == DigitalMenuSettings.QrColorMode.BRAND:
-            fill_color = table.cafe.brand_color or "black"
-    if isinstance(fill_color, str) and fill_color.startswith("#") and len(fill_color) == 7:
-        try:
-            channels = [int(fill_color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
-            linear = [
-                channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
-                for channel in channels
-            ]
-            luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
-            if luminance > 0.48:
-                fill_color = "black"
-        except ValueError:
-            fill_color = "black"
+            foreground = cafe.brand_color or foreground
+        background_mode = menu_settings.qr_background_mode
+        if background_mode == DigitalMenuSettings.QrBackgroundMode.TRANSPARENT:
+            transparent = True
+        elif background_mode == DigitalMenuSettings.QrBackgroundMode.BLACK:
+            background = "#171717"
+        elif background_mode == DigitalMenuSettings.QrBackgroundMode.BRAND:
+            background = cafe.brand_color or "white"
+        elif background_mode == DigitalMenuSettings.QrBackgroundMode.CUSTOM:
+            background = menu_settings.qr_custom_background or "white"
+    if transparent:
+        if _hex_luminance(foreground) > 0.48:
+            foreground = "#171717"
+    else:
+        background_luminance = _hex_luminance(background) if str(background).startswith("#") else 1.0
+        # Always preserve a strong foreground/background contrast for reliable scanning.
+        foreground = "#ffffff" if background_luminance < 0.35 else (
+            foreground if _hex_luminance(foreground) <= 0.48 else "#171717"
+        )
     qr = qrcode.QRCode(
         error_correction=qrcode.constants.ERROR_CORRECT_H,
         box_size=10,
         border=4,
     )
-    qr.add_data(table_qr_url(table))
+    qr.add_data(data)
     qr.make(fit=True)
-    image = qr.make_image(fill_color=fill_color, back_color="white")
+    image = qr.make_image(fill_color=foreground, back_color="white" if transparent else background)
+    if transparent:
+        pil_image = image.get_image().convert("RGBA")
+        pixels = [
+            (red, green, blue, 0 if red > 245 and green > 245 and blue > 245 else alpha)
+            for red, green, blue, alpha in pil_image.getdata()
+        ]
+        pil_image.putdata(pixels)
+        image = pil_image
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
 
+
+def build_table_qr_png(table: CafeTable) -> bytes:
+    """Build a table QR using the cafe's saved foreground/background settings."""
+    return _digital_menu_qr_png(table.cafe, table_qr_url(table))
+
+
+def build_menu_qr_png(cafe: Cafe) -> bytes:
+    """Build the public cafe menu QR using the saved QR appearance settings."""
+    public_url = f"{settings.FRONTEND_BASE_URL}/menu/{cafe.slug}"
+    return _digital_menu_qr_png(cafe, public_url)
 
 @transaction.atomic
 def rotate_table_qr_token(table: CafeTable) -> CafeTable:
