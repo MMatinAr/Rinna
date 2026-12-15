@@ -233,6 +233,24 @@ export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddon
         categories.push(created);
       }
 
+      const addonsResponse = await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/menu/addons/`);
+      if (!addonsResponse.ok) throw new Error("دریافت افزودنی‌های سرور ناموفق بود.");
+      const addonsPayload = await addonsResponse.json();
+      const remoteAddons = (Array.isArray(addonsPayload) ? addonsPayload : addonsPayload.results || []) as {id:number;name:string;price:string|number;status:string}[];
+      const addonBackendIds = new Map<string,number>();
+      for (const addon of addons) {
+        const existing = remoteAddons.find(remote => remote.id === addon.backendId || remote.name === addon.name);
+        const payload = { name:addon.name.trim(), description:"", price:String(Math.max(0,addon.price)), status:addon.active===false?"inactive":"active" };
+        const endpoint = existing
+          ? `/cafe/${encodeURIComponent(cafeSlug)}/menu/addons/${existing.id}/`
+          : `/cafe/${encodeURIComponent(cafeSlug)}/menu/addons/`;
+        const response = await cafeApiFetch(endpoint,{method:existing?"PATCH":"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+        if (!response.ok) throw new Error(`همگام‌سازی افزودنی «${addon.name}» ناموفق بود.`);
+        const saved = await response.json();
+        addonBackendIds.set(addon.id,Number(saved.id));
+      }
+      setAddons(current=>current.map(addon=>addonBackendIds.has(addon.id)?{...addon,backendId:addonBackendIds.get(addon.id)}:addon));
+
       const productsResponse = await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/menu/products/`);
       if (!productsResponse.ok) throw new Error("دریافت محصولات سرور ناموفق بود.");
       const productsPayload = await productsResponse.json();
@@ -268,10 +286,29 @@ export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddon
           throw new Error(typeof error.detail==="string"?error.detail:`همگام‌سازی محصول «${item.name}» ناموفق بود.`);
         }
         const saved = await response.json();
-        backendIds.set(item.id,Number(saved.id));
+        const savedProductId=Number(saved.id);
+        backendIds.set(item.id,savedProductId);
+        const desiredAddonIds=item.addons.filter(addon=>addon.active!==false).map(addon=>addonBackendIds.get(addon.id)).filter((id):id is number=>typeof id==="number");
+        const linksResponse=await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/menu/products/${savedProductId}/addons/`);
+        if(!linksResponse.ok)throw new Error(`دریافت افزودنی‌های محصول «${item.name}» ناموفق بود.`);
+        const linksPayload=await linksResponse.json();
+        const currentLinks=(Array.isArray(linksPayload)?linksPayload:linksPayload.results||[]) as {addon:number}[];
+        const desiredSet=new Set(desiredAddonIds);
+        for(const link of currentLinks){
+          if(!desiredSet.has(link.addon)){
+            const deleteResponse=await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/menu/products/${savedProductId}/addons/${link.addon}/`,{method:"DELETE"});
+            if(!deleteResponse.ok)throw new Error(`حذف افزودنی قدیمی از محصول «${item.name}» ناموفق بود.`);
+          }
+        }
+        const currentSet=new Set(currentLinks.map(link=>link.addon));
+        for(const addonId of desiredAddonIds){
+          if(currentSet.has(addonId))continue;
+          const linkResponse=await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/menu/products/${savedProductId}/addons/`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({addon:addonId})});
+          if(!linkResponse.ok)throw new Error(`اتصال افزودنی به محصول «${item.name}» ناموفق بود.`);
+        }
       }
 
-      setItems(current=>current.map(item=>backendIds.has(item.id)?{...item,backendId:backendIds.get(item.id),imageRemoved:false}:item));
+      setItems(current=>current.map(item=>backendIds.has(item.id)?{...item,backendId:backendIds.get(item.id),imageRemoved:false,addons:item.addons.map(addon=>addonBackendIds.has(addon.id)?{...addon,backendId:addonBackendIds.get(addon.id)}:addon)}:item));
       toast(`${number(backendIds.size)} محصول با قیمت، وضعیت انتشار و تصاویر به منوی سرور همگام شد.`);
     } catch (error) {
       toast(error instanceof Error?error.message:"همگام‌سازی منوی آنلاین انجام نشد.");
