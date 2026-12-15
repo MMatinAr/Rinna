@@ -12,6 +12,7 @@ from .models import (
     CafeCartItem,
     CafeCartItemAddon,
     CafeEmployee,
+    CafeInvoice,
     DigitalMenuSettings,
     CafeOrder,
     CafeOrderItem,
@@ -548,6 +549,18 @@ class CafeOrderSerializer(serializers.ModelSerializer):
             "items",
             "created_at",
             "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class CafeInvoiceSerializer(serializers.ModelSerializer):
+    order = CafeOrderSerializer(read_only=True)
+
+    class Meta:
+        model = CafeInvoice
+        fields = [
+            "id", "invoice_number", "status", "subtotal", "total_price",
+            "created_at", "paid_at", "updated_at", "order",
         ]
         read_only_fields = fields
 
