@@ -16,7 +16,7 @@ import "./CafeWorkspace.css";
 
 import { CafeMenuManagement } from "./CafeMenuManagement";
 import DigitalMenuStudio from "./DigitalMenuStudio";
-import { cafeApiFetch } from "../services/cafeApi";
+import { cafeApiFetch } from "../services/cafeApiClient";
 import type { CafeAccount, CafeStaffAccount } from "../data/cafeOnboarding";
 import type { CafeCoffeePriceProposal } from "../services/coffeeMarketCafeBridge";
 
