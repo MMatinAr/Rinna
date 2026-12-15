@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import { AlertCircle, ArrowDown, Check, Coffee, LoaderCircle, Minus, Plus, Search, ShoppingBag, Store, X } from "lucide-react";
+import { AlertCircle, ArrowDown, Coffee, LoaderCircle, Minus, Plus, Search, ShoppingBag, Store, X } from "lucide-react";
 import "./PublicCafeMenu.css";
 
 type MenuSettings = {
@@ -68,7 +68,7 @@ function mapApiMenu(data:any):PublicMenuPayload {
 
 export default function PublicCafeMenu({previewMode=false}:{previewMode?:boolean}) {
   const pathParts=window.location.pathname.split("/").filter(Boolean);
-  const slug=decodeURIComponent(pathParts[previewMode?1:1]||"");
+  const slug=decodeURIComponent(pathParts[1]||"");
   const tableToken=new URLSearchParams(window.location.search).get("tableToken")||"";
   const [payload,setPayload]=useState<PublicMenuPayload|null>(null);
   const [loading,setLoading]=useState(true);
@@ -155,7 +155,6 @@ export default function PublicCafeMenu({previewMode=false}:{previewMode?:boolean
       const response=await fetch(`${API_BASE}/cafe/${encodeURIComponent(slug)}/public-orders/`,{
         method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},
         body:JSON.stringify({
-          tableToken:payload.settings.qrMode==="per_table"?tableToken:undefined,
           table_number:payload.settings.qrMode==="single"&&payload.settings.requireTableNumber?tableNumber.trim():undefined,
           table_token:payload.settings.qrMode==="per_table"?tableToken:undefined,
           items:cartItems.map(line=>({cafe_product:Number(line.item.id),quantity:line.quantity,addon_ids:line.addonIds.map(Number)}))
