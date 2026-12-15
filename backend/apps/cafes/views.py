@@ -2,7 +2,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
@@ -31,6 +31,7 @@ from .models import (
     Addon,
     Cafe,
     CafeEmployee,
+    DigitalMenuSettings,
     CafeProduct,
     CafeProductAddon,
     CafeCart,
@@ -48,6 +49,8 @@ from .serializers import (
     CafeProductSerializer,
     CafeSerializer,
     CafeTableSerializer,
+    DigitalMenuSettingsSerializer,
+    PublicCafeOrderCreateSerializer,
     ProductCategorySerializer,
     CafeCartSerializer,
     CafeOrderPaymentSerializer,
@@ -69,6 +72,7 @@ from .services import (
     ensure_category_has_no_products,
     ensure_not_last_manager,
     public_menu,
+    create_public_cafe_order,
     rotate_table_qr_token,
     add_cart_item,
     advance_cafe_order_status,
@@ -106,8 +110,13 @@ class CafeAccessMixin:
             raise PermissionDenied("این کافه فعال نیست.")
 
         is_write = request.method not in permissions.SAFE_METHODS
-        if is_write and membership.role != CafeEmployee.Role.MANAGER:
-            raise PermissionDenied("فقط مدیر کافه مجاز به این عملیات است.")
+        cashier_order_action = (
+            membership.role == CafeEmployee.Role.CASHIER
+            and self.__class__.__name__ == "CafeOrderViewSet"
+            and self.action in {"accept", "reject", "payment"}
+        )
+        if is_write and membership.role != CafeEmployee.Role.MANAGER and not cashier_order_action:
+            raise PermissionDenied("فقط مدیر کافه یا صندوق‌دار مجاز به این عملیات است.")
 
         self.membership = membership
 
@@ -138,6 +147,50 @@ class CafeViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             serializer.save()
             return Response(serializer.data)
         return Response(self.get_serializer(cafe).data)
+
+
+class CafeDigitalMenuSettingsViewSet(CafeAccessMixin, viewsets.ViewSet):
+    """Read and update the digital-menu settings of the authenticated cafe."""
+
+    def _settings(self):
+        settings_obj, _ = DigitalMenuSettings.objects.get_or_create(
+            cafe=self.membership.cafe
+        )
+        return settings_obj
+
+    def retrieve(self, request, *args, **kwargs):
+        return Response(DigitalMenuSettingsSerializer(self._settings()).data)
+
+    def partial_update(self, request, *args, **kwargs):
+        settings_obj = self._settings()
+        serializer = DigitalMenuSettingsSerializer(
+            settings_obj, data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+
+class PublicCafeOrderViewSet(viewsets.ViewSet):
+    """Anonymous order submission from a published menu; prices are server-owned."""
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "cafe-qr-write"
+
+    def create(self, request, *args, **kwargs):
+        cafe = get_object_or_404(
+            Cafe, slug=kwargs["cafe_slug"], status=Cafe.Status.ACTIVE
+        )
+        serializer = PublicCafeOrderCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        order = run_service(
+            create_public_cafe_order,
+            cafe=cafe,
+            **serializer.validated_data,
+        )
+        return Response(CafeOrderSerializer(order).data, status=status.HTTP_201_CREATED)
 
 
 class CafeEmployeeViewSet(CafeAccessMixin, viewsets.ModelViewSet):
@@ -306,7 +359,11 @@ class PublicCafeMenuViewSet(viewsets.ModelViewSet):
         return Cafe.objects.filter(status=Cafe.Status.ACTIVE)
 
     def retrieve(self, request, *args, **kwargs):
-        return Response(PublicCafeMenuSerializer(public_menu(self.get_object())).data)
+        cafe = self.get_object()
+        menu_settings = DigitalMenuSettings.objects.filter(cafe=cafe).first()
+        if menu_settings is not None and not menu_settings.is_published:
+            raise NotFound("منوی این کافه منتشر نشده است.")
+        return Response(PublicCafeMenuSerializer(public_menu(cafe)).data)
 
 
 class PublicCafeTableMenuView(viewsets.ModelViewSet):
@@ -324,6 +381,9 @@ class PublicCafeTableMenuView(viewsets.ModelViewSet):
 
     def retrieve(self, request, *args, **kwargs):
         table = run_service(table_by_qr_token, qr_token=kwargs["qr_token"])
+        menu_settings = DigitalMenuSettings.objects.filter(cafe=table.cafe).first()
+        if menu_settings is not None and not menu_settings.is_published:
+            raise NotFound("منوی این کافه منتشر نشده است.")
         payload = PublicCafeMenuSerializer(public_menu(table.cafe)).data
         payload["table"] = PublicTableSerializer(table).data
         return Response(payload)
@@ -478,6 +538,24 @@ class CafeOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
                 raise ValidationError({"status": "وضعیت سفارش معتبر نیست."})
             queryset = queryset.filter(status=order_status)
         return queryset
+
+    @action(detail=True, methods=["post"], url_path="accept", url_name="accept")
+    def accept(self, request, *args, **kwargs):
+        order = run_service(
+            advance_cafe_order_status,
+            order=self.get_object(),
+            new_status=CafeOrder.Status.REGISTERED,
+        )
+        return Response(self.get_serializer(order).data)
+
+    @action(detail=True, methods=["post"], url_path="reject", url_name="reject")
+    def reject(self, request, *args, **kwargs):
+        order = run_service(
+            advance_cafe_order_status,
+            order=self.get_object(),
+            new_status=CafeOrder.Status.REJECTED,
+        )
+        return Response(self.get_serializer(order).data)
 
     @action(detail=True, methods=["post"], url_path="status", url_name="status")
     def change_status(self, request, *args, **kwargs):
