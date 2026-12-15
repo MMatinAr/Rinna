@@ -3,6 +3,7 @@ from django.urls import path
 from .views import (
     AddonViewSet,
     CafeEmployeeViewSet,
+    CafeInvoiceViewSet,
     CafeOrderViewSet,
     CafeProductAddonViewSet,
     CafeProductViewSet,
