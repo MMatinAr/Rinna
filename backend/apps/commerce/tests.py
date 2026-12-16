@@ -30,6 +30,18 @@ class DistributorProcurementTests(TestCase):
         self.assertEqual(line.unit_price, Decimal("50000"))
         self.assertEqual(order.total, Decimal("150000.00"))
 
+    def test_same_idempotency_key_does_not_reserve_twice(self):
+        kwargs = dict(
+            cafe=self.cafe, user=self.cafe_user, distributor=self.distributor,
+            items=[{"product_id": self.product.pk, "quantity": Decimal("3")}],
+            idempotency_key="same-request-key",
+        )
+        first = create_distributor_order(**kwargs)
+        second = create_distributor_order(**kwargs)
+        self.product.refresh_from_db()
+        self.assertEqual(first.pk, second.pk)
+        self.assertEqual(self.product.reserved_quantity, Decimal("3"))
+
     def test_cancel_releases_reserved_stock(self):
         order = create_distributor_order(cafe=self.cafe, user=self.cafe_user, distributor=self.distributor, items=[{"product_id": self.product.pk, "quantity": Decimal("3")}])
         transition_distributor_order(order=order, new_status=DistributorOrder.Status.CANCELLED, user=self.owner)
