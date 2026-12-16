@@ -2,6 +2,7 @@ import django.db.models.deletion
 from decimal import Decimal
 from django.conf import settings
 from django.db import migrations, models
+from django.utils import timezone
 
 
 class Migration(migrations.Migration):
@@ -123,7 +124,7 @@ class Migration(migrations.Migration):
                 ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
                 ("previous_price", models.DecimalField(decimal_places=2, max_digits=14)),
                 ("new_price", models.DecimalField(decimal_places=2, max_digits=14)),
-                ("effective_at", models.DateTimeField()),
+                ("effective_at", models.DateTimeField(default=timezone.now)),
                 ("note", models.CharField(blank=True, max_length=240)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 ("changed_by", models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, to=settings.AUTH_USER_MODEL)),
