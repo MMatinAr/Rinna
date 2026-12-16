@@ -7,7 +7,11 @@ from .models import Distributor, DistributorEmployee, DistributorInventoryMoveme
 
 
 @transaction.atomic
-def create_distributor_order(*, cafe, user, distributor, items, delivery_address="", requested_delivery_date=None, notes="", shipping_fee=Decimal("0")):
+def create_distributor_order(*, cafe, user, distributor, items, delivery_address="", requested_delivery_date=None, notes="", shipping_fee=Decimal("0"), idempotency_key=""):
+    if idempotency_key:
+        existing = DistributorOrder.objects.filter(cafe=cafe, idempotency_key=idempotency_key).first()
+        if existing is not None:
+            return existing
     if distributor.status != Distributor.Status.ACTIVE:
         raise ValidationError("این شرکت پخش در حال حاضر سفارش نمی‌پذیرد.")
     if not items:
@@ -30,7 +34,8 @@ def create_distributor_order(*, cafe, user, distributor, items, delivery_address
         normalized.append((product, quantity, line_total))
     order = DistributorOrder.objects.create(
         distributor=distributor, cafe=cafe, created_by=user,
-        order_number=f"TEMP-{uuid4().hex}", subtotal=subtotal, shipping_fee=shipping_fee,
+        order_number=f"TEMP-{uuid4().hex}", idempotency_key=idempotency_key,
+        subtotal=subtotal, shipping_fee=shipping_fee,
         total=subtotal + shipping_fee, delivery_address=delivery_address,
         requested_delivery_date=requested_delivery_date, notes=notes,
     )
