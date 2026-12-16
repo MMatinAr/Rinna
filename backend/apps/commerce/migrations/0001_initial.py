@@ -84,6 +84,7 @@ class Migration(migrations.Migration):
             fields=[
                 ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
                 ("order_number", models.CharField(max_length=40)),
+                ("idempotency_key", models.CharField(blank=True, max_length=100)),
                 ("status", models.CharField(choices=[("pending", "در انتظار تأیید"), ("accepted", "تأییدشده"), ("processing", "در حال آماده‌سازی"), ("shipped", "ارسال‌شده"), ("delivered", "تحویل‌شده"), ("cancelled", "لغوشده")], default="pending", max_length=20)),
                 ("payment_status", models.CharField(choices=[("unpaid", "پرداخت‌نشده"), ("partial", "پرداخت ناقص"), ("paid", "پرداخت‌شده")], default="unpaid", max_length=20)),
                 ("subtotal", models.DecimalField(decimal_places=2, default=Decimal("0"), max_digits=14)),
@@ -140,6 +141,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(model_name="distributorproduct", constraint=models.CheckConstraint(condition=models.Q(price__gte=0) & models.Q(stock_quantity__gte=0) & models.Q(reserved_quantity__gte=0) & models.Q(low_stock_threshold__gte=0) & models.Q(minimum_order_quantity__gt=0), name="chk_distributor_product_amounts")),
         migrations.AddConstraint(model_name="distributorproduct", constraint=models.CheckConstraint(condition=models.Q(reserved_quantity__lte=models.F("stock_quantity")), name="chk_distributor_reserved_le_stock")),
         migrations.AddConstraint(model_name="distributororder", constraint=models.UniqueConstraint(fields=("distributor", "order_number"), name="uq_distributor_order_number")),
+        migrations.AddConstraint(model_name="distributororder", constraint=models.UniqueConstraint(condition=~models.Q(idempotency_key=""), fields=("cafe", "idempotency_key"), name="uq_cafe_distributor_order_idempotency")),
         migrations.AddConstraint(model_name="distributororder", constraint=models.CheckConstraint(condition=models.Q(subtotal__gte=0) & models.Q(shipping_fee__gte=0) & models.Q(total__gte=0), name="chk_distributor_order_totals")),
         migrations.AddConstraint(model_name="distributororderitem", constraint=models.UniqueConstraint(fields=("order", "product"), name="uq_distributor_order_product")),
         migrations.AddConstraint(model_name="distributororderitem", constraint=models.CheckConstraint(condition=models.Q(unit_price__gte=0) & models.Q(quantity__gt=0) & models.Q(line_total__gte=0), name="chk_distributor_order_item_amounts")),
