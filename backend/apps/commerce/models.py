@@ -1,4 +1,5 @@
 from decimal import Decimal
+from uuid import uuid4
 from django.conf import settings
 from django.db import models
 from django.db.models import F, Q
@@ -185,4 +186,43 @@ class DistributorOrderItem(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["order", "product"], name="uq_distributor_order_product"),
             models.CheckConstraint(condition=Q(unit_price__gte=0) & Q(quantity__gt=0) & Q(line_total__gte=0), name="chk_distributor_order_item_amounts"),
+        ]
+
+
+class DistributorOrderEvent(models.Model):
+    order = models.ForeignKey(DistributorOrder, on_delete=models.PROTECT, related_name="events")
+    from_status = models.CharField(max_length=20, blank=True)
+    to_status = models.CharField(max_length=20)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    note = models.CharField(max_length=240, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+
+class DistributorInventoryMovement(models.Model):
+    class Type(models.TextChoices):
+        OPENING = "opening", "موجودی اولیه"
+        ADJUSTMENT = "adjustment", "اصلاح موجودی"
+        RESERVATION = "reservation", "رزرو سفارش"
+        RELEASE = "release", "آزادسازی رزرو"
+        SHIPMENT = "shipment", "ارسال سفارش"
+        RETURN = "return", "مرجوعی"
+
+    product = models.ForeignKey(DistributorProduct, on_delete=models.PROTECT, related_name="movements")
+    movement_type = models.CharField(max_length=20, choices=Type.choices)
+    stock_delta = models.DecimalField(max_digits=14, decimal_places=3, default=Decimal("0"))
+    reserved_delta = models.DecimalField(max_digits=14, decimal_places=3, default=Decimal("0"))
+    stock_after = models.DecimalField(max_digits=14, decimal_places=3)
+    reserved_after = models.DecimalField(max_digits=14, decimal_places=3)
+    reference = models.CharField(max_length=80, blank=True)
+    note = models.CharField(max_length=240, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(condition=~(Q(stock_delta=0) & Q(reserved_delta=0)), name="chk_distributor_movement_nonzero"),
         ]
