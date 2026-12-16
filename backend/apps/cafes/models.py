@@ -1026,6 +1026,7 @@ class Ingredient(models.Model):
         Cafe, on_delete=models.PROTECT, related_name="ingredients"
     )
     name = models.CharField(max_length=150)
+    catalog_item = models.ForeignKey("commerce.CatalogItem", on_delete=models.PROTECT, null=True, blank=True, related_name="cafe_ingredients")
     unit = models.CharField(max_length=20, choices=Unit.choices)
     # Allowed to go negative so kitchen preparation is never blocked; low-stock alerts flag it.
     current_stock = models.DecimalField(
