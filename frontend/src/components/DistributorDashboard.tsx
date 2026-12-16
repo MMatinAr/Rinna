@@ -11,11 +11,12 @@ import {
 import "../distributor.css";
 import RinnaSelect from "./RinnaSelect";
 import DistributorInventory from "./DistributorInventory";
+import DistributorOperationsPage from "./DistributorOperationsPage";
 import MoneyInput, { parseMoney } from "./MoneyInput";
 import { readDemoNetwork, writeDemoNetwork, type DemoNetwork } from "../data/demoNetwork";
 import { confirmAction, notifyMessage } from "../utils/alerts";
 
-type Section = "home" | "orders" | "inventory" | "coverage" | "customers" | "reports" | "settings";
+type Section = "home" | "orders" | "inventory" | "coverage" | "customers" | "reports" | "settings" | "live";
 type OrderStatus = "تأییدشده" | "در حال آماده‌سازی" | "آماده ارسال" | "ارسال‌شده" | "تحویل‌شده" | "لغوشده";
 type Product = { id: string; name: string; sku: string; unit: string; price: number; stock: number; reserved: number; lowAt: number; category: string; updated: string; manufacturerProductId?: string; regionalPrices?: Record<string, number> };
 type Order = { id: string; customer: string; area: string; date: string; items: number; total: number; status: OrderStatus; address: string; note: string; reservations: { productId: string; qty: number }[]; history: { status: string; at: string; by: string }[] };
@@ -86,6 +87,7 @@ const navItems: { id: Section; label: string; icon: typeof LayoutDashboard }[] =
   { id: "orders", label: "سفارش‌ها", icon: ClipboardList },
   { id: "inventory", label: "کاتالوگ کارخانه و موجودی", icon: Boxes },
   { id: "coverage", label: "مناطق و ارسال", icon: Truck },
+  { id: "live", label: "عملیات متصل به سرور", icon: Activity },
 ];
 const nextStatus: Record<string, OrderStatus | null> = {
   "تأییدشده": "در حال آماده‌سازی",
@@ -408,6 +410,8 @@ export default function DistributorDashboard() {
             <div className="dist-metrics report-metrics"><Metric icon={<CheckCircle2 size={18}/>} label="نرخ تکمیل سفارش" value="۹۲٪" note="داده نمونه نمایشی" tone="olive"/><Metric icon={<Clock3 size={18}/>} label="میانگین آماده‌سازی" value="۴۸ دقیقه" note="داده نمونه نمایشی" tone="copper"/><Metric icon={<AlertTriangle size={18}/>} label="مغایرت موجودی" value="۲ مورد" note="نیازمند بررسی" tone="clay"/><Metric icon={<TrendingUp size={18}/>} label="فروش ثبت‌شده" value={fa(Math.round(todayRevenue/1000000*10)/10)+" م"} note="از داده سفارش‌های فعلی" tone="ink"/></div>
             <div className="dist-info-note"><Activity size={16}/><span>شاخص‌های درصدی و نمودار این صفحه نمونه طراحی هستند؛ مبلغ فروش از سفارش‌های ذخیره‌شده در همین مرورگر محاسبه می‌شود.</span></div>
           </>}
+
+          {section === "live" && <DistributorOperationsPage/>}
 
           {section === "settings" && <>
             <section className="dist-panel dist-settings-panel"><div className="dist-panel-head"><div><span className="dist-eyebrow">WORKSPACE PREFERENCES</span><h2>تنظیمات فضای کاری</h2></div></div><div className="dist-setting-row"><span className="dist-setting-icon"><Users size={18}/></span><div><b>نقش فعال در محیط</b><small>برای بررسی تجربه نقش‌های مختلف، نقش را تغییر بده.</small></div><RinnaSelect ariaLabel="نقش فعال در محیط" value={role} onChange={(nextRole)=>{setRole(nextRole);log("نقش محیط به "+nextRole+" تغییر کرد");}} options={["مدیر مجموعه","مدیر فروش","انباردار","مسئول ارسال"].map((item)=>({value:item,label:item}))} /></div><div className="dist-setting-row"><span className="dist-setting-icon"><DatabaseIcon/></span><div><b>حالت ذخیره‌سازی</b><small>اطلاعات فعلی فقط در حافظه مرورگر این دستگاه ذخیره می‌شود.</small></div><span className="dist-local-tag">Local workspace</span></div><div className="dist-setting-row"><span className="dist-setting-icon"><RotateCcw size={18}/></span><div><b>بازنشانی داده‌های نمونه</b><small>محصولات، سفارش‌ها، محدوده‌ها و فعالیت‌ها به وضعیت اولیه برمی‌گردند.</small></div><button className="dist-btn dist-btn-outline" onClick={()=>{if(window.confirm("تمام تغییرات محلی پاک و داده‌های نمونه جایگزین شوند؟")){localStorage.removeItem(STORE_KEY + (activeDistributorId ? ":" + activeDistributorId : ""));setData(loadState(activeDistributorId));setRole("مدیر مجموعه");announce("داده‌های نمونه بازنشانی شدند");}}}>بازنشانی داده‌ها</button></div></section>
