@@ -30,6 +30,12 @@ class DistributorProductSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("این آیتم کاتالوگ غیرفعال است.")
         return value
 
+    def validate(self, attrs):
+        catalog_item = attrs.get("catalog_item", getattr(self.instance, "catalog_item", None))
+        if catalog_item is not None and catalog_item.base_unit not in {"gram", "milliliter", "piece"}:
+            raise serializers.ValidationError({"catalog_item": "واحد پایه کاتالوگ معتبر نیست."})
+        return attrs
+
 
 class DistributorPriceHistorySerializer(serializers.ModelSerializer):
     changed_by_name = serializers.CharField(source="changed_by.get_full_name", read_only=True)
