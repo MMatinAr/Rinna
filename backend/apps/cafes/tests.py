@@ -5411,3 +5411,30 @@ class CompanionGroupTests(CafeApiTestCase):
         }
         self.assertEqual(products_after[self.espresso.pk]["companion_groups"], [])
         self.assertEqual(add_item([]).status_code, status.HTTP_201_CREATED)
+
+    def test_companion_group_options_reject_inactive_group_and_addon(self):
+        self.authenticate(self.manager)
+        group = self._make_group(name="گروه غیرفعال‌شدنی")
+        inactive = Addon.objects.create(
+            cafe=self.cafe,
+            name="افزودنی غیرفعال",
+            status=Addon.Status.INACTIVE,
+        )
+        rejected_addon = self.client.post(
+            self.url("cafe-companion-group-option-list", group_pk=group.pk),
+            {"addon": inactive.id},
+            format="json",
+        )
+        self.assertEqual(rejected_addon.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("addon", rejected_addon.data)
+
+        group.is_active = False
+        group.save(update_fields=["is_active"])
+        rejected_group = self.client.post(
+            self.url("cafe-companion-group-option-list", group_pk=group.pk),
+            {"addon": self.water.id},
+            format="json",
+        )
+        self.assertEqual(rejected_group.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("group", rejected_group.data)
+        self.assertFalse(CompanionGroupOption.objects.exists())

@@ -329,6 +329,14 @@ class CompanionGroupOptionSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         group = self.context["companion_group"]
         addon = attrs["addon"]
+        if not group.is_active:
+            raise serializers.ValidationError(
+                {"group": "این گروه همراه‌غذا غیرفعال است."}
+            )
+        if addon.status != Addon.Status.ACTIVE:
+            raise serializers.ValidationError(
+                {"addon": "این افزودنی غیرفعال است."}
+            )
         if addon.cafe_id != group.cafe_id:
             raise serializers.ValidationError(
                 {"addon": "این افزودنی متعلق به این کافه نیست."}
