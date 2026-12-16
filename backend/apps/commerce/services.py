@@ -3,6 +3,8 @@ from uuid import uuid4
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
+from apps.cafes.models import Ingredient, Supplier
+from apps.cafes.services import create_purchase_receipt
 from .models import Distributor, DistributorEmployee, DistributorInventoryMovement, DistributorOrder, DistributorOrderEvent, DistributorOrderItem, DistributorProduct, DistributorPriceHistory
 
 
@@ -150,5 +152,49 @@ def adjust_distributor_stock(*, product, delta, user, note):
         product=locked, movement_type=DistributorInventoryMovement.Type.ADJUSTMENT,
         stock_delta=delta, stock_after=locked.stock_quantity,
         reserved_after=locked.reserved_quantity, note=note, created_by=user,
+    )
+    return locked
+
+
+@transaction.atomic
+def receive_distributor_order(*, order, user):
+    locked = DistributorOrder.objects.select_for_update().select_related("cafe", "distributor").get(pk=order.pk)
+    if locked.status != DistributorOrder.Status.DELIVERED:
+        raise ValidationError({"status": "فقط سفارش تحویل‌شده قابل ورود به انبار است."})
+    if locked.purchase_receipt_id:
+        return locked
+    lines = list(locked.items.select_related("product__catalog_item").order_by("id"))
+    catalog_ids = {line.product.catalog_item_id for line in lines}
+    ingredients = {
+        row.catalog_item_id: row
+        for row in Ingredient.objects.filter(cafe=locked.cafe, catalog_item_id__in=catalog_ids, is_active=True)
+    }
+    missing = [line.product_name for line in lines if line.product.catalog_item_id not in ingredients]
+    if missing:
+        raise ValidationError({"mapping": "ابتدا مواد اولیه متناظر را به کاتالوگ مشترک وصل کنید: " + "، ".join(missing)})
+    grouped = {}
+    for line in lines:
+        ingredient = ingredients[line.product.catalog_item_id]
+        if ingredient.unit != line.product.catalog_item.base_unit:
+            raise ValidationError({"unit": f"واحد کاتالوگ «{line.product_name}» با واحد ماده اولیه کافه یکسان نیست."})
+        quantity = line.quantity * line.product.base_quantity
+        current = grouped.setdefault(ingredient.pk, {"ingredient": ingredient.pk, "quantity": Decimal("0"), "line_total": Decimal("0")})
+        current["quantity"] += quantity
+        current["line_total"] += line.line_total
+    supplier, _ = Supplier.objects.get_or_create(
+        cafe=locked.cafe, name=locked.distributor.name,
+        defaults={"phone": locked.distributor.phone, "is_active": True},
+    )
+    receipt = create_purchase_receipt(
+        cafe=locked.cafe, supplier_id=supplier.pk, lines=list(grouped.values()),
+        notes=f"ورود از سفارش پخش {locked.order_number}", user=user,
+    )
+    locked.purchase_receipt = receipt
+    locked.received_at = timezone.now()
+    locked.received_by = user
+    locked.save(update_fields=["purchase_receipt", "received_at", "received_by", "updated_at"])
+    DistributorOrderEvent.objects.create(
+        order=locked, from_status=locked.status, to_status=locked.status,
+        actor=user, note=f"دریافت کالا و ثبت رسید انبار {receipt.receipt_number}",
     )
     return locked
