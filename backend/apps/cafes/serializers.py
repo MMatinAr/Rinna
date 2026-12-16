@@ -119,6 +119,7 @@ class CafeSerializer(serializers.ModelSerializer):
             "landline_phone",
             "mobile_phone",
             "status",
+            "tax_rate",
             "created_at",
             "updated_at",
         ]

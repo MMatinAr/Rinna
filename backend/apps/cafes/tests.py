@@ -4682,6 +4682,22 @@ class InvoicePosFinanceTests(CafeApiTestCase):
         self.assertEqual(Decimal(str(row["cost"])), Decimal("67000.00"))
         self.assertEqual(Decimal(str(row["gross_profit"])), Decimal("23000.00"))
 
+    def test_tax_rate_is_embedded_in_totals(self):
+        self.cafe.tax_rate = Decimal("9.00")
+        self.cafe.save(update_fields=["tax_rate"])
+        self._open_shift()
+        invoice = self._create_invoice()
+        self._add_item(invoice["id"], quantity=1)
+        self.authenticate(self.cashier)
+        checkout = self.client.post(
+            self.url("cafe-invoice-checkout", pk=invoice["id"]),
+            {"payment_method": "cash"},
+            format="json",
+        )
+        self.assertEqual(checkout.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(str(checkout.data["total_price"])), Decimal("40000.00"))
+        self.assertEqual(Decimal(str(checkout.data["tax_total"])), Decimal("3302.75"))
+
 
 class PurchaseReceiptTests(CafeApiTestCase):
     def setUp(self):

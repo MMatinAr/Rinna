@@ -78,7 +78,7 @@ def post_invoice_payment(invoice: CafeInvoice):
     payment_account = "1000" if invoice.payment_method == CafeInvoice.PaymentMethod.CASH else "1010"
     lines = [
         {"account": payment_account, "debit": invoice.total_price, "description": "دریافت وجه فاکتور"},
-        {"account": "4000", "credit": invoice.subtotal, "description": "درآمد فروش"},
+        {"account": "4000", "credit": invoice.subtotal - invoice.tax_total, "description": "درآمد فروش"},
     ]
     if invoice.discount_total:
         lines.append({"account": "4090", "debit": invoice.discount_total, "description": "تخفیف فروش"})

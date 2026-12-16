@@ -2,7 +2,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 from django.conf import settings
-from django.core.validators import MinValueValidator, RegexValidator
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
 from django.utils import timezone
 
@@ -27,6 +27,13 @@ class Cafe(models.Model):
     brand_color = models.CharField(
         max_length=7, blank=True, validators=[HEX_COLOR_VALIDATOR]
     )
+    # Sales tax rate (percent) included in product prices; 0 means no tax.
+    tax_rate = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        validators=[MinValueValidator(Decimal("0")), MaxValueValidator(Decimal("100"))],
+    )
     slug = models.SlugField(max_length=180, unique=True, allow_unicode=True)
     address_text = models.TextField(blank=True)
     city = models.CharField(max_length=120, blank=True)
@@ -41,6 +48,12 @@ class Cafe(models.Model):
 
     class Meta:
         ordering = ["name"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(tax_rate__gte=0, tax_rate__lte=100),
+                name="chk_cafe_tax_rate_range",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.name

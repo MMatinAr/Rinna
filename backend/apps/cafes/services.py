@@ -1450,11 +1450,17 @@ def _recalculate_invoice_totals(invoice: CafeInvoice, *, save: bool = True) -> C
         discount_total = _money(discount_value)
     else:
         discount_total = Decimal("0.00")
-    tax_total = Decimal("0.00")
+    after_discount = _money(subtotal - discount_total)
+    tax_rate = getattr(invoice.cafe, "tax_rate", Decimal("0.00")) or Decimal("0.00")
+    if tax_rate and tax_rate > 0 and after_discount > 0:
+        # Prices are tax-inclusive: tax is the embedded share of the net amount.
+        tax_total = _money(after_discount * tax_rate / (Decimal("100") + tax_rate))
+    else:
+        tax_total = Decimal("0.00")
     invoice.subtotal = subtotal
     invoice.discount_total = discount_total
     invoice.tax_total = tax_total
-    invoice.total_price = _money(subtotal - discount_total + tax_total)
+    invoice.total_price = after_discount
     if save:
         invoice.save(
             update_fields=[
