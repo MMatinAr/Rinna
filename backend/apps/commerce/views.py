@@ -5,9 +5,9 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from apps.cafes.models import Cafe, CafeEmployee
-from .models import CatalogItem, Distributor, DistributorEmployee, DistributorOrder, DistributorProduct
+from .models import CatalogItem, Distributor, DistributorEmployee, DistributorInventoryMovement, DistributorOrder, DistributorProduct
 from .serializers import CatalogItemSerializer, DistributorOrderCreateSerializer, DistributorOrderSerializer, DistributorProductSerializer, DistributorSerializer
-from .services import create_distributor_order, transition_distributor_order, update_distributor_product_price
+from .services import adjust_distributor_stock, create_distributor_order, transition_distributor_order, update_distributor_product_price
 
 
 class DistributorAccessMixin:
@@ -91,6 +91,41 @@ class DistributorProductViewSet(DistributorAccessMixin, viewsets.ModelViewSet):
         instance.is_active = False
         instance.save(update_fields=["is_active", "updated_at"])
 
+    @action(detail=True, methods=["post"], url_path="adjust-stock")
+    def adjust_stock(self, request, pk=None):
+        if self.membership.role not in {DistributorEmployee.Role.OWNER, DistributorEmployee.Role.WAREHOUSE}:
+            raise PermissionDenied("مجوز اصلاح موجودی را ندارید.")
+        product = self.get_object()
+        try:
+            delta = request.data.get("delta")
+            note = str(request.data.get("note", "")).strip()
+            if not note:
+                return Response({"note": "علت اصلاح موجودی الزامی است."}, status=status.HTTP_400_BAD_REQUEST)
+            updated = adjust_distributor_stock(product=product, delta=delta, user=request.user, note=note)
+        except (TypeError, ValueError):
+            return Response({"delta": "مقدار اصلاح معتبر نیست."}, status=status.HTTP_400_BAD_REQUEST)
+        from .serializers import DistributorProductSerializer
+        return Response(DistributorProductSerializer(updated).data)
+
+    @action(detail=True, methods=["get"], url_path="price-history")
+    def price_history(self, request, pk=None):
+        product = self.get_object()
+        from .serializers import DistributorPriceHistorySerializer
+        rows = product.price_history.select_related("changed_by").all()
+        return Response(DistributorPriceHistorySerializer(rows, many=True).data)
+
+    @action(detail=True, methods=["get"], url_path="stock-movements")
+    def stock_movements(self, request, pk=None):
+        product = self.get_object()
+        rows = product.movements.select_related("created_by").all()
+        return Response([{
+            "id": row.id, "type": row.movement_type, "stock_delta": row.stock_delta,
+            "reserved_delta": row.reserved_delta, "stock_after": row.stock_after,
+            "reserved_after": row.reserved_after, "reference": row.reference,
+            "note": row.note, "created_by": row.created_by.get_full_name() or row.created_by.username,
+            "created_at": row.created_at,
+        } for row in rows])
+
 
 class DistributorOrderViewSet(DistributorAccessMixin, viewsets.ReadOnlyModelViewSet):
     serializer_class = DistributorOrderSerializer
@@ -157,6 +192,13 @@ class CafeProcurementViewSet(viewsets.ViewSet):
             shipping_fee=serializer.validated_data["shipping_fee"],
         )
         return Response(DistributorOrderSerializer(order).data, status=status.HTTP_201_CREATED)
+
+    def my_orders(self, request):
+        queryset = DistributorOrder.objects.filter(cafe=self.cafe).select_related("distributor").prefetch_related("items").order_by("-created_at")
+        status_value = request.query_params.get("status")
+        if status_value:
+            queryset = queryset.filter(status=status_value)
+        return Response(DistributorOrderSerializer(queryset, many=True).data)
 
     @action(detail=True, methods=["post"], url_path="cancel")
     def cancel(self, request, pk=None):
