@@ -6,7 +6,7 @@ from rest_framework.response import Response
 from apps.cafes.models import CafeEmployee
 from .models import FinanceSettlement, JournalEntry, JournalLine
 from .serializers import FinanceSettlementCreateSerializer, FinanceSettlementSerializer, JournalEntrySerializer
-from .services import create_settlement, finance_summary, trial_balance
+from .services import create_settlement, finance_summary, party_balances, trial_balance
 
 
 class CafeFinanceAccessMixin:
@@ -74,3 +74,8 @@ class FinanceSettlementViewSet(CafeFinanceAccessMixin, viewsets.ReadOnlyModelVie
             idempotency_key=request.headers.get("Idempotency-Key", "")[:100],
         )
         return Response(FinanceSettlementSerializer(settlement).data, status=status.HTTP_201_CREATED)
+
+
+class PartyBalanceView(CafeFinanceAccessMixin, viewsets.ViewSet):
+    def list(self, request):
+        return Response(party_balances(self.cafe))
