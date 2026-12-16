@@ -1,0 +1,167 @@
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from rest_framework import permissions, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.response import Response
+from apps.cafes.models import Cafe, CafeEmployee
+from .models import CatalogItem, Distributor, DistributorEmployee, DistributorOrder, DistributorProduct
+from .serializers import CatalogItemSerializer, DistributorOrderCreateSerializer, DistributorOrderSerializer, DistributorProductSerializer, DistributorSerializer
+from .services import create_distributor_order, transition_distributor_order, update_distributor_product_price
+
+
+class DistributorAccessMixin:
+    membership = None
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        self.membership = (
+            DistributorEmployee.objects.select_related("distributor")
+            .filter(user=request.user, is_active=True)
+            .first()
+        )
+        if self.membership is None or self.membership.distributor.status != Distributor.Status.ACTIVE:
+            raise PermissionDenied("شما عضو یک شرکت پخش فعال نیستید.")
+
+    def get_distributor(self):
+        return self.membership.distributor
+
+
+class CatalogItemViewSet(viewsets.ModelViewSet):
+    serializer_class = CatalogItemSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        queryset = CatalogItem.objects.filter(is_active=True)
+        search = self.request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(Q(name__icontains=search) | Q(sku__icontains=search) | Q(barcode__icontains=search))
+        kind = self.request.query_params.get("kind")
+        if kind:
+            queryset = queryset.filter(kind=kind)
+        return queryset
+
+    def perform_create(self, serializer):
+        if not self.request.user.is_staff:
+            raise PermissionDenied("ثبت آیتم مرجع کاتالوگ فقط برای مدیر پلتفرم مجاز است.")
+        serializer.save()
+
+
+class DistributorProfileView(DistributorAccessMixin, viewsets.ViewSet):
+    def list(self, request):
+        return Response(DistributorSerializer(self.get_distributor()).data)
+
+    def partial_update(self, request, pk=None):
+        distributor = self.get_distributor()
+        if self.membership.role != DistributorEmployee.Role.OWNER:
+            raise PermissionDenied("فقط مالک شرکت پخش می‌تواند تنظیمات را تغییر دهد.")
+        serializer = DistributorSerializer(distributor, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+
+class DistributorProductViewSet(DistributorAccessMixin, viewsets.ModelViewSet):
+    serializer_class = DistributorProductSerializer
+
+    def get_queryset(self):
+        queryset = DistributorProduct.objects.filter(distributor=self.get_distributor()).select_related("catalog_item")
+        search = self.request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(Q(catalog_item__name__icontains=search) | Q(sku__icontains=search))
+        return queryset
+
+    def perform_create(self, serializer):
+        if self.membership.role not in {DistributorEmployee.Role.OWNER, DistributorEmployee.Role.WAREHOUSE}:
+            raise PermissionDenied("مجوز مدیریت کاتالوگ و موجودی را ندارید.")
+        serializer.save(distributor=self.get_distributor())
+
+    def perform_update(self, serializer):
+        if self.membership.role not in {DistributorEmployee.Role.OWNER, DistributorEmployee.Role.WAREHOUSE}:
+            raise PermissionDenied("مجوز مدیریت کاتالوگ و موجودی را ندارید.")
+        instance = serializer.instance
+        previous_price = instance.price
+        updated = serializer.save()
+        if updated.price != previous_price:
+            update_distributor_product_price(product=instance, new_price=updated.price, user=self.request.user, note="تغییر قیمت از پنل شرکت پخش")
+
+    def perform_destroy(self, instance):
+        if self.membership.role != DistributorEmployee.Role.OWNER:
+            raise PermissionDenied("فقط مالک شرکت پخش می‌تواند کالا را غیرفعال کند.")
+        instance.is_active = False
+        instance.save(update_fields=["is_active", "updated_at"])
+
+
+class DistributorOrderViewSet(DistributorAccessMixin, viewsets.ReadOnlyModelViewSet):
+    serializer_class = DistributorOrderSerializer
+
+    def get_queryset(self):
+        queryset = DistributorOrder.objects.filter(distributor=self.get_distributor()).select_related("cafe").prefetch_related("items")
+        status_value = self.request.query_params.get("status")
+        if status_value:
+            queryset = queryset.filter(status=status_value)
+        return queryset
+
+    @action(detail=True, methods=["post"], url_path="status")
+    def set_status(self, request, pk=None):
+        if self.membership.role not in {DistributorEmployee.Role.OWNER, DistributorEmployee.Role.SALES, DistributorEmployee.Role.WAREHOUSE, DistributorEmployee.Role.DELIVERY}:
+            raise PermissionDenied("مجوز تغییر وضعیت سفارش را ندارید.")
+        order = self.get_object()
+        new_status = request.data.get("status")
+        updated = transition_distributor_order(order=order, new_status=new_status, user=request.user)
+        return Response(DistributorOrderSerializer(updated).data)
+
+
+class CafeProcurementViewSet(viewsets.ViewSet):
+    permission_classes = [permissions.IsAuthenticated]
+    cafe = None
+    membership = None
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        self.membership = CafeEmployee.objects.select_related("cafe").filter(
+            user=request.user, is_active=True, cafe__slug=self.kwargs["cafe_slug"]
+        ).first()
+        if self.membership is None or self.membership.cafe.status != Cafe.Status.ACTIVE:
+            raise PermissionDenied("شما عضو این کافه فعال نیستید.")
+        self.cafe = self.membership.cafe
+
+    def list(self, request):
+        queryset = DistributorProduct.objects.filter(
+            is_active=True, distributor__status=Distributor.Status.ACTIVE,
+            catalog_item__is_active=True,
+        ).select_related("distributor", "catalog_item").order_by("catalog_item__name")
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(Q(catalog_item__name__icontains=search) | Q(sku__icontains=search) | Q(distributor__name__icontains=search))
+        return Response([{
+            "id": p.id, "distributor_id": p.distributor_id, "distributor_name": p.distributor.name,
+            "catalog_item_id": p.catalog_item_id, "name": p.catalog_item.name, "category": p.catalog_item.category,
+            "unit": p.catalog_item.base_unit, "package_label": p.package_label, "sku": p.sku,
+            "price": p.price, "available_quantity": p.available_quantity,
+            "minimum_order_quantity": p.minimum_order_quantity, "city": p.distributor.city,
+        } for p in queryset])
+
+    def create(self, request):
+        serializer = DistributorOrderCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        distributor = get_object_or_404(Distributor, pk=serializer.validated_data["distributor_id"], status=Distributor.Status.ACTIVE)
+        if self.membership.role not in {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}:
+            raise PermissionDenied("فقط مدیر یا حسابدار کافه می‌تواند سفارش خرید ثبت کند.")
+        order = create_distributor_order(
+            cafe=self.cafe, user=request.user, distributor=distributor,
+            items=serializer.validated_data["items"],
+            delivery_address=serializer.validated_data.get("delivery_address", ""),
+            requested_delivery_date=serializer.validated_data.get("requested_delivery_date"),
+            notes=serializer.validated_data.get("notes", ""),
+            shipping_fee=serializer.validated_data["shipping_fee"],
+        )
+        return Response(DistributorOrderSerializer(order).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"], url_path="cancel")
+    def cancel(self, request, pk=None):
+        order = get_object_or_404(DistributorOrder, pk=pk, cafe=self.cafe)
+        if order.status not in {DistributorOrder.Status.PENDING, DistributorOrder.Status.ACCEPTED, DistributorOrder.Status.PROCESSING}:
+            return Response({"detail": "این سفارش در وضعیت فعلی قابل لغو نیست."}, status=status.HTTP_400_BAD_REQUEST)
+        updated = transition_distributor_order(order=order, new_status=DistributorOrder.Status.CANCELLED, user=request.user)
+        return Response(DistributorOrderSerializer(updated).data)
