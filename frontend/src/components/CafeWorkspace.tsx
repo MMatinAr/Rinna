@@ -15,13 +15,14 @@ import {
 import "./CafeWorkspace.css";
 
 import { CafeMenuManagement } from "./CafeMenuManagement";
+import CafeProcurementPage from "./CafeProcurementPage";
 import DigitalMenuStudio from "./DigitalMenuStudio";
 import { cafeApiFetch } from "../services/cafeApiClient";
 import type { CafeAccount, CafeStaffAccount } from "../data/cafeOnboarding";
 import type { CafeCoffeePriceProposal } from "../services/coffeeMarketCafeBridge";
 
 type Role = "owner" | "accountant" | "cashier";
-type Page = "home" | "reports" | "accounting" | "menu" | "addons" | "inventory" | "users" | "digital" | "orders" | "settings" | "pos" | "shifts";
+type Page = "home" | "reports" | "accounting" | "menu" | "addons" | "inventory" | "users" | "digital" | "orders" | "procurement" | "settings" | "pos" | "shifts";
 type CafeSale = { id:string; title?:string; createdAt:string; items:{id:string;productId?:string;name:string;price:number;qty:number;note?:string;addons?:{id:string;name:string;price:number;qty:number}[]}[]; subtotal:number; discount:number; discountType?:"amount"|"percent"; total:number; payment:string; orderType:string; table:string; customer:string; shiftId?:string; cashierName?:string; sourceOrderId?:number; sourceInvoiceId?:number };
 type RemoteCafeOrder = { id:number; order_number:string; status:string; payment_status:string; subtotal:string|number; total_price:string|number; notes?:string; created_at:string; table?:{id:number;name:string;table_number:string}|null; items:{id:number;cafe_product:number;product_title:string;unit_price:string|number;quantity:number;total_price:string|number;notes?:string;addons?:{id:number;addon:number;addon_title:string;price:string|number}[]}[] };
 type RemoteCafeInvoice = { id:number; invoice_number:string; status:string; order:RemoteCafeOrder };
@@ -92,6 +93,7 @@ const navItems: { id: Page; label: string; icon: typeof Home; roles: Role[] }[] 
   { id: "users", label: "کاربران", icon: Users, roles: ["owner"] },
   { id: "digital", label: "منوی دیجیتال", icon: QrCode, roles: ["owner"] },
   { id: "orders", label: "سفارش‌های کافه", icon: ShoppingBag, roles: ["owner", "accountant"] },
+  { id: "procurement", label: "خرید و تأمین کالا", icon: Truck, roles: ["owner", "accountant"] },
   { id: "settings", label: "تنظیمات", icon: Settings, roles: ["owner"] },
   { id: "pos", label: "صندوق فروش", icon: Wallet, roles: ["cashier"] },
   { id: "shifts", label: "مدیریت شیفت", icon: Clock3, roles: ["cashier", "owner"] }
@@ -357,6 +359,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
         {page === "users" && <UsersPage staff={staff} setStaff={setStaff} cafeName={cafeName} toast={setToast}/>}
         {page === "digital" && <DigitalMenuStudio brandColor={brandColor} cafeName={cafeName} cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} storageKey={scopedKey("digital-menu-settings")} toast={setToast} onManageMenu={()=>changePage("menu")} onManageTables={()=>changePage("settings")}/>}
         {page === "orders" && <OrdersPage canUpdate={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={tenantMode ? scopedKey("orders") : undefined} priceProposalStorageKey={tenantMode ? scopedKey("rinna-cafe-price-proposals") : undefined}/>}
+        {page === "procurement" && <CafeProcurementPage cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} onToast={setToast}/>}
         {page === "settings" && <SettingsPage cafeName={cafeName} setCafeName={setCafeName} brandColor={brandColor} setBrandColor={setBrandColor} showColorPicker={showColorPicker} setShowColorPicker={setShowColorPicker} dark={dark} setDark={setDark} toast={setToast} tables={tables} setTables={setTables}/>}
         {page === "pos" && <PosPage cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} items={items.filter((item) => item.active)} addonCatalog={addonCatalog} tables={tables} shifts={shifts} staffName={staffMember?.name || cafeAccount?.ownerName || "صندوقدار"} storageKey={scopedKey("pending-invoices")} transactions={transactions} activeInvoice={activeInvoice} setActiveInvoice={setActiveInvoice} onCheckout={(sale) => { setTransactions(current => [sale, ...current]); if(sale.shiftId) setShifts(current=>current.map(shift=>shift.id===sale.shiftId?{...shift,invoiceCount:shift.invoiceCount+1,total:shift.total+sale.total,paymentTotals:{...shift.paymentTotals,[sale.payment]:(shift.paymentTotals[sale.payment]||0)+sale.total},invoiceIds:[...shift.invoiceIds,sale.id]}:shift)); }} onNavigate={changePage} toast={setToast}/>}
         {page === "shifts" && <ShiftManagementPage shifts={shifts} setShifts={setShifts} staffName={staffMember?.name || cafeAccount?.ownerName || "صندوقدار"} toast={setToast}/>}
