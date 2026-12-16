@@ -4698,6 +4698,82 @@ class InvoicePosFinanceTests(CafeApiTestCase):
         self.assertEqual(Decimal(str(checkout.data["total_price"])), Decimal("40000.00"))
         self.assertEqual(Decimal(str(checkout.data["tax_total"])), Decimal("3302.75"))
 
+    def test_cost_preview_and_suggested_price(self):
+        self.coffee.average_cost = Decimal("500.0000")
+        self.milk.average_cost = Decimal("100.0000")
+        self.coffee.save(update_fields=["average_cost"])
+        self.milk.save(update_fields=["average_cost"])
+        self.authenticate(self.cashier)
+        response = self.client.get(
+            self.url("cafe-product-cost-preview", pk=self.latte.id),
+            {"margin": "40"},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(str(response.data["total_cost"])), Decimal("29000.00"))
+        self.assertEqual(
+            Decimal(str(response.data["suggested_price"])), Decimal("48333.33")
+        )
+        self.assertEqual(len(response.data["lines"]), 2)
+        self.assertEqual(response.data["recipe_version"], 1)
+
+        addon_response = self.client.get(
+            self.url("cafe-addon-cost-preview", pk=self.addon.id),
+            {"margin": "50"},
+        )
+        self.assertEqual(addon_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            Decimal(str(addon_response.data["total_cost"])), Decimal("4500.00")
+        )
+        self.assertEqual(
+            Decimal(str(addon_response.data["suggested_price"])), Decimal("9000.00")
+        )
+
+        bad_margin = self.client.get(
+            self.url("cafe-product-cost-preview", pk=self.latte.id),
+            {"margin": "100"},
+        )
+        self.assertEqual(bad_margin.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_recipe_version_bumps_and_snapshots_on_invoice_item(self):
+        self.assertEqual(self.latte.recipe_version, 1)
+        recipe_item = ProductRecipeItem.objects.get(
+            cafe_product=self.latte, ingredient=self.coffee
+        )
+        self.authenticate(self.manager)
+        patch = self.client.patch(
+            self.url(
+                "cafe-product-recipe-detail",
+                product_pk=self.latte.id,
+                pk=recipe_item.id,
+            ),
+            {"quantity": "20.000"},
+            format="json",
+        )
+        self.assertEqual(patch.status_code, status.HTTP_200_OK)
+        self.latte.refresh_from_db()
+        self.assertEqual(self.latte.recipe_version, 2)
+
+        invoice = self._create_invoice()
+        item = self._add_item(invoice["id"], quantity=1, addons=[self.addon])
+        self.assertEqual(item["recipe_version"], 2)
+
+        addon_recipe = AddonRecipeItem.objects.get(
+            addon=self.addon, ingredient=self.coffee
+        )
+        self.authenticate(self.manager)
+        patch_addon = self.client.patch(
+            self.url(
+                "cafe-addon-recipe-detail",
+                addon_pk=self.addon.id,
+                pk=addon_recipe.id,
+            ),
+            {"quantity": "12.000"},
+            format="json",
+        )
+        self.assertEqual(patch_addon.status_code, status.HTTP_200_OK)
+        self.addon.refresh_from_db()
+        self.assertEqual(self.addon.recipe_version, 2)
+
 
 class PurchaseReceiptTests(CafeApiTestCase):
     def setUp(self):

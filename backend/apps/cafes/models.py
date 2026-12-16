@@ -291,6 +291,8 @@ class CafeProduct(models.Model):
     status = models.CharField(
         max_length=40, choices=Status.choices, default=Status.DRAFT
     )
+    # Incremented on every recipe change so invoice lines can snapshot it.
+    recipe_version = models.PositiveIntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -326,6 +328,8 @@ class Addon(models.Model):
     status = models.CharField(
         max_length=40, choices=Status.choices, default=Status.ACTIVE
     )
+    # Incremented on every recipe change so invoice lines can snapshot it.
+    recipe_version = models.PositiveIntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -738,6 +742,8 @@ class CafeInvoiceItem(models.Model):
     unit_price = models.DecimalField(max_digits=14, decimal_places=2)
     quantity = models.PositiveIntegerField()
     refunded_quantity = models.PositiveIntegerField(default=0)
+    # Recipe version of the product at the moment the line was snapshotted.
+    recipe_version = models.PositiveIntegerField(default=1)
     total_price = models.DecimalField(max_digits=14, decimal_places=2)
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -778,6 +784,8 @@ class CafeInvoiceItemAddon(models.Model):
     )
     addon_title = models.CharField(max_length=120)
     price = models.DecimalField(max_digits=14, decimal_places=2)
+    # Recipe version of the addon at the moment the line was snapshotted.
+    recipe_version = models.PositiveIntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

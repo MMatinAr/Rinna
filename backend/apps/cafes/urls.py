@@ -392,6 +392,11 @@ urlpatterns = [
         name="cafe-product-detail",
     ),
     path(
+        "<str:cafe_slug>/menu/products/<int:pk>/cost-preview/",
+        CafeProductViewSet.as_view({"get": "cost_preview"}),
+        name="cafe-product-cost-preview",
+    ),
+    path(
         "<str:cafe_slug>/menu/products/<int:product_pk>/addons/",
         CafeProductAddonViewSet.as_view({"get": "list", "post": "create"}),
         name="cafe-product-addon-list",
@@ -452,6 +457,11 @@ urlpatterns = [
             }
         ),
         name="cafe-addon-detail",
+    ),
+    path(
+        "<str:cafe_slug>/menu/addons/<int:pk>/cost-preview/",
+        AddonViewSet.as_view({"get": "cost_preview"}),
+        name="cafe-addon-cost-preview",
     ),
     path(
         "<str:cafe_slug>/menu/products/<int:product_pk>/recipe/",

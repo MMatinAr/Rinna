@@ -1047,6 +1047,87 @@ def void_purchase_receipt(
     return receipt
 
 
+def bump_product_recipe_version(product: CafeProduct) -> None:
+    """Increase a product recipe version after any recipe line change."""
+    CafeProduct.objects.filter(pk=product.pk).update(
+        recipe_version=F("recipe_version") + 1
+    )
+
+
+def bump_addon_recipe_version(addon: Addon) -> None:
+    """Increase an addon recipe version after any recipe line change."""
+    Addon.objects.filter(pk=addon.pk).update(
+        recipe_version=F("recipe_version") + 1
+    )
+
+
+def _recipe_cost_lines(recipe_items):
+    lines = []
+    total = Decimal("0.00")
+    for recipe_item in recipe_items:
+        ingredient = recipe_item.ingredient
+        unit_cost = ingredient.average_cost or Decimal("0.0000")
+        line_cost = _money(recipe_item.quantity * unit_cost)
+        total += line_cost
+        lines.append(
+            {
+                "ingredient_id": ingredient.pk,
+                "ingredient_name": ingredient.name,
+                "unit": ingredient.unit,
+                "quantity": recipe_item.quantity,
+                "unit_cost": unit_cost,
+                "line_cost": line_cost,
+                "catalog_item_id": ingredient.catalog_item_id,
+            }
+        )
+    return _money(total), lines
+
+
+def _suggested_price(total_cost: Decimal, margin_percent):
+    if margin_percent is None:
+        return None
+    if margin_percent < 0 or margin_percent >= 100:
+        raise ValidationError(
+            {"margin": "درصد حاشیه سود باید بین ۰ و کمتر از ۱۰۰ باشد."}
+        )
+    factor = Decimal("1") - margin_percent / Decimal("100")
+    return _money(total_cost / factor)
+
+
+def build_product_cost_preview(product: CafeProduct, margin_percent=None):
+    """Current recipe cost and suggested price for one menu product."""
+    total_cost, lines = _recipe_cost_lines(
+        product.recipe_items.select_related("ingredient").order_by("id")
+    )
+    return {
+        "cafe_product_id": product.pk,
+        "product_title": product.name,
+        "price": product.price,
+        "recipe_version": product.recipe_version,
+        "total_cost": total_cost,
+        "margin_percent": margin_percent,
+        "suggested_price": _suggested_price(total_cost, margin_percent),
+        "lines": lines,
+    }
+
+
+def build_addon_cost_preview(addon: Addon, margin_percent=None):
+    """Current recipe cost and suggested price for one addon."""
+    total_cost, lines = _recipe_cost_lines(
+        addon.recipe_items.select_related("ingredient").order_by("id")
+    )
+    return {
+        "addon_id": addon.pk,
+        "addon_title": addon.name,
+        "price": addon.price,
+        "recipe_version": addon.recipe_version,
+        "total_cost": total_cost,
+        "margin_percent": margin_percent,
+        "suggested_price": _suggested_price(total_cost, margin_percent),
+        "lines": lines,
+    }
+
+
 def _invoice_item_recipe_totals(item: CafeInvoiceItem) -> dict[int, Decimal]:
     """Recipe ingredient quantities consumed by one invoice or order line."""
     totals: dict[int, Decimal] = {}
@@ -1315,6 +1396,7 @@ def _ensure_invoice_items_for_order(invoice: CafeInvoice, order: CafeOrder) -> N
             product_title=order_item.product_title,
             unit_price=order_item.unit_price,
             quantity=order_item.quantity,
+            recipe_version=order_item.cafe_product.recipe_version,
             total_price=order_item.total_price,
             notes=order_item.notes,
         )
@@ -1325,6 +1407,7 @@ def _ensure_invoice_items_for_order(invoice: CafeInvoice, order: CafeOrder) -> N
                     addon=item_addon.addon,
                     addon_title=item_addon.addon_title,
                     price=item_addon.price,
+                    recipe_version=item_addon.addon.recipe_version,
                 )
                 for item_addon in order_item.addons.all()
             ]
@@ -1642,6 +1725,7 @@ def add_cafe_invoice_item(
         product_title=product.name,
         unit_price=unit_price,
         quantity=quantity,
+        recipe_version=product.recipe_version,
         total_price=total_price,
         notes=notes,
     )
@@ -1652,6 +1736,7 @@ def add_cafe_invoice_item(
                 addon=addon,
                 addon_title=addon.name,
                 price=addon.price,
+                recipe_version=addon.recipe_version,
             )
             for addon in addons
         ]

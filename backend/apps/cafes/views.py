@@ -1,4 +1,5 @@
 import json
+from decimal import Decimal, InvalidOperation
 
 from django.db.models import F, Q
 from django.http import HttpResponse
@@ -112,8 +113,12 @@ from .services import (
     deactivate_companion_group,
     _range_datetimes,
     archive_product,
+    build_addon_cost_preview,
     build_dashboard_data,
     build_expense_report,
+    build_product_cost_preview,
+    bump_addon_recipe_version,
+    bump_product_recipe_version,
     build_inventory_report,
     build_menu_qr_png,
     build_payment_report,
@@ -401,6 +406,16 @@ class ProductCategoryViewSet(CafeAccessMixin, viewsets.ModelViewSet):
         instance.delete()
 
 
+def _parse_margin_percent(query_params):
+    raw = query_params.get("margin")
+    if raw is None or raw == "":
+        return None
+    try:
+        return Decimal(raw)
+    except (InvalidOperation, ValueError):
+        raise ValidationError({"margin": "درصد حاشیه سود معتبر نیست."})
+
+
 class CafeProductViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     serializer_class = CafeProductSerializer
 
@@ -417,6 +432,17 @@ class CafeProductViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(cafe=self.membership.cafe)
 
+    @action(detail=True, methods=["get"], url_path="cost-preview", url_name="cost-preview")
+    def cost_preview(self, request, *args, **kwargs):
+        product = self.get_object()
+        margin = _parse_margin_percent(request.query_params)
+        data = run_service(
+            build_product_cost_preview,
+            product=product,
+            margin_percent=margin,
+        )
+        return Response(data)
+
     def perform_destroy(self, instance):
         archive_product(instance)
 
@@ -429,6 +455,17 @@ class AddonViewSet(CafeAccessMixin, viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(cafe=self.membership.cafe)
+
+    @action(detail=True, methods=["get"], url_path="cost-preview", url_name="cost-preview")
+    def cost_preview(self, request, *args, **kwargs):
+        addon = self.get_object()
+        margin = _parse_margin_percent(request.query_params)
+        data = run_service(
+            build_addon_cost_preview,
+            addon=addon,
+            margin_percent=margin,
+        )
+        return Response(data)
 
     def perform_destroy(self, instance):
         deactivate_addon(instance)
@@ -1565,6 +1602,16 @@ class ProductRecipeItemViewSet(CafeAccessMixin, viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(cafe_product=self._product())
+        bump_product_recipe_version(self._product())
+
+    def perform_update(self, serializer):
+        serializer.save()
+        bump_product_recipe_version(self._product())
+
+    def perform_destroy(self, instance):
+        product = self._product()
+        instance.delete()
+        bump_product_recipe_version(product)
 
 
 class AddonRecipeItemViewSet(CafeAccessMixin, viewsets.ModelViewSet):
@@ -1592,3 +1639,13 @@ class AddonRecipeItemViewSet(CafeAccessMixin, viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(addon=self._addon())
+        bump_addon_recipe_version(self._addon())
+
+    def perform_update(self, serializer):
+        serializer.save()
+        bump_addon_recipe_version(self._addon())
+
+    def perform_destroy(self, instance):
+        addon = self._addon()
+        instance.delete()
+        bump_addon_recipe_version(addon)

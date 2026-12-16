@@ -475,12 +475,13 @@ class CafeProductSerializer(serializers.ModelSerializer):
             "clear_image",
             "price",
             "status",
+            "recipe_version",
             "addons",
             "companion_groups",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = ["id", "recipe_version", "created_at", "updated_at"]
 
     def get_category_name(self, obj):
         return obj.category.name if obj.category else None
@@ -520,10 +521,11 @@ class AddonSerializer(serializers.ModelSerializer):
             "description",
             "price",
             "status",
+            "recipe_version",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = ["id", "recipe_version", "created_at", "updated_at"]
 
 
 class PublicMenuAddonSerializer(serializers.ModelSerializer):
@@ -759,7 +761,7 @@ class CafeOrderSerializer(serializers.ModelSerializer):
 class CafeInvoiceItemAddonSerializer(serializers.ModelSerializer):
     class Meta:
         model = CafeInvoiceItemAddon
-        fields = ["id", "addon", "addon_title", "price"]
+        fields = ["id", "addon", "addon_title", "price", "recipe_version"]
 
 
 class CafeInvoiceItemSerializer(serializers.ModelSerializer):
@@ -775,6 +777,7 @@ class CafeInvoiceItemSerializer(serializers.ModelSerializer):
             "unit_price",
             "quantity",
             "refunded_quantity",
+            "recipe_version",
             "total_price",
             "notes",
             "addons",

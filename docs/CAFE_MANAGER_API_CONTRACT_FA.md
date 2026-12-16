@@ -123,6 +123,8 @@
 | GET | `/api/v1/cafes/{slug}/reports/sales/?from=&to=&groupBy=day|week|month` | گزارش فروش |
 | GET | `/api/v1/cafes/{slug}/reports/products/?from=&to=&sort=quantity|revenue` | فروش محصولات |
 | GET | `/api/v1/cafes/{slug}/reports/profitability/?from=&to=&sort=revenue|gross_profit` | سود ناخالص (COGS از snapshot بهای فروش) |
+| GET | `/api/v1/cafes/{slug}/menu/products/{id}/cost-preview/?margin=` | پیش‌نمایش هزینه و مصرف مواد و قیمت پیشنهادی محصول |
+| GET | `/api/v1/cafes/{slug}/menu/addons/{id}/cost-preview/?margin=` | پیش‌نمایش هزینه و مصرف مواد و قیمت پیشنهادی افزودنی |
 | GET | `/api/v1/cafes/{slug}/reports/profitability/?from=&to=` | بهای تمام‌شده و سود ناخالص |
 | GET | `/api/v1/cafes/{slug}/reports/inventory/?from=&to=` | گردش و ارزش موجودی |
 | GET | `/api/v1/cafes/{slug}/reports/shifts/?from=&to=&cashierId=` | گزارش شیفت‌ها |
