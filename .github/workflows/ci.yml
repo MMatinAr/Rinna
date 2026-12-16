@@ -49,7 +49,7 @@ jobs:
           npm run build
 
   backend-tests:
-    name: Django checks and cafe API tests
+    name: Django checks and commerce API tests
     if: github.ref == 'refs/heads/backend'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -92,7 +92,7 @@ jobs:
         run: |
           python manage.py check
           python manage.py makemigrations --check --dry-run
-      - name: Run cafe API tests
+      - name: Run cafe and commerce API tests
         working-directory: backend
         env:
           DJANGO_SECRET_KEY: ci-only-secret-key
@@ -102,4 +102,4 @@ jobs:
           POSTGRES_PASSWORD: rinna
           POSTGRES_HOST: 127.0.0.1
           POSTGRES_PORT: "5432"
-        run: python manage.py test apps.cafes
+        run: python manage.py test apps.cafes apps.commerce
