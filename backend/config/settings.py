@@ -51,6 +51,7 @@ INSTALLED_APPS = [
     "apps.roasteries",
     "apps.cafes",
     "apps.marketplace",
+    "apps.commerce",
     "apps.leads",
 ]
 
