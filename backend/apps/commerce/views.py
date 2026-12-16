@@ -8,7 +8,7 @@ from rest_framework.response import Response
 from apps.cafes.models import Cafe, CafeEmployee
 from .models import CatalogItem, Distributor, DistributorEmployee, DistributorInventoryMovement, DistributorOrder, DistributorProduct
 from .serializers import CatalogItemSerializer, DistributorOrderCreateSerializer, DistributorOrderSerializer, DistributorProductSerializer, DistributorSerializer
-from .services import adjust_distributor_stock, create_distributor_order, transition_distributor_order, update_distributor_product_price
+from .services import adjust_distributor_stock, create_distributor_order, receive_distributor_order, transition_distributor_order, update_distributor_product_price
 
 
 class DistributorAccessMixin:
@@ -210,6 +210,13 @@ class CafeProcurementViewSet(viewsets.ViewSet):
         if status_value:
             queryset = queryset.filter(status=status_value)
         return Response(DistributorOrderSerializer(queryset, many=True).data)
+
+    def receive(self, request, pk=None):
+        if self.membership.role not in {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}:
+            raise PermissionDenied("فقط مدیر یا حسابدار کافه می‌تواند دریافت کالا را تأیید کند.")
+        order = get_object_or_404(DistributorOrder, pk=pk, cafe=self.cafe)
+        updated = receive_distributor_order(order=order, user=request.user)
+        return Response(DistributorOrderSerializer(updated).data)
 
     @action(detail=True, methods=["post"], url_path="cancel")
     def cancel(self, request, pk=None):
