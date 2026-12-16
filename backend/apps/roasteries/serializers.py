@@ -109,6 +109,7 @@ class RoasteryProductVariantSerializer(serializers.ModelSerializer):
         model = RoasteryProductVariant
         fields = [
             "id",
+            "catalog_item",
             "quantity",
             "unit",
             "price",
