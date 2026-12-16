@@ -172,6 +172,7 @@ class RoasteryProductVariant(models.Model):
     roastery_product = models.ForeignKey(
         RoasteryProduct, on_delete=models.PROTECT, related_name="variants"
     )
+    catalog_item = models.ForeignKey("commerce.CatalogItem", on_delete=models.PROTECT, null=True, blank=True, related_name="roastery_variants")
     quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     unit = models.CharField(max_length=20, choices=Unit.choices, default=Unit.GRAM)
     price = models.DecimalField(
