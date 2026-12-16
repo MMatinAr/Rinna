@@ -18,7 +18,7 @@ class Migration(migrations.Migration):
             fields=[
                 ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
                 ("name", models.CharField(max_length=180)),
-                ("normalized_name", models.CharField(db_index=True, max_length=180)),
+                ("normalized_name", models.CharField(blank=True, db_index=True, max_length=180)),
                 ("sku", models.CharField(blank=True, db_index=True, max_length=80)),
                 ("barcode", models.CharField(blank=True, db_index=True, max_length=80)),
                 ("kind", models.CharField(choices=[("ingredient", "ماده اولیه"), ("packaged", "کالای بسته‌بندی"), ("equipment", "تجهیزات"), ("other", "سایر")], default="other", max_length=20)),
