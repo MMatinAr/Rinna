@@ -16,6 +16,7 @@ import "./CafeWorkspace.css";
 
 import { CafeMenuManagement } from "./CafeMenuManagement";
 import CafeProcurementPage from "./CafeProcurementPage";
+import CafeFinancePage from "./CafeFinancePage";
 import DigitalMenuStudio from "./DigitalMenuStudio";
 import { cafeApiFetch } from "../services/cafeApiClient";
 import type { CafeAccount, CafeStaffAccount } from "../data/cafeOnboarding";
@@ -87,7 +88,7 @@ function CustomSelect({ value, options, onChange, placeholder = "انتخاب ک
 const navItems: { id: Page; label: string; icon: typeof Home; roles: Role[] }[] = [
   { id: "home", label: "خانه", icon: Home, roles: ["owner", "accountant", "cashier"] },
   { id: "reports", label: "گزارشات", icon: BarChart3, roles: ["owner"] },
-  { id: "accounting", label: "حسابداری", icon: CircleDollarSign, roles: ["accountant"] },
+  { id: "accounting", label: "حسابداری", icon: CircleDollarSign, roles: ["owner", "accountant"] },
   { id: "menu", label: "مدیریت منو", icon: Utensils, roles: ["owner"] },
   { id: "inventory", label: "موجودی و مواد اولیه", icon: Package, roles: ["owner", "accountant"] },
   { id: "users", label: "کاربران", icon: Users, roles: ["owner"] },
@@ -341,7 +342,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
         <input ref={fileInput} type="file" accept="image/*" capture="environment" hidden onChange={(event) => scanMenuImage(event.target.files?.[0])}/>
         {page === "home" && (role === "accountant" ? <AccountantHomePage cafeName={cafeName} onNavigate={changePage} sales={transactions} expenses={expenses} inventory={inventorySnapshot}/> : <HomePage cafeName={cafeName} onNavigate={changePage} toast={setToast} sales={transactions} pendingSales={pendingInvoiceSnapshot} expenses={expenses} inventory={inventorySnapshot} shifts={shifts} role={role}/>)}
         {page === "reports" && <ReportsPage toast={setToast} sales={transactions} expenses={expenses} shifts={shifts}/>}
-        {page === "accounting" && <AccountingPage sales={transactions} expenses={expenses} setExpenses={setExpenses} toast={setToast}/> }
+        {page === "accounting" && (tenantMode ? <CafeFinancePage cafeSlug={cafeAccount!.slug} brandColor={brandColor} dark={dark} onToast={setToast}/> : <AccountingPage sales={transactions} expenses={expenses} setExpenses={setExpenses} toast={setToast}/>)}
         
         {page === "menu" && <CafeMenuManagement
           cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"}
