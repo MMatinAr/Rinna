@@ -62,7 +62,7 @@ class DistributorProcurementTests(TestCase):
     def test_delivered_order_receipt_updates_cafe_inventory_and_finance(self):
         Ingredient.objects.create(
             cafe=self.cafe, name="شیر", catalog_item=self.item,
-            unit="liter", current_stock=Decimal("0"), low_stock_threshold=Decimal("1"),
+            unit="piece", current_stock=Decimal("0"), low_stock_threshold=Decimal("1"),
         )
         order = create_distributor_order(
             cafe=self.cafe, user=self.cafe_user, distributor=self.distributor,
