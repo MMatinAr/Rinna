@@ -1,8 +1,9 @@
 from decimal import Decimal
+from uuid import uuid4
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
-from .models import Distributor, DistributorEmployee, DistributorOrder, DistributorOrderItem, DistributorProduct, DistributorPriceHistory
+from .models import Distributor, DistributorEmployee, DistributorInventoryMovement, DistributorOrder, DistributorOrderEvent, DistributorOrderItem, DistributorProduct, DistributorPriceHistory
 
 
 @transaction.atomic
@@ -29,7 +30,7 @@ def create_distributor_order(*, cafe, user, distributor, items, delivery_address
         normalized.append((product, quantity, line_total))
     order = DistributorOrder.objects.create(
         distributor=distributor, cafe=cafe, created_by=user,
-        order_number="TEMP", subtotal=subtotal, shipping_fee=shipping_fee,
+        order_number=f"TEMP-{uuid4().hex}", subtotal=subtotal, shipping_fee=shipping_fee,
         total=subtotal + shipping_fee, delivery_address=delivery_address,
         requested_delivery_date=requested_delivery_date, notes=notes,
     )
@@ -45,6 +46,15 @@ def create_distributor_order(*, cafe, user, distributor, items, delivery_address
     for product, quantity, _ in normalized:
         product.reserved_quantity += quantity
         product.save(update_fields=["reserved_quantity", "updated_at"])
+        DistributorInventoryMovement.objects.create(
+            product=product, movement_type=DistributorInventoryMovement.Type.RESERVATION,
+            reserved_delta=quantity, stock_after=product.stock_quantity,
+            reserved_after=product.reserved_quantity, reference=order.order_number,
+            note="رزرو موجودی برای سفارش کافه", created_by=user,
+        )
+    DistributorOrderEvent.objects.create(
+        order=order, from_status="", to_status=order.status, actor=user, note="ثبت سفارش توسط کافه"
+    )
     return order
 
 
@@ -64,11 +74,18 @@ def transition_distributor_order(*, order, new_status, user):
     if new_status not in ORDER_TRANSITIONS.get(locked.status, set()):
         raise ValidationError({"status": "تغییر وضعیت انتخاب‌شده مجاز نیست."})
     lines = list(locked.items.select_related("product").order_by("product_id"))
+    previous_status = locked.status
     if new_status == DistributorOrder.Status.CANCELLED:
         for line in lines:
             product = DistributorProduct.objects.select_for_update().get(pk=line.product_id)
             product.reserved_quantity -= line.quantity
             product.save(update_fields=["reserved_quantity", "updated_at"])
+            DistributorInventoryMovement.objects.create(
+                product=product, movement_type=DistributorInventoryMovement.Type.RELEASE,
+                reserved_delta=-line.quantity, stock_after=product.stock_quantity,
+                reserved_after=product.reserved_quantity, reference=locked.order_number,
+                note="لغو سفارش و آزادسازی موجودی", created_by=user,
+            )
         locked.cancelled_at = timezone.now()
     elif new_status == DistributorOrder.Status.SHIPPED:
         for line in lines:
@@ -78,6 +95,12 @@ def transition_distributor_order(*, order, new_status, user):
             product.reserved_quantity -= line.quantity
             product.stock_quantity -= line.quantity
             product.save(update_fields=["reserved_quantity", "stock_quantity", "updated_at"])
+            DistributorInventoryMovement.objects.create(
+                product=product, movement_type=DistributorInventoryMovement.Type.SHIPMENT,
+                stock_delta=-line.quantity, reserved_delta=-line.quantity,
+                stock_after=product.stock_quantity, reserved_after=product.reserved_quantity,
+                reference=locked.order_number, note="کسر موجودی هنگام ارسال سفارش", created_by=user,
+            )
         locked.shipped_at = timezone.now()
     elif new_status == DistributorOrder.Status.ACCEPTED:
         locked.accepted_at = timezone.now()
@@ -85,6 +108,9 @@ def transition_distributor_order(*, order, new_status, user):
         locked.delivered_at = timezone.now()
     locked.status = new_status
     locked.save(update_fields=["status", "accepted_at", "shipped_at", "delivered_at", "cancelled_at", "updated_at"])
+    DistributorOrderEvent.objects.create(
+        order=locked, from_status=previous_status, to_status=new_status, actor=user
+    )
     return locked
 
 
@@ -99,4 +125,25 @@ def update_distributor_product_price(*, product, new_price, user, note=""):
     DistributorPriceHistory.objects.create(product=locked, previous_price=locked.price, new_price=new_price, changed_by=user, note=note)
     locked.price = new_price
     locked.save(update_fields=["price", "updated_at"])
+    return locked
+
+
+@transaction.atomic
+def adjust_distributor_stock(*, product, delta, user, note):
+    delta = Decimal(str(delta))
+    if delta == 0:
+        raise ValidationError({"delta": "مقدار اصلاح موجودی نمی‌تواند صفر باشد."})
+    locked = DistributorProduct.objects.select_for_update().get(pk=product.pk)
+    next_stock = locked.stock_quantity + delta
+    if next_stock < locked.reserved_quantity:
+        raise ValidationError({"delta": "موجودی جدید از مقدار رزروشده کمتر می‌شود."})
+    if next_stock < 0:
+        raise ValidationError({"delta": "موجودی نمی‌تواند منفی شود."})
+    locked.stock_quantity = next_stock
+    locked.save(update_fields=["stock_quantity", "updated_at"])
+    DistributorInventoryMovement.objects.create(
+        product=locked, movement_type=DistributorInventoryMovement.Type.ADJUSTMENT,
+        stock_delta=delta, stock_after=locked.stock_quantity,
+        reserved_after=locked.reserved_quantity, note=note, created_by=user,
+    )
     return locked
