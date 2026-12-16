@@ -6,6 +6,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from apps.cafes.models import Cafe, CafeEmployee
+from apps.roasteries.api_errors import run_service
 from .models import CatalogItem, Distributor, DistributorEmployee, DistributorInventoryMovement, DistributorOrder, DistributorProduct
 from .serializers import CatalogItemSerializer, DistributorOrderCreateSerializer, DistributorOrderSerializer, DistributorProductSerializer, DistributorSerializer
 from .services import adjust_distributor_stock, create_distributor_order, receive_distributor_order, transition_distributor_order, update_distributor_product_price
@@ -92,7 +93,7 @@ class DistributorProductViewSet(DistributorAccessMixin, viewsets.ModelViewSet):
             raise ValidationError({"stock_quantity": "برای اصلاح موجودی از عملیات مستقل «اصلاح موجودی» استفاده کنید."})
         next_price = serializer.validated_data.get("price", instance.price)
         if next_price != instance.price:
-            update_distributor_product_price(product=instance, new_price=next_price, user=self.request.user, note="تغییر قیمت از پنل شرکت پخش")
+            run_service(update_distributor_product_price, product=instance, new_price=next_price, user=self.request.user, note="تغییر قیمت از پنل شرکت پخش")
         serializer.save()
 
     def perform_destroy(self, instance):
@@ -111,7 +112,7 @@ class DistributorProductViewSet(DistributorAccessMixin, viewsets.ModelViewSet):
             note = str(request.data.get("note", "")).strip()
             if not note:
                 return Response({"note": "علت اصلاح موجودی الزامی است."}, status=status.HTTP_400_BAD_REQUEST)
-            updated = adjust_distributor_stock(product=product, delta=delta, user=request.user, note=note)
+            updated = run_service(adjust_distributor_stock, product=product, delta=delta, user=request.user, note=note)
         except (TypeError, ValueError, InvalidOperation):
             return Response({"delta": "مقدار اصلاح معتبر نیست."}, status=status.HTTP_400_BAD_REQUEST)
         from .serializers import DistributorProductSerializer
@@ -153,7 +154,7 @@ class DistributorOrderViewSet(DistributorAccessMixin, viewsets.ReadOnlyModelView
             raise PermissionDenied("مجوز تغییر وضعیت سفارش را ندارید.")
         order = self.get_object()
         new_status = request.data.get("status")
-        updated = transition_distributor_order(order=order, new_status=new_status, user=request.user)
+        updated = run_service(transition_distributor_order, order=order, new_status=new_status, user=request.user)
         return Response(DistributorOrderSerializer(updated).data)
 
 
@@ -193,7 +194,7 @@ class CafeProcurementViewSet(viewsets.ViewSet):
         distributor = get_object_or_404(Distributor, pk=serializer.validated_data["distributor_id"], status=Distributor.Status.ACTIVE)
         if self.membership.role not in {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}:
             raise PermissionDenied("فقط مدیر یا حسابدار کافه می‌تواند سفارش خرید ثبت کند.")
-        order = create_distributor_order(
+        order = run_service(create_distributor_order,
             cafe=self.cafe, user=request.user, distributor=distributor,
             items=serializer.validated_data["items"],
             delivery_address=serializer.validated_data.get("delivery_address", ""),
@@ -215,7 +216,7 @@ class CafeProcurementViewSet(viewsets.ViewSet):
         if self.membership.role not in {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}:
             raise PermissionDenied("فقط مدیر یا حسابدار کافه می‌تواند دریافت کالا را تأیید کند.")
         order = get_object_or_404(DistributorOrder, pk=pk, cafe=self.cafe)
-        updated = receive_distributor_order(order=order, user=request.user)
+        updated = run_service(receive_distributor_order, order=order, user=request.user)
         return Response(DistributorOrderSerializer(updated).data)
 
     @action(detail=True, methods=["post"], url_path="cancel")
@@ -223,5 +224,5 @@ class CafeProcurementViewSet(viewsets.ViewSet):
         order = get_object_or_404(DistributorOrder, pk=pk, cafe=self.cafe)
         if order.status not in {DistributorOrder.Status.PENDING, DistributorOrder.Status.ACCEPTED, DistributorOrder.Status.PROCESSING}:
             return Response({"detail": "این سفارش در وضعیت فعلی قابل لغو نیست."}, status=status.HTTP_400_BAD_REQUEST)
-        updated = transition_distributor_order(order=order, new_status=DistributorOrder.Status.CANCELLED, user=request.user)
+        updated = run_service(transition_distributor_order, order=order, new_status=DistributorOrder.Status.CANCELLED, user=request.user)
         return Response(DistributorOrderSerializer(updated).data)
