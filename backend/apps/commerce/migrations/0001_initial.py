@@ -11,40 +11,6 @@ class Migration(migrations.Migration):
         ("cafes", "0011_purchase_receipts"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
 
-        migrations.CreateModel(
-            name="DistributorOrderEvent",
-            fields=[
-                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
-                ("from_status", models.CharField(blank=True, max_length=20)),
-                ("to_status", models.CharField(max_length=20)),
-                ("note", models.CharField(blank=True, max_length=240)),
-                ("created_at", models.DateTimeField(auto_now_add=True)),
-                ("actor", models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, to=settings.AUTH_USER_MODEL)),
-                ("order", models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name="events", to="commerce.distributororder")),
-            ],
-            options={"ordering": ["created_at", "id"]},
-        ),
-        migrations.CreateModel(
-            name="DistributorInventoryMovement",
-            fields=[
-                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
-                ("movement_type", models.CharField(choices=[("opening", "موجودی اولیه"), ("adjustment", "اصلاح موجودی"), ("reservation", "رزرو سفارش"), ("release", "آزادسازی رزرو"), ("shipment", "ارسال سفارش"), ("return", "مرجوعی")], max_length=20)),
-                ("stock_delta", models.DecimalField(decimal_places=3, default=Decimal("0"), max_digits=14)),
-                ("reserved_delta", models.DecimalField(decimal_places=3, default=Decimal("0"), max_digits=14)),
-                ("stock_after", models.DecimalField(decimal_places=3, max_digits=14)),
-                ("reserved_after", models.DecimalField(decimal_places=3, max_digits=14)),
-                ("reference", models.CharField(blank=True, max_length=80)),
-                ("note", models.CharField(blank=True, max_length=240)),
-                ("created_at", models.DateTimeField(auto_now_add=True)),
-                ("created_by", models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, to=settings.AUTH_USER_MODEL)),
-                ("product", models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name="movements", to="commerce.distributorproduct")),
-            ],
-            options={"ordering": ["-created_at", "-id"]},
-        ),
-        migrations.AddConstraint(
-            model_name="distributorinventorymovement",
-            constraint=models.CheckConstraint(condition=~(models.Q(stock_delta=0) & models.Q(reserved_delta=0)), name="chk_distributor_movement_nonzero"),
-        ),
     ]
     operations = [
         migrations.CreateModel(
@@ -178,4 +144,38 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(model_name="distributororderitem", constraint=models.UniqueConstraint(fields=("order", "product"), name="uq_distributor_order_product")),
         migrations.AddConstraint(model_name="distributororderitem", constraint=models.CheckConstraint(condition=models.Q(unit_price__gte=0) & models.Q(quantity__gt=0) & models.Q(line_total__gte=0), name="chk_distributor_order_item_amounts")),
         migrations.AddConstraint(model_name="distributorpricehistory", constraint=models.CheckConstraint(condition=models.Q(previous_price__gte=0) & models.Q(new_price__gte=0), name="chk_distributor_price_history_nonnegative")),
+        migrations.CreateModel(
+            name="DistributorOrderEvent",
+            fields=[
+                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ("from_status", models.CharField(blank=True, max_length=20)),
+                ("to_status", models.CharField(max_length=20)),
+                ("note", models.CharField(blank=True, max_length=240)),
+                ("created_at", models.DateTimeField(auto_now_add=True)),
+                ("actor", models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, to=settings.AUTH_USER_MODEL)),
+                ("order", models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name="events", to="commerce.distributororder")),
+            ],
+            options={"ordering": ["created_at", "id"]},
+        ),
+        migrations.CreateModel(
+            name="DistributorInventoryMovement",
+            fields=[
+                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ("movement_type", models.CharField(choices=[("opening", "موجودی اولیه"), ("adjustment", "اصلاح موجودی"), ("reservation", "رزرو سفارش"), ("release", "آزادسازی رزرو"), ("shipment", "ارسال سفارش"), ("return", "مرجوعی")], max_length=20)),
+                ("stock_delta", models.DecimalField(decimal_places=3, default=Decimal("0"), max_digits=14)),
+                ("reserved_delta", models.DecimalField(decimal_places=3, default=Decimal("0"), max_digits=14)),
+                ("stock_after", models.DecimalField(decimal_places=3, max_digits=14)),
+                ("reserved_after", models.DecimalField(decimal_places=3, max_digits=14)),
+                ("reference", models.CharField(blank=True, max_length=80)),
+                ("note", models.CharField(blank=True, max_length=240)),
+                ("created_at", models.DateTimeField(auto_now_add=True)),
+                ("created_by", models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, to=settings.AUTH_USER_MODEL)),
+                ("product", models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name="movements", to="commerce.distributorproduct")),
+            ],
+            options={"ordering": ["-created_at", "-id"]},
+        ),
+        migrations.AddConstraint(
+            model_name="distributorinventorymovement",
+            constraint=models.CheckConstraint(condition=~(models.Q(stock_delta=0) & models.Q(reserved_delta=0)), name="chk_distributor_movement_nonzero"),
+        ),
     ]
