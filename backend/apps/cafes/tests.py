@@ -35,6 +35,9 @@ from .models import (
     CafeCart,
     CafeEmployee,
     CafeInvoice,
+    CafeInvoiceItem,
+    CafeInvoiceItemIngredient,
+    CafeInvoiceRefund,
     CafeShift,
     DigitalMenuSettings,
     Expense,
@@ -3613,4 +3616,633 @@ class ShiftExpenseReportTests(CafeApiTestCase):
         self.assertEqual(
             self.client.get(self.url("cafe-dashboard")).status_code,
             status.HTTP_403_FORBIDDEN,
+        )
+
+
+class InvoicePosFinanceTests(CafeApiTestCase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.cashier = User.objects.create_user(
+            username="pos_cashier", password="Cashier-pass-2026"
+        )
+        self.accountant = User.objects.create_user(
+            username="pos_accountant", password="Accountant-pass-2026"
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe, user=self.cashier, role=CafeEmployee.Role.CASHIER
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe, user=self.accountant, role=CafeEmployee.Role.ACCOUNTANT
+        )
+        self.table = CafeTable.objects.create(cafe=self.cafe, table_number="4")
+        self.category = ProductCategory.objects.create(
+            cafe=self.cafe, name="نوشیدنی گرم"
+        )
+        self.latte = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.category,
+            name="لاته",
+            price=Decimal("40000.00"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.espresso = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.category,
+            name="اسپرسو",
+            price=Decimal("30000.00"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.addon = Addon.objects.create(
+            cafe=self.cafe, name="شات اضافه", price=Decimal("5000.00")
+        )
+        CafeProductAddon.objects.create(cafe_product=self.latte, addon=self.addon)
+        self.coffee = Ingredient.objects.create(
+            cafe=self.cafe,
+            name="دانه قهوه",
+            unit=Ingredient.Unit.GRAM,
+            current_stock=Decimal("1000.000"),
+            low_stock_threshold=Decimal("100.000"),
+        )
+        self.milk = Ingredient.objects.create(
+            cafe=self.cafe,
+            name="شیر",
+            unit=Ingredient.Unit.MILLILITER,
+            current_stock=Decimal("1000.000"),
+            low_stock_threshold=Decimal("100.000"),
+        )
+        ProductRecipeItem.objects.create(
+            cafe_product=self.latte,
+            ingredient=self.coffee,
+            quantity=Decimal("18.000"),
+        )
+        ProductRecipeItem.objects.create(
+            cafe_product=self.latte,
+            ingredient=self.milk,
+            quantity=Decimal("200.000"),
+        )
+        AddonRecipeItem.objects.create(
+            addon=self.addon,
+            ingredient=self.coffee,
+            quantity=Decimal("9.000"),
+        )
+
+    def _open_shift(self, user=None, opening="100000.00"):
+        self.authenticate(user or self.cashier)
+        response = self.client.post(
+            self.url("cafe-shift-list"),
+            {"opening_cash": opening, "register_label": "صندوق اصلی"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        return response.data["id"]
+
+    def _create_invoice(
+        self, *, user=None, discount_type="none", discount_value="0.00"
+    ):
+        self.authenticate(user or self.cashier)
+        response = self.client.post(
+            self.url("cafe-invoice-list"),
+            {
+                "notes": "فاکتور دستی",
+                "discount_type": discount_type,
+                "discount_value": discount_value,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        return response.data
+
+    def _add_item(
+        self,
+        invoice_id,
+        *,
+        product=None,
+        quantity=1,
+        addons=None,
+        user=None,
+    ):
+        self.authenticate(user or self.cashier)
+        response = self.client.post(
+            self.url("cafe-invoice-item-list", pk=invoice_id),
+            {
+                "cafe_product": (product or self.latte).id,
+                "quantity": quantity,
+                "addon_ids": [item.id for item in (addons or [])],
+                "notes": "",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        return response.data
+
+    def _coffee_stock(self):
+        self.coffee.refresh_from_db()
+        return self.coffee.current_stock
+
+    def _milk_stock(self):
+        self.milk.refresh_from_db()
+        return self.milk.current_stock
+
+    def test_manual_invoice_discount_checkout_idempotency_and_inventory(self):
+        shift_id = self._open_shift()
+        invoice = self._create_invoice(
+            discount_type="percent", discount_value="10.00"
+        )
+        invoice_id = invoice["id"]
+        self.assertEqual(invoice["status"], "pending_payment")
+        self.assertEqual(invoice["total_price"], "0.00")
+
+        item = self._add_item(
+            invoice_id, product=self.latte, quantity=2, addons=[self.addon]
+        )
+        self.assertEqual(Decimal(item["unit_price"]), Decimal("45000.00"))
+        self.assertEqual(Decimal(item["total_price"]), Decimal("90000.00"))
+        self._add_item(invoice_id, product=self.espresso, quantity=1)
+
+        detail = self.client.get(self.url("cafe-invoice-detail", pk=invoice_id))
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(detail.data["subtotal"]), Decimal("120000.00"))
+        self.assertEqual(Decimal(detail.data["discount_total"]), Decimal("12000.00"))
+        self.assertEqual(Decimal(detail.data["total_price"]), Decimal("108000.00"))
+        self.assertEqual(detail.data["item_count"], 2)
+
+        # Amount discount is validated against the current subtotal.
+        too_much = self.client.patch(
+            self.url("cafe-invoice-detail", pk=invoice_id),
+            {"discount_type": "amount", "discount_value": "200000.00"},
+            format="json",
+        )
+        self.assertEqual(too_much.status_code, status.HTTP_400_BAD_REQUEST)
+        patched = self.client.patch(
+            self.url("cafe-invoice-detail", pk=invoice_id),
+            {"discount_type": "amount", "discount_value": "20000.00"},
+            format="json",
+        )
+        self.assertEqual(patched.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(patched.data["total_price"]), Decimal("100000.00"))
+
+        # Invalid discount and unauthorized writes.
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-invoice-list"),
+                {"discount_type": "percent", "discount_value": "101.00"},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-invoice-list"),
+                {"discount_type": "none", "discount_value": "1.00"},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        for user in (self.staff, self.accountant):
+            self.authenticate(user)
+            denied = self.client.post(
+                self.url("cafe-invoice-list"), {}, format="json"
+            )
+            self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+        self.authenticate(self.cashier)
+
+        headers = {"HTTP_IDEMPOTENCY_KEY": "checkout-key-1"}
+        checked_out = self.client.post(
+            self.url("cafe-invoice-checkout", pk=invoice_id),
+            {"payment_method": "card"},
+            format="json",
+            **headers,
+        )
+        self.assertEqual(checked_out.status_code, status.HTTP_200_OK)
+        self.assertEqual(checked_out.data["status"], "paid")
+        self.assertEqual(checked_out.data["payment_method"], "card")
+        self.assertEqual(checked_out.data["shift"], shift_id)
+        self.assertEqual(Decimal(checked_out.data["total_price"]), Decimal("100000.00"))
+        self.assertEqual(Decimal(self._coffee_stock()), Decimal("946.000"))
+        self.assertEqual(Decimal(self._milk_stock()), Decimal("600.000"))
+        self.assertEqual(
+            CafeInvoiceItemIngredient.objects.count(), 2
+        )  # latte×coffee, latte×milk, addon×coffee
+
+        replay = self.client.post(
+            self.url("cafe-invoice-checkout", pk=invoice_id),
+            {"payment_method": "card"},
+            format="json",
+            **headers,
+        )
+        self.assertEqual(replay.status_code, status.HTTP_200_OK)
+        self.assertEqual(replay["Idempotent-Replayed"], "true")
+        self.assertEqual(replay.data["invoice_number"], checked_out.data["invoice_number"])
+        self.assertEqual(Decimal(self._coffee_stock()), Decimal("946.000"))
+        self.assertEqual(CafeInvoiceItemIngredient.objects.count(), 2)
+
+        # Same key cannot be reused for a different action.
+        conflict = self.client.post(
+            self.url("cafe-invoice-void", pk=invoice_id),
+            {"reason": "تست"},
+            format="json",
+            **headers,
+        )
+        self.assertEqual(conflict.status_code, status.HTTP_400_BAD_REQUEST)
+
+        without_key = self.client.post(
+            self.url("cafe-invoice-checkout", pk=invoice_id),
+            {"payment_method": "card"},
+            format="json",
+        )
+        self.assertEqual(without_key.status_code, status.HTTP_400_BAD_REQUEST)
+
+        shift = self.client.get(self.url("cafe-shift-detail", pk=shift_id))
+        self.assertEqual(shift.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            Decimal(str(shift.data["payment_summary"]["total_sales"])),
+            Decimal("100000.00"),
+        )
+        self.assertEqual(
+            Decimal(str(shift.data["payment_summary"]["payment_breakdown"]["card"]["total"])),
+            Decimal("100000.00"),
+        )
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-invoice-list"), {"status": "paid", "q": "RIN-"}
+            ).data["count"],
+            1,
+        )
+
+    def test_manual_invoice_item_edits_and_lock_after_payment(self):
+        invoice = self._create_invoice()
+        invoice_id = invoice["id"]
+        item = self._add_item(invoice_id, product=self.espresso, quantity=2)
+        item_id = item["id"]
+        patched = self.client.patch(
+            self.url("cafe-invoice-item-detail", pk=invoice_id, item_pk=item_id),
+            {"quantity": 3, "notes": "بدون شکر"},
+            format="json",
+        )
+        self.assertEqual(patched.status_code, status.HTTP_200_OK)
+        self.assertEqual(patched.data["quantity"], 3)
+        self.assertEqual(Decimal(patched.data["total_price"]), Decimal("90000.00"))
+        detail = self.client.get(self.url("cafe-invoice-detail", pk=invoice_id))
+        self.assertEqual(Decimal(detail.data["total_price"]), Decimal("90000.00"))
+
+        deleted = self.client.delete(
+            self.url("cafe-invoice-item-detail", pk=invoice_id, item_pk=item_id)
+        )
+        self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
+        detail = self.client.get(self.url("cafe-invoice-detail", pk=invoice_id))
+        self.assertEqual(Decimal(detail.data["total_price"]), Decimal("0.00"))
+        self.assertEqual(self.client.post(
+            self.url("cafe-invoice-checkout", pk=invoice_id), {}, format="json"
+        ).status_code, status.HTTP_400_BAD_REQUEST)
+
+        item = self._add_item(invoice_id, product=self.espresso, quantity=1)
+        item_id = item["id"]
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-invoice-checkout", pk=invoice_id), {}, format="json"
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.patch(
+                self.url("cafe-invoice-detail", pk=invoice_id),
+                {"notes": "تغییر پس از پرداخت"},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-invoice-item-list", pk=invoice_id),
+                {"cafe_product": self.espresso.id, "quantity": 1},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.patch(
+                self.url("cafe-invoice-item-detail", pk=invoice_id, item_pk=item_id),
+                {"quantity": 2},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.delete(
+                self.url("cafe-invoice-item-detail", pk=invoice_id, item_pk=item_id)
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def _place_guest_order(self, *, product=None, quantity=1, addons=None):
+        self.client.force_authenticate(None)
+        table_cart_url = reverse(
+            "cafe-table-cart", kwargs={"qr_token": self.table.qr_token}
+        )
+        token = self.client.post(table_cart_url).data["session_token"]
+        self.client.post(
+            reverse(
+                "cafe-table-cart-item-list", kwargs={"qr_token": self.table.qr_token}
+            ),
+            {
+                "session_token": token,
+                "cafe_product": (product or self.latte).id,
+                "quantity": quantity,
+                "addon_ids": [a.id for a in (addons or [])],
+            },
+            format="json",
+        )
+        response = self.client.post(
+            reverse(
+                "cafe-table-order-list", kwargs={"qr_token": self.table.qr_token}
+            ),
+            {"session_token": token},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        return CafeOrder.objects.get(order_number=response.data["order_number"])
+
+    def test_guest_order_invoice_snapshot_and_preparing_deduction(self):
+        shift_id = self._open_shift()
+        order = self._place_guest_order(quantity=2, addons=[self.addon])
+        self.authenticate(self.cashier)
+        accepted = self.client.post(self.url("cafe-order-accept", pk=order.pk))
+        self.assertEqual(accepted.status_code, status.HTTP_200_OK)
+        invoice_id = accepted.data["id"]
+        self.assertEqual(accepted.data["order"]["status"], "registered")
+        self.assertEqual(len(accepted.data["items"]), 1)
+        self.assertEqual(
+            Decimal(accepted.data["items"][0]["unit_price"]), Decimal("45000.00")
+        )
+        self.assertEqual(accepted.data["items"][0]["quantity"], 2)
+        item_id = accepted.data["items"][0]["id"]
+
+        # Order invoice lines are snapshots and cannot be edited directly.
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-invoice-item-list", pk=invoice_id),
+                {"cafe_product": self.espresso.id, "quantity": 1},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.patch(
+                self.url("cafe-invoice-item-detail", pk=invoice_id, item_pk=item_id),
+                {"quantity": 3},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Pay via invoice checkout before preparing: stock stays untouched until preparing.
+        paid = self.client.post(
+            self.url("cafe-invoice-checkout", pk=invoice_id),
+            {"payment_method": "cash"},
+            format="json",
+        )
+        self.assertEqual(paid.status_code, status.HTTP_200_OK)
+        self.assertEqual(paid.data["shift"], shift_id)
+        self.assertEqual(Decimal(self._coffee_stock()), Decimal("1000.000"))
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, CafeOrder.PaymentStatus.PAID)
+
+        self.authenticate(self.manager)
+        prep = self.client.post(
+            self.url("cafe-order-status", pk=order.pk),
+            {"status": CafeOrder.Status.PREPARING},
+            format="json",
+        )
+        self.assertEqual(prep.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(self._coffee_stock()), Decimal("946.000"))
+        self.assertEqual(Decimal(self._milk_stock()), Decimal("600.000"))
+        invoice = CafeInvoice.objects.get(pk=invoice_id)
+        self.assertIsNotNone(invoice.inventory_deducted_at)
+        self.assertEqual(CafeInvoiceItemIngredient.objects.count(), 2)
+
+        # Later menu price changes never rewrite the invoice snapshot.
+        self.latte.price = Decimal("99000.00")
+        self.latte.save(update_fields=["price"])
+        reloaded = self.client.get(self.url("cafe-invoice-detail", pk=invoice_id))
+        self.assertEqual(
+            Decimal(reloaded.data["items"][0]["unit_price"]), Decimal("45000.00")
+        )
+
+    def test_void_pending_and_paid_invoice_restores_inventory_once(self):
+        shift_id = self._open_shift()
+        pending = self._create_invoice()
+        self._add_item(pending["id"], product=self.espresso, quantity=1)
+        voided = self.client.post(
+            self.url("cafe-invoice-void", pk=pending["id"]),
+            {"reason": "اشتباه صندوق‌دار"},
+            format="json",
+        )
+        self.assertEqual(voided.status_code, status.HTTP_200_OK)
+        self.assertEqual(voided.data["status"], "cancelled")
+        self.assertEqual(voided.data["cancelled_by"], self.cashier.id)
+        self.assertEqual(voided.data["cancel_reason"], "اشتباه صندوق‌دار")
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-invoice-void", pk=pending["id"]), {}, format="json"
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-invoice-checkout", pk=pending["id"]),
+                {},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        paid = self._create_invoice()
+        self._add_item(
+            paid["id"], product=self.latte, quantity=2, addons=[self.addon]
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-invoice-checkout", pk=paid["id"]),
+                {"payment_method": "cash"},
+                format="json",
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(Decimal(self._coffee_stock()), Decimal("946.000"))
+        self.assertEqual(Decimal(self._milk_stock()), Decimal("600.000"))
+        voided_paid = self.client.post(
+            self.url("cafe-invoice-void", pk=paid["id"]),
+            {"reason": "لغو فروش"},
+            format="json",
+        )
+        self.assertEqual(voided_paid.status_code, status.HTTP_200_OK)
+        self.assertEqual(voided_paid.data["status"], "cancelled")
+        self.assertTrue(CafeInvoice.objects.filter(pk=paid["id"]).exists())
+        self.assertEqual(Decimal(self._coffee_stock()), Decimal("1000.000"))
+        self.assertEqual(Decimal(self._milk_stock()), Decimal("1000.000"))
+        self.assertEqual(
+            CafeInvoiceItemIngredient.objects.filter(invoice_item__invoice_id=paid["id"]).count(),
+            2,
+        )
+        # Voided invoice is excluded from reports and has no shift sales.
+        shift = self.client.get(self.url("cafe-shift-detail", pk=shift_id))
+        self.assertEqual(shift.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            Decimal(str(shift.data["payment_summary"]["total_sales"])),
+            Decimal("0.00"),
+        )
+
+    def test_refund_partial_and_full_restores_inventory_and_reduces_reports(self):
+        shift_id = self._open_shift()
+        invoice = self._create_invoice(
+            discount_type="percent", discount_value="10.00"
+        )
+        invoice_id = invoice["id"]
+        latte_item = self._add_item(
+            invoice_id, product=self.latte, quantity=2, addons=[self.addon]
+        )
+        espresso_item = self._add_item(
+            invoice_id, product=self.espresso, quantity=1
+        )
+        paid = self.client.post(
+            self.url("cafe-invoice-checkout", pk=invoice_id),
+            {"payment_method": "cash"},
+            format="json",
+        )
+        self.assertEqual(paid.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(self._coffee_stock()), Decimal("946.000"))
+        self.assertEqual(Decimal(self._milk_stock()), Decimal("600.000"))
+
+        # Refund is manager-only.
+        self.authenticate(self.cashier)
+        denied = self.client.post(
+            self.url("cafe-invoice-refund", pk=invoice_id),
+            {"items": [{"invoice_item_id": latte_item["id"], "quantity": 1}]},
+            format="json",
+        )
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.authenticate(self.manager)
+        partial = self.client.post(
+            self.url("cafe-invoice-refund", pk=invoice_id),
+            {
+                "items": [{"invoice_item_id": latte_item["id"], "quantity": 1}],
+                "reason": "سرد بودن",
+            },
+            format="json",
+        )
+        self.assertEqual(partial.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Decimal(partial.data["amount"]), Decimal("40500.00"))
+        self.assertEqual(partial.data["shift"], shift_id)
+        self.assertEqual(partial.data["payment_method"], "cash")
+        self.assertEqual(Decimal(self._coffee_stock()), Decimal("973.000"))
+        self.assertEqual(Decimal(self._milk_stock()), Decimal("800.000"))
+
+        detail = self.client.get(self.url("cafe-invoice-detail", pk=invoice_id))
+        self.assertEqual(detail.data["status"], "paid")
+        self.assertEqual(Decimal(detail.data["total_price"]), Decimal("108000.00"))
+        self.assertEqual(Decimal(detail.data["refunded_total"]), Decimal("40500.00"))
+        latte_row = next(
+            row for row in detail.data["items"] if row["id"] == latte_item["id"]
+        )
+        self.assertEqual(latte_row["refunded_quantity"], 1)
+
+        # Over-refund and duplicate rows in one request are rejected.
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-invoice-refund", pk=invoice_id),
+                {"items": [{"invoice_item_id": latte_item["id"], "quantity": 2}]},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-invoice-refund", pk=invoice_id),
+                {
+                    "items": [
+                        {"invoice_item_id": latte_item["id"], "quantity": 1},
+                        {"invoice_item_id": latte_item["id"], "quantity": 1},
+                    ]
+                },
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Shift and reports are net of refunds.
+        shift = self.client.get(self.url("cafe-shift-detail", pk=shift_id))
+        self.assertEqual(
+            Decimal(str(shift.data["payment_summary"]["total_sales"])),
+            Decimal("67500.00"),
+        )
+        today = timezone.localdate()
+        report_params = {
+            "from": today.isoformat(),
+            "to": (today + timedelta(days=1)).isoformat(),
+        }
+        sales = self.client.get(self.url("cafe-report-sales"), report_params)
+        self.assertEqual(Decimal(str(sales.data["revenue"])), Decimal("67500.00"))
+        payments = self.client.get(self.url("cafe-report-payments"), report_params)
+        self.assertEqual(Decimal(str(payments.data["total"])), Decimal("67500.00"))
+        products = self.client.get(
+            self.url("cafe-report-products"), {**report_params, "sort": "revenue"}
+        )
+        latte_row = next(
+            row for row in products.data["products"] if row["cafe_product_id"] == self.latte.id
+        )
+        self.assertEqual(latte_row["quantity"], 1)
+        self.assertEqual(Decimal(str(latte_row["revenue"])), Decimal("49500.00"))
+
+        # Complete the remaining refunds; inventory and net sales return to zero.
+        second = self.client.post(
+            self.url("cafe-invoice-refund", pk=invoice_id),
+            {"items": [{"invoice_item_id": espresso_item["id"], "quantity": 1}]},
+            format="json",
+        )
+        self.assertEqual(second.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Decimal(second.data["amount"]), Decimal("27000.00"))
+        final = self.client.post(
+            self.url("cafe-invoice-refund", pk=invoice_id),
+            {"items": [{"invoice_item_id": latte_item["id"], "quantity": 1}]},
+            format="json",
+        )
+        self.assertEqual(final.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Decimal(final.data["amount"]), Decimal("40500.00"))
+        self.assertEqual(Decimal(self._coffee_stock()), Decimal("1000.000"))
+        self.assertEqual(Decimal(self._milk_stock()), Decimal("1000.000"))
+        detail = self.client.get(self.url("cafe-invoice-detail", pk=invoice_id))
+        self.assertEqual(Decimal(detail.data["refunded_total"]), Decimal("108000.00"))
+        self.assertEqual(
+            Decimal(str(self.client.get(
+                self.url("cafe-shift-detail", pk=shift_id)
+            ).data["payment_summary"]["total_sales"])),
+            Decimal("0.00"),
+        )
+        # Void after refund is refused.
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-invoice-void", pk=invoice_id), {}, format="json"
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        # A closed shift locks refunds too.
+        self.authenticate(self.cashier)
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-shift-close", pk=shift_id),
+                {"counted_cash": "100000.00"},
+                format="json",
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        self.authenticate(self.manager)
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-invoice-refund", pk=invoice_id),
+                {"items": [{"invoice_item_id": latte_item["id"], "quantity": 1}]},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
         )

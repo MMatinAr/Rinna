@@ -531,9 +531,19 @@ class CafeInvoice(models.Model):
         CARD_TO_CARD = "card_to_card", "کارت‌به‌کارت"
         ONLINE = "online", "آنلاین"
 
+    class DiscountType(models.TextChoices):
+        NONE = "none", "بدون تخفیف"
+        PERCENT = "percent", "درصدی"
+        AMOUNT = "amount", "مبلغ ثابت"
+
     cafe = models.ForeignKey(Cafe, on_delete=models.CASCADE, related_name="invoices")
+    # Manual POS invoices have no linked guest order; guest orders keep one invoice.
     order = models.OneToOneField(
-        CafeOrder, on_delete=models.PROTECT, related_name="invoice"
+        CafeOrder,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="invoice",
     )
     shift = models.ForeignKey(
         "CafeShift",
@@ -550,7 +560,39 @@ class CafeInvoice(models.Model):
         max_length=24, choices=PaymentMethod.choices, default=PaymentMethod.CASH
     )
     subtotal = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    discount_type = models.CharField(
+        max_length=16, choices=DiscountType.choices, default=DiscountType.NONE
+    )
+    discount_value = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0.00")
+    )
+    # Server-calculated discount and tax are stored as snapshots of the sale.
+    discount_total = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0.00")
+    )
+    tax_total = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0.00")
+    )
     total_price = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="created_cafe_invoices",
+    )
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="cancelled_cafe_invoices",
+    )
+    cancel_reason = models.TextField(blank=True)
+    inventory_deducted_at = models.DateTimeField(null=True, blank=True)
+    inventory_returned_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     paid_at = models.DateTimeField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -559,13 +601,232 @@ class CafeInvoice(models.Model):
         ordering = ["-created_at", "-id"]
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(subtotal__gte=0) & models.Q(total_price__gte=0),
+                condition=(
+                    models.Q(subtotal__gte=0)
+                    & models.Q(total_price__gte=0)
+                    & models.Q(discount_value__gte=0)
+                    & models.Q(discount_total__gte=0)
+                    & models.Q(tax_total__gte=0)
+                ),
                 name="chk_cafe_invoice_totals_nonneg",
-            )
+            ),
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(discount_type="percent")
+                    | models.Q(discount_value__lte=100)
+                ),
+                name="chk_cafe_invoice_discount_percent_range",
+            ),
         ]
 
     def __str__(self) -> str:
         return self.invoice_number
+
+
+class CafeInvoiceItem(models.Model):
+    """One snapshot line of a POS invoice, either from an order or manual sale."""
+
+    invoice = models.ForeignKey(
+        CafeInvoice, on_delete=models.CASCADE, related_name="items"
+    )
+    order_item = models.OneToOneField(
+        CafeOrderItem,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="invoice_item",
+    )
+    cafe_product = models.ForeignKey(
+        CafeProduct, on_delete=models.PROTECT, related_name="invoice_items"
+    )
+    product_title = models.CharField(max_length=180)
+    # Sale-time unit price including addons; later menu edits never change it.
+    unit_price = models.DecimalField(max_digits=14, decimal_places=2)
+    quantity = models.PositiveIntegerField()
+    refunded_quantity = models.PositiveIntegerField(default=0)
+    total_price = models.DecimalField(max_digits=14, decimal_places=2)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="chk_cafe_invoice_item_quantity_positive",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(total_price__gte=0),
+                name="chk_cafe_invoice_item_total_nonneg",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(refunded_quantity__gte=0)
+                    & models.Q(refunded_quantity__lte=models.F("quantity"))
+                ),
+                name="chk_cafe_invoice_item_refunded_range",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.product_title} × {self.quantity}"
+
+
+class CafeInvoiceItemAddon(models.Model):
+    """An addon snapshot on one invoice line."""
+
+    invoice_item = models.ForeignKey(
+        CafeInvoiceItem, on_delete=models.CASCADE, related_name="addons"
+    )
+    addon = models.ForeignKey(
+        Addon, on_delete=models.PROTECT, related_name="invoice_item_addons"
+    )
+    addon_title = models.CharField(max_length=120)
+    price = models.DecimalField(max_digits=14, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["invoice_item", "addon"],
+                name="uq_cafe_invoice_item_addon",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.invoice_item} + {self.addon_title}"
+
+
+class CafeInvoiceItemIngredient(models.Model):
+    """Recipe consumption snapshot for one invoice line at stock-deduction time."""
+
+    invoice_item = models.ForeignKey(
+        CafeInvoiceItem, on_delete=models.CASCADE, related_name="ingredient_snapshots"
+    )
+    ingredient = models.ForeignKey(
+        "Ingredient", on_delete=models.PROTECT, related_name="invoice_item_snapshots"
+    )
+    quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["invoice_item", "ingredient"],
+                name="uq_cafe_invoice_item_ingredient",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="chk_cafe_invoice_item_ingredient_positive",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.invoice_item} ← {self.ingredient} ({self.quantity})"
+
+
+class CafeInvoiceRefund(models.Model):
+    """A full or partial refund document; the original invoice stays untouched."""
+
+    invoice = models.ForeignKey(
+        CafeInvoice, on_delete=models.PROTECT, related_name="refunds"
+    )
+    shift = models.ForeignKey(
+        "CafeShift",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="refunds",
+    )
+    payment_method = models.CharField(
+        max_length=24,
+        choices=CafeInvoice.PaymentMethod.choices,
+        default=CafeInvoice.PaymentMethod.CASH,
+    )
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    reason = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="cafe_invoice_refunds",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(amount__gte=0),
+                name="chk_cafe_invoice_refund_amount_nonneg",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"مرجوعی {self.invoice.invoice_number} — {self.amount}"
+
+
+class CafeInvoiceRefundItem(models.Model):
+    """Refunded quantity and net amount of one invoice line."""
+
+    refund = models.ForeignKey(
+        CafeInvoiceRefund, on_delete=models.CASCADE, related_name="items"
+    )
+    invoice_item = models.ForeignKey(
+        CafeInvoiceItem, on_delete=models.PROTECT, related_name="refund_items"
+    )
+    quantity = models.PositiveIntegerField()
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="chk_cafe_invoice_refund_item_quantity_positive",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(amount__gte=0),
+                name="chk_cafe_invoice_refund_item_amount_nonneg",
+            ),
+        ]
+
+
+class CafeIdempotencyRecord(models.Model):
+    """Stored successful response for an optional Idempotency-Key per cafe."""
+
+    cafe = models.ForeignKey(
+        Cafe, on_delete=models.PROTECT, related_name="idempotency_records"
+    )
+    key = models.CharField(max_length=128)
+    action = models.CharField(max_length=64)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="cafe_idempotency_records",
+    )
+    response_status = models.PositiveSmallIntegerField(default=0)
+    response_data = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cafe", "key"],
+                name="uq_cafe_idempotency_key",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.cafe}:{self.key}"
 
 
 class CafeShift(models.Model):
@@ -865,6 +1126,8 @@ class InventoryTransaction(models.Model):
         PURCHASE = "purchase", "ورود خرید"
         ORDER_DEDUCTION = "order_deduction", "کسر خودکار سفارش"
         ORDER_RETURN = "order_return", "بازگشت لغو سفارش"
+        INVOICE_DEDUCTION = "invoice_deduction", "کسر فروش صندوق"
+        REFUND_RETURN = "refund_return", "بازگشت مرجوعی"
         ADJUSTMENT = "adjustment", "اصلاح دستی موجودی"
         WASTE = "waste", "ضایعات"
 
@@ -881,6 +1144,27 @@ class InventoryTransaction(models.Model):
     balance_after = models.DecimalField(max_digits=14, decimal_places=3)
     order = models.ForeignKey(
         CafeOrder,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="inventory_transactions",
+    )
+    invoice = models.ForeignKey(
+        CafeInvoice,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="inventory_transactions",
+    )
+    invoice_item = models.ForeignKey(
+        CafeInvoiceItem,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="inventory_transactions",
+    )
+    refund = models.ForeignKey(
+        CafeInvoiceRefund,
         on_delete=models.PROTECT,
         null=True,
         blank=True,

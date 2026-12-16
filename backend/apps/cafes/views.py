@@ -1,4 +1,6 @@
-from django.db.models import F
+import json
+
+from django.db.models import F, Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, status, viewsets
@@ -6,6 +8,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.utils.encoders import JSONEncoder as DRFJSONEncoder
 
 from apps.roasteries.api_errors import run_service
 from apps.roasteries.models import (
@@ -69,7 +72,16 @@ from .serializers import (
     CafeCartSerializer,
     CafeOrderPaymentSerializer,
     CafeOrderSerializer,
+    CafeInvoiceCreateSerializer,
+    CafeInvoiceItemCreateSerializer,
+    CafeInvoiceItemSerializer,
+    CafeInvoiceItemUpdateSerializer,
+    CafeInvoicePaymentSerializer,
+    CafeInvoiceRefundCreateSerializer,
+    CafeInvoiceRefundSerializer,
     CafeInvoiceSerializer,
+    CafeInvoiceUpdateSerializer,
+    CafeInvoiceVoidSerializer,
     CafeOrderStatusUpdateSerializer,
     CafeShiftCloseSerializer,
     CafeShiftCreateSerializer,
@@ -109,8 +121,17 @@ from .services import (
     public_menu,
     create_public_cafe_order,
     accept_cafe_order,
+    add_cafe_invoice_item,
+    checkout_cafe_invoice,
+    create_manual_cafe_invoice,
     record_inventory_transaction,
+    refund_cafe_invoice,
+    remove_cafe_invoice_item,
     rotate_table_qr_token,
+    run_idempotent,
+    update_cafe_invoice,
+    update_cafe_invoice_item,
+    void_cafe_invoice,
     add_cart_item,
     advance_cafe_order_status,
     cart_for_session,
@@ -576,22 +597,220 @@ class TableOrderViewSet(TableQrGuestMixin, viewsets.ModelViewSet):
 
 
 class CafeInvoiceViewSet(CafeAccessMixin, viewsets.ModelViewSet):
-    """Persistent POS invoices; cashiers can read pending-payment invoices."""
+    """POS invoices: manual open invoices, items, checkout, void and refunds."""
 
     serializer_class = CafeInvoiceSerializer
+    write_roles = frozenset(
+        {CafeEmployee.Role.MANAGER, CafeEmployee.Role.CASHIER}
+    )
+    action_write_roles = {"refund": frozenset({CafeEmployee.Role.MANAGER})}
 
     def get_queryset(self):
         queryset = (
             CafeInvoice.objects.filter(cafe=self.membership.cafe)
-            .select_related("order", "order__table", "shift")
-            .prefetch_related("order__items__addons")
+            .select_related(
+                "order", "order__table", "shift", "created_by", "cancelled_by"
+            )
+            .prefetch_related(
+                "items__addons",
+                "items__ingredient_snapshots",
+                "refunds__items__invoice_item",
+            )
         )
         invoice_status = self.request.query_params.get("status")
         if invoice_status:
             if invoice_status not in CafeInvoice.Status.values:
                 raise ValidationError({"status": "وضعیت فاکتور معتبر نیست."})
             queryset = queryset.filter(status=invoice_status)
+        raw_from = self.request.query_params.get("from")
+        raw_to = self.request.query_params.get("to")
+        if raw_from or raw_to:
+            from_date, to_date = run_service(
+                parse_date_range,
+                query_params=self.request.query_params,
+            )
+            start, end = _range_datetimes(from_date, to_date)
+            queryset = queryset.filter(created_at__gte=start, created_at__lt=end)
+        cashier_id = self.request.query_params.get("cashierId")
+        if cashier_id:
+            if not cashier_id.isdigit():
+                raise ValidationError({"cashierId": "شناسه صندوق‌دار معتبر نیست."})
+            queryset = queryset.filter(shift__cashier_id=int(cashier_id))
+        search = self.request.query_params.get("q")
+        if search:
+            search = search.strip()
+            if search:
+                queryset = queryset.filter(
+                    Q(invoice_number__icontains=search)
+                    | Q(order__order_number__icontains=search)
+                    | Q(notes__icontains=search)
+                )
         return queryset
+
+    def _idempotent(self, action_name, callback):
+        key = self.request.headers.get("Idempotency-Key")
+        if key is None:
+            key = self.request.META.get("HTTP_IDEMPOTENCY_KEY")
+
+        def execute():
+            response = callback()
+            payload = json.loads(json.dumps(response.data, cls=DRFJSONEncoder))
+            return payload, response.status_code
+
+        payload, response_status, replayed = run_service(
+            run_idempotent,
+            cafe=self.membership.cafe,
+            key=key,
+            action=action_name,
+            user=self.request.user,
+            callback=execute,
+        )
+        response = Response(payload, status=response_status)
+        if replayed:
+            response["Idempotent-Replayed"] = "true"
+        return response
+
+    def create(self, request, *args, **kwargs):
+        serializer = CafeInvoiceCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        invoice = run_service(
+            create_manual_cafe_invoice,
+            cafe=self.membership.cafe,
+            user=request.user,
+            **serializer.validated_data,
+        )
+        return Response(
+            CafeInvoiceSerializer(invoice).data, status=status.HTTP_201_CREATED
+        )
+
+    def partial_update(self, request, *args, **kwargs):
+        invoice = self.get_object()
+        serializer = CafeInvoiceUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        invoice = run_service(
+            update_cafe_invoice,
+            invoice=invoice,
+            user=request.user,
+            **serializer.validated_data,
+        )
+        return Response(self.get_serializer(invoice).data)
+
+    @action(detail=True, methods=["post"], url_path="items", url_name="items")
+    def add_item(self, request, *args, **kwargs):
+        invoice = self.get_object()
+        serializer = CafeInvoiceItemCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        item = run_service(
+            add_cafe_invoice_item,
+            invoice=invoice,
+            product_id=data["cafe_product"],
+            quantity=data["quantity"],
+            addon_ids=data.get("addon_ids", []),
+            notes=data.get("notes", ""),
+        )
+        return Response(
+            CafeInvoiceItemSerializer(item).data, status=status.HTTP_201_CREATED
+        )
+
+    @action(
+        detail=True,
+        methods=["patch", "delete"],
+        url_path="items/(?P<item_pk>[0-9]+)",
+        url_name="item-detail",
+    )
+    def item_detail(self, request, *args, **kwargs):
+        invoice = self.get_object()
+        item_id = int(kwargs["item_pk"])
+        if request.method == "DELETE":
+            run_service(
+                remove_cafe_invoice_item,
+                invoice=invoice,
+                item_id=item_id,
+            )
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        serializer = CafeInvoiceItemUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        item = run_service(
+            update_cafe_invoice_item,
+            invoice=invoice,
+            item_id=item_id,
+            **serializer.validated_data,
+        )
+        return Response(CafeInvoiceItemSerializer(item).data)
+
+    @action(detail=True, methods=["post"], url_path="payments", url_name="payment")
+    def payment(self, request, *args, **kwargs):
+        invoice = self.get_object()
+        serializer = CafeInvoicePaymentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        def callback():
+            updated = run_service(
+                checkout_cafe_invoice,
+                invoice=invoice,
+                user=request.user,
+                payment_method=serializer.validated_data.get("payment_method"),
+            )
+            return Response(self.get_serializer(updated).data)
+
+        return self._idempotent("invoice:checkout", callback)
+
+    @action(detail=True, methods=["post"], url_path="checkout", url_name="checkout")
+    def checkout(self, request, *args, **kwargs):
+        invoice = self.get_object()
+        serializer = CafeInvoicePaymentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        def callback():
+            updated = run_service(
+                checkout_cafe_invoice,
+                invoice=invoice,
+                user=request.user,
+                payment_method=serializer.validated_data.get("payment_method"),
+            )
+            return Response(self.get_serializer(updated).data)
+
+        return self._idempotent("invoice:checkout", callback)
+
+    @action(detail=True, methods=["post"], url_path="void", url_name="void")
+    def void(self, request, *args, **kwargs):
+        invoice = self.get_object()
+        serializer = CafeInvoiceVoidSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        def callback():
+            updated = run_service(
+                void_cafe_invoice,
+                invoice=invoice,
+                user=request.user,
+                reason=serializer.validated_data["reason"],
+            )
+            return Response(self.get_serializer(updated).data)
+
+        return self._idempotent("invoice:void", callback)
+
+    @action(detail=True, methods=["post"], url_path="refunds", url_name="refund")
+    def refund(self, request, *args, **kwargs):
+        invoice = self.get_object()
+        serializer = CafeInvoiceRefundCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        def callback():
+            refund = run_service(
+                refund_cafe_invoice,
+                invoice=invoice,
+                user=request.user,
+                items=serializer.validated_data["items"],
+                reason=serializer.validated_data.get("reason", ""),
+                payment_method=serializer.validated_data.get("payment_method"),
+            )
+            return Response(
+                CafeInvoiceRefundSerializer(refund).data,
+                status=status.HTTP_201_CREATED,
+            )
+
+        return self._idempotent("invoice:refund", callback)
 
 
 class CafeShiftViewSet(CafeAccessMixin, viewsets.ModelViewSet):
@@ -879,7 +1098,9 @@ class CafeOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"], url_path="accept", url_name="accept")
     def accept(self, request, *args, **kwargs):
-        invoice = run_service(accept_cafe_order, order=self.get_object())
+        invoice = run_service(
+            accept_cafe_order, order=self.get_object(), user=request.user
+        )
         return Response(CafeInvoiceSerializer(invoice).data)
 
     @action(detail=True, methods=["post"], url_path="reject", url_name="reject")

@@ -147,13 +147,47 @@ urlpatterns = [
     ),
     path(
         "<str:cafe_slug>/invoices/",
-        CafeInvoiceViewSet.as_view({"get": "list"}),
+        CafeInvoiceViewSet.as_view({"get": "list", "post": "create"}),
         name="cafe-invoice-list",
     ),
     path(
         "<str:cafe_slug>/invoices/<int:pk>/",
-        CafeInvoiceViewSet.as_view({"get": "retrieve"}),
+        CafeInvoiceViewSet.as_view(
+            {"get": "retrieve", "patch": "partial_update"}
+        ),
         name="cafe-invoice-detail",
+    ),
+    path(
+        "<str:cafe_slug>/invoices/<int:pk>/items/",
+        CafeInvoiceViewSet.as_view({"post": "add_item"}),
+        name="cafe-invoice-item-list",
+    ),
+    path(
+        "<str:cafe_slug>/invoices/<int:pk>/items/<int:item_pk>/",
+        CafeInvoiceViewSet.as_view(
+            {"patch": "item_detail", "delete": "item_detail"}
+        ),
+        name="cafe-invoice-item-detail",
+    ),
+    path(
+        "<str:cafe_slug>/invoices/<int:pk>/payments/",
+        CafeInvoiceViewSet.as_view({"post": "payment"}),
+        name="cafe-invoice-payment",
+    ),
+    path(
+        "<str:cafe_slug>/invoices/<int:pk>/checkout/",
+        CafeInvoiceViewSet.as_view({"post": "checkout"}),
+        name="cafe-invoice-checkout",
+    ),
+    path(
+        "<str:cafe_slug>/invoices/<int:pk>/void/",
+        CafeInvoiceViewSet.as_view({"post": "void"}),
+        name="cafe-invoice-void",
+    ),
+    path(
+        "<str:cafe_slug>/invoices/<int:pk>/refunds/",
+        CafeInvoiceViewSet.as_view({"post": "refund"}),
+        name="cafe-invoice-refund",
     ),
     path(
         "<str:cafe_slug>/shifts/",

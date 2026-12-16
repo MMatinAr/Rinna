@@ -14,6 +14,10 @@ from .models import (
     CafeCartItemAddon,
     CafeEmployee,
     CafeInvoice,
+    CafeInvoiceItem,
+    CafeInvoiceItemAddon,
+    CafeInvoiceRefund,
+    CafeInvoiceRefundItem,
     CafeShift,
     DigitalMenuSettings,
     Expense,
@@ -582,17 +586,238 @@ class CafeOrderSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class CafeInvoiceItemAddonSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CafeInvoiceItemAddon
+        fields = ["id", "addon", "addon_title", "price"]
+
+
+class CafeInvoiceItemSerializer(serializers.ModelSerializer):
+    addons = CafeInvoiceItemAddonSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = CafeInvoiceItem
+        fields = [
+            "id",
+            "order_item",
+            "cafe_product",
+            "product_title",
+            "unit_price",
+            "quantity",
+            "refunded_quantity",
+            "total_price",
+            "notes",
+            "addons",
+        ]
+        read_only_fields = fields
+
+
+class CafeInvoiceRefundItemSerializer(serializers.ModelSerializer):
+    product_title = serializers.CharField(
+        source="invoice_item.product_title", read_only=True
+    )
+
+    class Meta:
+        model = CafeInvoiceRefundItem
+        fields = ["id", "invoice_item", "product_title", "quantity", "amount"]
+        read_only_fields = fields
+
+
+class CafeInvoiceRefundSerializer(serializers.ModelSerializer):
+    items = CafeInvoiceRefundItemSerializer(many=True, read_only=True)
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CafeInvoiceRefund
+        fields = [
+            "id",
+            "invoice",
+            "shift",
+            "payment_method",
+            "amount",
+            "reason",
+            "created_by",
+            "created_by_name",
+            "created_at",
+            "items",
+        ]
+        read_only_fields = fields
+
+    def get_created_by_name(self, obj):
+        return obj.created_by.get_username() if obj.created_by_id else None
+
+
 class CafeInvoiceSerializer(serializers.ModelSerializer):
     order = CafeOrderSerializer(read_only=True)
+    items = CafeInvoiceItemSerializer(many=True, read_only=True)
+    refunds = CafeInvoiceRefundSerializer(many=True, read_only=True)
+    created_by_name = serializers.SerializerMethodField()
+    cancelled_by_name = serializers.SerializerMethodField()
+    refunded_total = serializers.SerializerMethodField()
 
     class Meta:
         model = CafeInvoice
         fields = [
-            "id", "invoice_number", "status", "payment_method", "shift",
-            "subtotal", "total_price", "created_at", "paid_at", "updated_at",
+            "id",
+            "invoice_number",
+            "status",
+            "payment_method",
+            "shift",
+            "subtotal",
+            "discount_type",
+            "discount_value",
+            "discount_total",
+            "tax_total",
+            "total_price",
+            "refunded_total",
+            "notes",
+            "created_by",
+            "created_by_name",
+            "cancelled_at",
+            "cancelled_by",
+            "cancelled_by_name",
+            "cancel_reason",
+            "inventory_deducted_at",
+            "inventory_returned_at",
+            "item_count",
+            "created_at",
+            "paid_at",
+            "updated_at",
             "order",
+            "items",
+            "refunds",
         ]
         read_only_fields = fields
+
+    item_count = serializers.SerializerMethodField()
+
+    def get_created_by_name(self, obj):
+        return obj.created_by.get_username() if obj.created_by_id else None
+
+    def get_cancelled_by_name(self, obj):
+        return obj.cancelled_by.get_username() if obj.cancelled_by_id else None
+
+    def get_refunded_total(self, obj):
+        return sum((refund.amount for refund in obj.refunds.all()), Decimal("0.00"))
+
+    def get_item_count(self, obj):
+        return len(list(obj.items.all()))
+
+
+class CafeInvoiceCreateSerializer(serializers.Serializer):
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+    discount_type = serializers.ChoiceField(
+        choices=CafeInvoice.DiscountType.choices,
+        required=False,
+        default=CafeInvoice.DiscountType.NONE,
+    )
+    discount_value = serializers.DecimalField(
+        max_digits=14, decimal_places=2, required=False, default=Decimal("0.00")
+    )
+
+    def validate_discount_value(self, value):
+        if value < 0:
+            raise serializers.ValidationError("مقدار تخفیف نمی‌تواند منفی باشد.")
+        if value > Decimal("1000000000"):
+            raise serializers.ValidationError("مقدار تخفیف خارج از محدوده است.")
+        return value
+
+    def validate(self, attrs):
+        discount_type = attrs.get("discount_type", CafeInvoice.DiscountType.NONE)
+        discount_value = attrs.get("discount_value", Decimal("0.00"))
+        if discount_type == CafeInvoice.DiscountType.PERCENT and discount_value > Decimal("100"):
+            raise serializers.ValidationError(
+                {"discount_value": "درصد تخفیف باید بین ۰ تا ۱۰۰ باشد."}
+            )
+        if discount_type == CafeInvoice.DiscountType.NONE and discount_value != 0:
+            raise serializers.ValidationError(
+                {"discount_value": "برای بدون تخفیف، مقدار تخفیف باید صفر باشد."}
+            )
+        return attrs
+
+
+class CafeInvoiceUpdateSerializer(serializers.Serializer):
+    notes = serializers.CharField(required=False, allow_blank=True)
+    discount_type = serializers.ChoiceField(
+        choices=CafeInvoice.DiscountType.choices, required=False
+    )
+    discount_value = serializers.DecimalField(
+        max_digits=14, decimal_places=2, required=False
+    )
+
+    def validate_discount_value(self, value):
+        if value < 0:
+            raise serializers.ValidationError("مقدار تخفیف نمی‌تواند منفی باشد.")
+        return value
+
+    def validate(self, attrs):
+        discount_type = attrs.get("discount_type")
+        discount_value = attrs.get("discount_value")
+        if (
+            discount_type == CafeInvoice.DiscountType.PERCENT
+            and discount_value is not None
+            and discount_value > Decimal("100")
+        ):
+            raise serializers.ValidationError(
+                {"discount_value": "درصد تخفیف باید بین ۰ تا ۱۰۰ باشد."}
+            )
+        return attrs
+
+
+class CafeInvoiceItemCreateSerializer(serializers.Serializer):
+    cafe_product = serializers.IntegerField(
+        min_value=1, error_messages={"invalid": "شناسه محصول معتبر نیست."}
+    )
+    quantity = serializers.IntegerField(
+        min_value=1, max_value=99,
+        error_messages={
+            "min_value": "تعداد باید حداقل ۱ باشد.",
+            "max_value": "حداکثر تعداد هر قلم ۹۹ است.",
+        },
+    )
+    addon_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        default=list,
+    )
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class CafeInvoiceItemUpdateSerializer(serializers.Serializer):
+    quantity = serializers.IntegerField(
+        required=False, min_value=1, max_value=99,
+        error_messages={
+            "min_value": "تعداد باید حداقل ۱ باشد.",
+            "max_value": "حداکثر تعداد هر قلم ۹۹ است.",
+        },
+    )
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+
+class CafeInvoicePaymentSerializer(serializers.Serializer):
+    payment_method = serializers.ChoiceField(
+        choices=CafeInvoice.PaymentMethod.choices, required=False
+    )
+
+
+class CafeInvoiceVoidSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class CafeInvoiceRefundItemInputSerializer(serializers.Serializer):
+    invoice_item_id = serializers.IntegerField(min_value=1)
+    quantity = serializers.IntegerField(
+        min_value=1,
+        error_messages={"min_value": "تعداد مرجوعی باید حداقل ۱ باشد."},
+    )
+
+
+class CafeInvoiceRefundCreateSerializer(serializers.Serializer):
+    items = CafeInvoiceRefundItemInputSerializer(many=True, allow_empty=False)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+    payment_method = serializers.ChoiceField(
+        choices=CafeInvoice.PaymentMethod.choices, required=False
+    )
 
 
 class CafeOrderStatusUpdateSerializer(serializers.Serializer):

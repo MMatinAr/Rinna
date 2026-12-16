@@ -1,13 +1,13 @@
 import io
 from datetime import datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from uuid import uuid4
 
 import qrcode
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Prefetch, Q, Sum
 from django.utils import timezone
 from django.utils.text import slugify
@@ -20,7 +20,13 @@ from .models import (
     CafeCartItem,
     CafeCartItemAddon,
     CafeEmployee,
+    CafeIdempotencyRecord,
     CafeInvoice,
+    CafeInvoiceItem,
+    CafeInvoiceItemAddon,
+    CafeInvoiceItemIngredient,
+    CafeInvoiceRefund,
+    CafeInvoiceRefundItem,
     CafeShift,
     DigitalMenuSettings,
     Expense,
@@ -758,30 +764,73 @@ def record_inventory_transaction(
     )
 
 
+def _invoice_item_recipe_totals(item: CafeInvoiceItem) -> dict[int, Decimal]:
+    """Recipe ingredient quantities consumed by one invoice or order line."""
+    totals: dict[int, Decimal] = {}
+    for recipe_item in item.cafe_product.recipe_items.all():
+        totals[recipe_item.ingredient_id] = (
+            totals.get(recipe_item.ingredient_id, Decimal("0.000"))
+            + recipe_item.quantity * item.quantity
+        )
+    for item_addon in item.addons.all():
+        for addon_recipe in item_addon.addon.recipe_items.all():
+            totals[addon_recipe.ingredient_id] = (
+                totals.get(addon_recipe.ingredient_id, Decimal("0.000"))
+                + addon_recipe.quantity * item.quantity
+            )
+    return totals
+
+
 def _deduct_order_inventory(*, order: CafeOrder, user=None) -> None:
     """Deduct all product and addon recipe ingredients for an order once."""
     if order.inventory_deducted_at is not None:
         return
 
-    items = list(
-        order.items.select_related("cafe_product").prefetch_related(
-            "cafe_product__recipe_items",
-            "addons__addon__recipe_items",
-        )
-    )
-    totals: dict[int, Decimal] = {}
-    for item in items:
-        for recipe_item in item.cafe_product.recipe_items.all():
-            totals[recipe_item.ingredient_id] = (
-                totals.get(recipe_item.ingredient_id, Decimal("0.000"))
-                + recipe_item.quantity * item.quantity
+    invoice = CafeInvoice.objects.filter(order=order).first()
+    invoice_items = []
+    if invoice is not None:
+        invoice_items = list(
+            invoice.items.select_related("cafe_product").prefetch_related(
+                "cafe_product__recipe_items",
+                "addons__addon__recipe_items",
             )
-        for item_addon in item.addons.all():
-            for addon_recipe in item_addon.addon.recipe_items.all():
-                totals[addon_recipe.ingredient_id] = (
-                    totals.get(addon_recipe.ingredient_id, Decimal("0.000"))
-                    + addon_recipe.quantity * item.quantity
+        )
+
+    totals: dict[int, Decimal] = {}
+    if invoice_items:
+        for item in invoice_items:
+            item_totals = _invoice_item_recipe_totals(item)
+            for ingredient_id, qty in item_totals.items():
+                if qty <= 0:
+                    continue
+                CafeInvoiceItemIngredient.objects.update_or_create(
+                    invoice_item=item,
+                    ingredient_id=ingredient_id,
+                    defaults={"quantity": qty},
                 )
+                totals[ingredient_id] = (
+                    totals.get(ingredient_id, Decimal("0.000")) + qty
+                )
+    else:
+        # Legacy orders without invoice lines still deduct from order items.
+        items = list(
+            order.items.select_related("cafe_product").prefetch_related(
+                "cafe_product__recipe_items",
+                "addons__addon__recipe_items",
+            )
+        )
+        for item in items:
+            for recipe_item in item.cafe_product.recipe_items.all():
+                totals[recipe_item.ingredient_id] = (
+                    totals.get(recipe_item.ingredient_id, Decimal("0.000"))
+                    + recipe_item.quantity * item.quantity
+                )
+            for item_addon in item.addons.all():
+                for addon_recipe in item_addon.addon.recipe_items.all():
+                    totals[addon_recipe.ingredient_id] = (
+                        totals.get(addon_recipe.ingredient_id, Decimal("0.000"))
+                        + addon_recipe.quantity * item.quantity
+                    )
 
     if totals:
         locked_ingredients = list(
@@ -804,17 +853,22 @@ def _deduct_order_inventory(*, order: CafeOrder, user=None) -> None:
                     quantity_delta=-qty,
                     balance_after=ingredient.current_stock,
                     order=order,
+                    invoice=invoice,
                     created_by=user,
                 )
             )
         if transactions:
             InventoryTransaction.objects.bulk_create(transactions)
 
-    order.inventory_deducted_at = timezone.now()
+    deducted_at = timezone.now()
+    order.inventory_deducted_at = deducted_at
+    if invoice is not None and invoice.inventory_deducted_at is None:
+        invoice.inventory_deducted_at = deducted_at
+        invoice.save(update_fields=["inventory_deducted_at", "updated_at"])
 
 
 def _return_order_inventory(*, order: CafeOrder, user=None) -> None:
-    """Return the exact ingredients previously deducted for a cancelled order once."""
+    """Return the remaining deducted ingredients for a cancelled order once."""
     if order.inventory_deducted_at is None or order.inventory_returned_at is not None:
         return
 
@@ -828,6 +882,26 @@ def _return_order_inventory(*, order: CafeOrder, user=None) -> None:
         totals[tx.ingredient_id] = (
             totals.get(tx.ingredient_id, Decimal("0.000")) - tx.quantity_delta
         )
+
+    # Parts already returned through invoice refunds must not be returned twice.
+    refunded_rows = (
+        InventoryTransaction.objects.filter(
+            cafe=order.cafe,
+            transaction_type=InventoryTransaction.TransactionType.REFUND_RETURN,
+            invoice__order=order,
+        )
+        .values("ingredient_id")
+        .annotate(total=Sum("quantity_delta"))
+    )
+    refunded_map = {
+        row["ingredient_id"]: row["total"] or Decimal("0.000")
+        for row in refunded_rows
+    }
+    for ingredient_id, refunded_qty in refunded_map.items():
+        if ingredient_id in totals:
+            totals[ingredient_id] = max(
+                totals[ingredient_id] - refunded_qty, Decimal("0.000")
+            )
 
     if totals:
         locked_ingredients = list(
@@ -885,8 +959,41 @@ def advance_cafe_order_status(
     return order
 
 
+def _ensure_invoice_items_for_order(invoice: CafeInvoice, order: CafeOrder) -> None:
+    """Snapshot order lines into invoice items once; later menu changes stay out."""
+    if invoice.items.exists():
+        return
+    order_items = list(
+        order.items.select_related("cafe_product").prefetch_related("addons__addon")
+    )
+    for order_item in order_items:
+        invoice_item = CafeInvoiceItem.objects.create(
+            invoice=invoice,
+            order_item=order_item,
+            cafe_product=order_item.cafe_product,
+            product_title=order_item.product_title,
+            unit_price=order_item.unit_price,
+            quantity=order_item.quantity,
+            total_price=order_item.total_price,
+            notes=order_item.notes,
+        )
+        CafeInvoiceItemAddon.objects.bulk_create(
+            [
+                CafeInvoiceItemAddon(
+                    invoice_item=invoice_item,
+                    addon=item_addon.addon,
+                    addon_title=item_addon.addon_title,
+                    price=item_addon.price,
+                )
+                for item_addon in order_item.addons.all()
+            ]
+        )
+    if order_items:
+        _recalculate_invoice_totals(invoice)
+
+
 @transaction.atomic
-def accept_cafe_order(*, order: CafeOrder) -> CafeInvoice:
+def accept_cafe_order(*, order: CafeOrder, user=None) -> CafeInvoice:
     """Approve a guest order and create exactly one persistent POS invoice."""
     order = CafeOrder.objects.select_for_update().get(pk=order.pk)
     if order.status == CafeOrder.Status.PENDING_APPROVAL:
@@ -899,7 +1006,7 @@ def accept_cafe_order(*, order: CafeOrder) -> CafeInvoice:
     }:
         raise ValidationError("این سفارش قابل تأیید نیست.")
 
-    invoice = CafeInvoice.objects.filter(order=order).first()
+    invoice = CafeInvoice.objects.select_for_update().filter(order=order).first()
     if invoice is None:
         invoice = CafeInvoice.objects.create(
             cafe=order.cafe,
@@ -908,9 +1015,11 @@ def accept_cafe_order(*, order: CafeOrder) -> CafeInvoice:
             status=CafeInvoice.Status.PENDING_PAYMENT,
             subtotal=order.subtotal,
             total_price=order.total_price,
+            created_by=user,
         )
         invoice.invoice_number = f"RIN-{invoice.pk:07d}"
         invoice.save(update_fields=["invoice_number", "updated_at"])
+    _ensure_invoice_items_for_order(invoice, order)
     return invoice
 
 
@@ -928,16 +1037,21 @@ def set_cafe_order_payment(
         raise ValidationError("این سفارش هنوز تأیید نشده یا قابل پرداخت نیست.")
     if payment_method and payment_method not in CafeInvoice.PaymentMethod.values:
         raise ValidationError({"payment_method": "روش پرداخت معتبر نیست."})
+    invoice = CafeInvoice.objects.select_for_update().filter(order=order).first()
+    if invoice is None:
+        # Backfill invoices for orders created before the approval/invoice workflow.
+        invoice = accept_cafe_order(order=order, user=user)
+    if invoice.status == CafeInvoice.Status.CANCELLED:
+        raise ValidationError("این فاکتور لغو شده و قابل تغییر نیست.")
+    if invoice.shift_id and invoice.shift.status != CafeShift.Status.OPEN:
+        raise ValidationError("این فاکتور در شیفت بسته‌شده ثبت شده و قابل تغییر نیست.")
+    if invoice.refunds.exists():
+        raise ValidationError("برای فاکتور دارای مرجوعی، تغییر وضعیت پرداخت مجاز نیست.")
+    _ensure_invoice_items_for_order(invoice, order)
     order.payment_status = (
         CafeOrder.PaymentStatus.PAID if paid else CafeOrder.PaymentStatus.UNPAID
     )
     order.save(update_fields=["payment_status", "updated_at"])
-    invoice = CafeInvoice.objects.select_for_update().filter(order=order).first()
-    if invoice is None:
-        # Backfill invoices for orders created before the approval/invoice workflow.
-        invoice = accept_cafe_order(order=order)
-    if invoice.shift_id and invoice.shift.status != CafeShift.Status.OPEN:
-        raise ValidationError("این فاکتور در شیفت بسته‌شده ثبت شده و قابل تغییر نیست.")
     invoice.status = (
         CafeInvoice.Status.PAID if paid else CafeInvoice.Status.PENDING_PAYMENT
     )
@@ -961,8 +1075,664 @@ def set_cafe_order_payment(
     return order
 
 
+def _money(value) -> Decimal:
+    return Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _recalculate_invoice_totals(invoice: CafeInvoice, *, save: bool = True) -> CafeInvoice:
+    """Compute subtotal, discount and total on the server from invoice lines."""
+    subtotal = sum(
+        (item.total_price for item in invoice.items.all()), Decimal("0.00")
+    )
+    subtotal = _money(subtotal)
+    discount_type = invoice.discount_type or CafeInvoice.DiscountType.NONE
+    discount_value = invoice.discount_value or Decimal("0.00")
+    if discount_value < 0:
+        raise ValidationError({"discount_value": "مقدار تخفیف نمی‌تواند منفی باشد."})
+    if discount_type == CafeInvoice.DiscountType.PERCENT:
+        if discount_value > Decimal("100"):
+            raise ValidationError({"discount_value": "درصد تخفیف باید بین ۰ تا ۱۰۰ باشد."})
+        discount_total = _money(subtotal * discount_value / Decimal("100"))
+    elif discount_type == CafeInvoice.DiscountType.AMOUNT:
+        if discount_value > subtotal:
+            raise ValidationError(
+                {"discount_value": "مبلغ تخفیف نمی‌تواند از جمع ردیف‌ها بیشتر باشد."}
+            )
+        discount_total = _money(discount_value)
+    else:
+        discount_total = Decimal("0.00")
+    tax_total = Decimal("0.00")
+    invoice.subtotal = subtotal
+    invoice.discount_total = discount_total
+    invoice.tax_total = tax_total
+    invoice.total_price = _money(subtotal - discount_total + tax_total)
+    if save:
+        invoice.save(
+            update_fields=[
+                "subtotal",
+                "discount_total",
+                "tax_total",
+                "total_price",
+                "updated_at",
+            ]
+        )
+    return invoice
+
+
+def _lock_invoice(invoice: CafeInvoice) -> CafeInvoice:
+    # Only lock the invoice row; nullable outer joins cannot be locked.
+    return (
+        CafeInvoice.objects.select_for_update(of=("self",))
+        .select_related("cafe", "order", "shift")
+        .get(pk=invoice.pk)
+    )
+
+
+def _ensure_invoice_editable(invoice: CafeInvoice) -> None:
+    if invoice.status != CafeInvoice.Status.PENDING_PAYMENT:
+        raise ValidationError("فقط فاکتور در انتظار پرداخت قابل ویرایش است.")
+    if invoice.shift_id and invoice.shift.status != CafeShift.Status.OPEN:
+        raise ValidationError("این فاکتور در شیفت بسته‌شده ثبت شده و قابل تغییر نیست.")
+
+
+def _ensure_manual_invoice(invoice: CafeInvoice) -> None:
+    if invoice.order_id is not None:
+        raise ValidationError(
+            "اقلام فاکتور سفارش مهمان از خود سفارش گرفته می‌شود و قابل ویرایش نیست."
+        )
+
+
+def _user_open_shift(cafe: Cafe, user, *, lock: bool = False):
+    if user is None or not getattr(user, "is_authenticated", False):
+        return None
+    queryset = CafeShift.objects.filter(
+        cafe=cafe, cashier=user, status=CafeShift.Status.OPEN
+    )
+    if lock:
+        queryset = queryset.select_for_update()
+    return queryset.first()
+
+
+@transaction.atomic
+def create_manual_cafe_invoice(
+    *,
+    cafe: Cafe,
+    user,
+    notes: str = "",
+    discount_type: str = CafeInvoice.DiscountType.NONE,
+    discount_value: Decimal = Decimal("0.00"),
+) -> CafeInvoice:
+    if discount_type not in CafeInvoice.DiscountType.values:
+        raise ValidationError({"discount_type": "نوع تخفیف معتبر نیست."})
+    invoice = CafeInvoice.objects.create(
+        cafe=cafe,
+        order=None,
+        invoice_number=f"TEMP-{uuid4().hex[:24]}",
+        status=CafeInvoice.Status.PENDING_PAYMENT,
+        discount_type=discount_type,
+        discount_value=discount_value,
+        notes=notes,
+        created_by=user,
+    )
+    invoice.invoice_number = f"RIN-{invoice.pk:07d}"
+    invoice.save(update_fields=["invoice_number", "updated_at"])
+    _recalculate_invoice_totals(invoice)
+    return invoice
+
+
+@transaction.atomic
+def update_cafe_invoice(
+    *,
+    invoice: CafeInvoice,
+    user=None,
+    notes=None,
+    discount_type=None,
+    discount_value=None,
+) -> CafeInvoice:
+    invoice = _lock_invoice(invoice)
+    _ensure_invoice_editable(invoice)
+    if invoice.order_id is not None and (
+        discount_type is not None or discount_value is not None
+    ):
+        raise ValidationError("تخفیف فاکتور سفارش مهمان قابل ویرایش نیست.")
+    if notes is not None:
+        invoice.notes = notes
+    if discount_type is not None:
+        if discount_type not in CafeInvoice.DiscountType.values:
+            raise ValidationError({"discount_type": "نوع تخفیف معتبر نیست."})
+        invoice.discount_type = discount_type
+        if discount_type == CafeInvoice.DiscountType.NONE:
+            invoice.discount_value = Decimal("0.00")
+    if discount_value is not None:
+        invoice.discount_value = discount_value
+    _recalculate_invoice_totals(invoice, save=False)
+    invoice.save(
+        update_fields=[
+            "notes",
+            "discount_type",
+            "discount_value",
+            "subtotal",
+            "discount_total",
+            "tax_total",
+            "total_price",
+            "updated_at",
+        ]
+    )
+    return invoice
+
+
+@transaction.atomic
+def add_cafe_invoice_item(
+    *,
+    invoice: CafeInvoice,
+    product_id: int,
+    quantity: int,
+    addon_ids=(),
+    notes: str = "",
+) -> CafeInvoiceItem:
+    invoice = _lock_invoice(invoice)
+    _ensure_invoice_editable(invoice)
+    _ensure_manual_invoice(invoice)
+    _ensure_item_quantity(quantity)
+    product = _menu_product(invoice.cafe, product_id)
+    addons = _chosen_addons(product, addon_ids)
+    unit_price = _money(_unit_price(product, addons))
+    total_price = _money(unit_price * quantity)
+    item = CafeInvoiceItem.objects.create(
+        invoice=invoice,
+        cafe_product=product,
+        product_title=product.name,
+        unit_price=unit_price,
+        quantity=quantity,
+        total_price=total_price,
+        notes=notes,
+    )
+    CafeInvoiceItemAddon.objects.bulk_create(
+        [
+            CafeInvoiceItemAddon(
+                invoice_item=item,
+                addon=addon,
+                addon_title=addon.name,
+                price=addon.price,
+            )
+            for addon in addons
+        ]
+    )
+    _recalculate_invoice_totals(invoice)
+    return item
+
+
+@transaction.atomic
+def update_cafe_invoice_item(
+    *,
+    invoice: CafeInvoice,
+    item_id: int,
+    quantity=None,
+    notes=None,
+) -> CafeInvoiceItem:
+    invoice = _lock_invoice(invoice)
+    _ensure_invoice_editable(invoice)
+    _ensure_manual_invoice(invoice)
+    item = invoice.items.filter(pk=item_id).first()
+    if item is None:
+        raise ValidationError("این ردیف در فاکتور پیدا نشد.")
+    if quantity is not None:
+        _ensure_item_quantity(quantity)
+        item.quantity = quantity
+        item.total_price = _money(item.unit_price * quantity)
+    if notes is not None:
+        item.notes = notes
+    item.save(update_fields=["quantity", "total_price", "notes", "updated_at"])
+    _recalculate_invoice_totals(invoice)
+    return item
+
+
+@transaction.atomic
+def remove_cafe_invoice_item(*, invoice: CafeInvoice, item_id: int) -> None:
+    invoice = _lock_invoice(invoice)
+    _ensure_invoice_editable(invoice)
+    _ensure_manual_invoice(invoice)
+    deleted, _ = invoice.items.filter(pk=item_id).delete()
+    if not deleted:
+        raise ValidationError("این ردیف در فاکتور پیدا نشد.")
+    _recalculate_invoice_totals(invoice)
+
+
+def _deduct_invoice_inventory(*, invoice: CafeInvoice, user=None) -> None:
+    """Deduct recipe ingredients for a manual invoice once and snapshot them."""
+    if invoice.inventory_deducted_at is not None:
+        return
+    items = list(
+        invoice.items.select_related("cafe_product").prefetch_related(
+            "cafe_product__recipe_items",
+            "addons__addon__recipe_items",
+        )
+    )
+    totals: dict[int, Decimal] = {}
+    for item in items:
+        item_totals = _invoice_item_recipe_totals(item)
+        for ingredient_id, qty in item_totals.items():
+            if qty <= 0:
+                continue
+            CafeInvoiceItemIngredient.objects.update_or_create(
+                invoice_item=item,
+                ingredient_id=ingredient_id,
+                defaults={"quantity": qty},
+            )
+            totals[ingredient_id] = (
+                totals.get(ingredient_id, Decimal("0.000")) + qty
+            )
+    if totals:
+        locked_ingredients = list(
+            Ingredient.objects.select_for_update()
+            .filter(pk__in=sorted(totals.keys()), cafe=invoice.cafe)
+            .order_by("id")
+        )
+        transactions = []
+        for ingredient in locked_ingredients:
+            qty = totals[ingredient.pk]
+            if qty == 0:
+                continue
+            ingredient.current_stock -= qty
+            ingredient.save(update_fields=["current_stock", "updated_at"])
+            transactions.append(
+                InventoryTransaction(
+                    cafe=invoice.cafe,
+                    ingredient=ingredient,
+                    transaction_type=InventoryTransaction.TransactionType.INVOICE_DEDUCTION,
+                    quantity_delta=-qty,
+                    balance_after=ingredient.current_stock,
+                    invoice=invoice,
+                    notes=f"کسر فروش فاکتور {invoice.invoice_number}",
+                    created_by=user,
+                )
+            )
+        if transactions:
+            InventoryTransaction.objects.bulk_create(transactions)
+    invoice.inventory_deducted_at = timezone.now()
+    invoice.save(update_fields=["inventory_deducted_at", "updated_at"])
+
+
+@transaction.atomic
+def checkout_cafe_invoice(
+    *, invoice: CafeInvoice, user, payment_method=None
+) -> CafeInvoice:
+    """Atomically finalize a sale, record payment and deduct manual-invoice stock."""
+    invoice = _lock_invoice(invoice)
+    if payment_method and payment_method not in CafeInvoice.PaymentMethod.values:
+        raise ValidationError({"payment_method": "روش پرداخت معتبر نیست."})
+    if invoice.status == CafeInvoice.Status.CANCELLED:
+        raise ValidationError("فاکتور لغوشده قابل پرداخت نیست.")
+    if invoice.status == CafeInvoice.Status.PAID:
+        raise ValidationError("این فاکتور قبلاً پرداخت شده است.")
+    if invoice.shift_id and invoice.shift.status != CafeShift.Status.OPEN:
+        raise ValidationError("این فاکتور در شیفت بسته‌شده ثبت شده و قابل تغییر نیست.")
+
+    order = None
+    if invoice.order_id:
+        order = CafeOrder.objects.select_for_update().get(pk=invoice.order_id)
+        if order.status in {
+            CafeOrder.Status.PENDING_APPROVAL,
+            CafeOrder.Status.CANCELLED,
+            CafeOrder.Status.REJECTED,
+        }:
+            raise ValidationError("این سفارش قابل پرداخت نیست.")
+        _ensure_invoice_items_for_order(invoice, order)
+    elif not invoice.items.exists():
+        raise ValidationError("فاکتور هیچ ردیفی ندارد.")
+
+    _recalculate_invoice_totals(invoice)
+    if order is None:
+        _deduct_invoice_inventory(invoice=invoice, user=user)
+
+    open_shift = _user_open_shift(invoice.cafe, user, lock=True)
+    invoice.status = CafeInvoice.Status.PAID
+    invoice.payment_method = payment_method or CafeInvoice.PaymentMethod.CASH
+    invoice.paid_at = timezone.now()
+    invoice.shift = open_shift
+    invoice.save(
+        update_fields=[
+            "status",
+            "payment_method",
+            "paid_at",
+            "shift",
+            "subtotal",
+            "discount_total",
+            "tax_total",
+            "total_price",
+            "inventory_deducted_at",
+            "updated_at",
+        ]
+    )
+    if order is not None:
+        order.payment_status = CafeOrder.PaymentStatus.PAID
+        order.save(update_fields=["payment_status", "updated_at"])
+    return invoice
+
+
+def _refund_returned_for_item_ingredient(item_id: int, ingredient_id: int) -> Decimal:
+    total = InventoryTransaction.objects.filter(
+        invoice_item_id=item_id,
+        ingredient_id=ingredient_id,
+        transaction_type=InventoryTransaction.TransactionType.REFUND_RETURN,
+    ).aggregate(total=Sum("quantity_delta"))["total"]
+    return total or Decimal("0.000")
+
+
+def _return_refund_inventory(*, invoice: CafeInvoice, refund: CafeInvoiceRefund, parsed, user) -> None:
+    operations = []
+    for item, qty, _amount in parsed:
+        remaining_before = item.quantity - item.refunded_quantity
+        snapshots = list(
+            CafeInvoiceItemIngredient.objects.filter(invoice_item=item).select_related(
+                "ingredient"
+            )
+        )
+        for snapshot in snapshots:
+            if qty >= remaining_before:
+                already = _refund_returned_for_item_ingredient(item.pk, snapshot.ingredient_id)
+                return_qty = snapshot.quantity - already
+            else:
+                return_qty = (
+                    snapshot.quantity * Decimal(qty) / Decimal(item.quantity)
+                ).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+            if return_qty > 0:
+                operations.append((item, snapshot.ingredient_id, return_qty))
+    if not operations:
+        return
+    ingredient_ids = sorted({op[1] for op in operations})
+    locked = {
+        ingredient.pk: ingredient
+        for ingredient in Ingredient.objects.select_for_update()
+        .filter(pk__in=ingredient_ids, cafe=invoice.cafe)
+        .order_by("id")
+    }
+    for item, ingredient_id, return_qty in operations:
+        ingredient = locked.get(ingredient_id)
+        if ingredient is None:
+            continue
+        ingredient.current_stock += return_qty
+        ingredient.save(update_fields=["current_stock", "updated_at"])
+        InventoryTransaction.objects.create(
+            cafe=invoice.cafe,
+            ingredient=ingredient,
+            transaction_type=InventoryTransaction.TransactionType.REFUND_RETURN,
+            quantity_delta=return_qty,
+            balance_after=ingredient.current_stock,
+            order=invoice.order,
+            invoice=invoice,
+            invoice_item=item,
+            refund=refund,
+            notes=f"بازگشت مرجوعی فاکتور {invoice.invoice_number}",
+            created_by=user,
+        )
+
+
+def _return_invoice_inventory_remaining(*, invoice: CafeInvoice, user) -> None:
+    if invoice.inventory_deducted_at is None or invoice.inventory_returned_at is not None:
+        return
+    deductions = (
+        InventoryTransaction.objects.filter(
+            invoice=invoice,
+            transaction_type=InventoryTransaction.TransactionType.INVOICE_DEDUCTION,
+        )
+        .values("ingredient_id")
+        .annotate(total=Sum("quantity_delta"))
+    )
+    returns = (
+        InventoryTransaction.objects.filter(
+            invoice=invoice,
+            transaction_type=InventoryTransaction.TransactionType.REFUND_RETURN,
+        )
+        .values("ingredient_id")
+        .annotate(total=Sum("quantity_delta"))
+    )
+    returned_map = {
+        row["ingredient_id"]: row["total"] or Decimal("0.000") for row in returns
+    }
+    totals = {}
+    for row in deductions:
+        deducted = -(row["total"] or Decimal("0.000"))
+        remaining = deducted - returned_map.get(row["ingredient_id"], Decimal("0.000"))
+        if remaining > 0:
+            totals[row["ingredient_id"]] = remaining
+    if totals:
+        locked_ingredients = list(
+            Ingredient.objects.select_for_update()
+            .filter(pk__in=sorted(totals.keys()), cafe=invoice.cafe)
+            .order_by("id")
+        )
+        for ingredient in locked_ingredients:
+            qty = totals[ingredient.pk]
+            ingredient.current_stock += qty
+            ingredient.save(update_fields=["current_stock", "updated_at"])
+            InventoryTransaction.objects.create(
+                cafe=invoice.cafe,
+                ingredient=ingredient,
+                transaction_type=InventoryTransaction.TransactionType.REFUND_RETURN,
+                quantity_delta=qty,
+                balance_after=ingredient.current_stock,
+                order=invoice.order,
+                invoice=invoice,
+                notes=f"بازگشت ابطال فاکتور {invoice.invoice_number}",
+                created_by=user,
+            )
+    invoice.inventory_returned_at = timezone.now()
+    invoice.save(update_fields=["inventory_returned_at", "updated_at"])
+
+
+@transaction.atomic
+def void_cafe_invoice(*, invoice: CafeInvoice, user, reason: str = "") -> CafeInvoice:
+    invoice = _lock_invoice(invoice)
+    if invoice.status == CafeInvoice.Status.CANCELLED:
+        raise ValidationError("این فاکتور قبلاً ابطال شده است.")
+    if invoice.shift_id and invoice.shift.status != CafeShift.Status.OPEN:
+        raise ValidationError("این فاکتور در شیفت بسته‌شده ثبت شده و قابل ابطال نیست.")
+    if invoice.refunds.exists():
+        raise ValidationError("فاکتور دارای مرجوعی قابل ابطال نیست.")
+
+    order = None
+    if invoice.order_id:
+        order = CafeOrder.objects.select_for_update().get(pk=invoice.order_id)
+        if order.status == CafeOrder.Status.SERVED:
+            raise ValidationError("سفارش سروشده قابل ابطال نیست؛ از مرجوعی استفاده کنید.")
+        if order.status == CafeOrder.Status.REJECTED:
+            raise ValidationError("این سفارش قبلاً رد شده است.")
+
+    was_paid = invoice.status == CafeInvoice.Status.PAID
+    invoice.status = CafeInvoice.Status.CANCELLED
+    invoice.cancelled_at = timezone.now()
+    invoice.cancelled_by = user
+    invoice.cancel_reason = reason.strip()
+    invoice.paid_at = None
+    invoice.save(
+        update_fields=[
+            "status",
+            "cancelled_at",
+            "cancelled_by",
+            "cancel_reason",
+            "paid_at",
+            "updated_at",
+        ]
+    )
+
+    if order is not None:
+        if order.status != CafeOrder.Status.CANCELLED:
+            order.status = CafeOrder.Status.CANCELLED
+        order.payment_status = CafeOrder.PaymentStatus.UNPAID
+        order.save(update_fields=["status", "payment_status", "updated_at"])
+        _return_order_inventory(order=order, user=user)
+        order.save(update_fields=["inventory_returned_at", "updated_at"])
+        if order.inventory_deducted_at is not None and invoice.inventory_returned_at is None:
+            invoice.inventory_returned_at = timezone.now()
+            invoice.save(update_fields=["inventory_returned_at", "updated_at"])
+    elif was_paid:
+        _return_invoice_inventory_remaining(invoice=invoice, user=user)
+    return invoice
+
+
+@transaction.atomic
+def refund_cafe_invoice(
+    *, invoice: CafeInvoice, user, items, reason: str = "", payment_method=None
+) -> CafeInvoiceRefund:
+    invoice = _lock_invoice(invoice)
+    if invoice.status != CafeInvoice.Status.PAID:
+        raise ValidationError("فقط فاکتور پرداخت‌شده قابل مرجوعی است.")
+    if invoice.shift_id is None or invoice.shift.status != CafeShift.Status.OPEN:
+        raise ValidationError("مرجوعی فقط برای فاکتور متصل به شیفت باز مجاز است.")
+    if payment_method and payment_method not in CafeInvoice.PaymentMethod.values:
+        raise ValidationError({"payment_method": "روش پرداخت معتبر نیست."})
+    if not items:
+        raise ValidationError({"items": "حداقل یک ردیف برای مرجوعی انتخاب کنید."})
+
+    invoice_items = {
+        item.pk: item
+        for item in invoice.items.select_related("cafe_product").prefetch_related(
+            "addons__addon"
+        )
+    }
+    parsed = []
+    seen = set()
+    for row in items:
+        item_id = row.get("invoice_item_id") or row.get("invoice_item")
+        quantity = row.get("quantity")
+        if item_id is None or quantity is None:
+            raise ValidationError({"items": "ردیف مرجوعی باید شناسه ردیف و تعداد داشته باشد."})
+        try:
+            item_id = int(item_id)
+            quantity = int(quantity)
+        except (TypeError, ValueError):
+            raise ValidationError({"items": "شناسه ردیف و تعداد مرجوعی باید عدد صحیح باشند."})
+        if item_id in seen:
+            raise ValidationError({"items": "یک ردیف را نمی‌توان دو بار در یک مرجوعی آورد."})
+        item = invoice_items.get(item_id)
+        if item is None:
+            raise ValidationError({"items": "ردیف انتخاب‌شده متعلق به این فاکتور نیست."})
+        if quantity < 1:
+            raise ValidationError({"items": "تعداد مرجوعی باید حداقل ۱ باشد."})
+        remaining = item.quantity - item.refunded_quantity
+        if quantity > remaining:
+            raise ValidationError(
+                {"items": f"تعداد مرجوعی «{item.product_title}» بیشتر از تعداد باقی‌مانده است."}
+            )
+        parsed.append((item, quantity))
+        seen.add(item_id)
+
+    existing_total = (
+        invoice.refunds.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    )
+    remaining_paid = max(invoice.total_price - existing_total, Decimal("0.00"))
+    net_ratio = (
+        invoice.total_price / invoice.subtotal
+        if invoice.subtotal > 0
+        else Decimal("1")
+    )
+    line_rows = []
+    total = Decimal("0.00")
+    refunded_map = {item.pk: quantity for item, quantity in parsed}
+    for item, quantity in parsed:
+        raw = item.total_price * Decimal(quantity) / Decimal(item.quantity)
+        amount = _money(raw * net_ratio)
+        line_rows.append([item, quantity, amount])
+        total += amount
+    all_full = all(
+        item.refunded_quantity + refunded_map.get(item.pk, 0) >= item.quantity
+        for item in invoice_items.values()
+    )
+    if all_full and invoice_items:
+        total = remaining_paid
+    elif total > remaining_paid:
+        total = remaining_paid
+    if line_rows:
+        diff = total - sum(row[2] for row in line_rows)
+        if diff != 0:
+            row = line_rows[-1]
+            row[2] = max(row[2] + diff, Decimal("0.00"))
+
+    refund = CafeInvoiceRefund.objects.create(
+        invoice=invoice,
+        shift=invoice.shift,
+        payment_method=payment_method or invoice.payment_method,
+        amount=_money(total),
+        reason=reason.strip(),
+        created_by=user,
+    )
+    for item, quantity, amount in line_rows:
+        CafeInvoiceRefundItem.objects.create(
+            refund=refund,
+            invoice_item=item,
+            quantity=quantity,
+            amount=_money(amount),
+        )
+    _return_refund_inventory(
+        invoice=invoice,
+        refund=refund,
+        parsed=[(item, quantity, amount) for item, quantity, amount in line_rows],
+        user=user,
+    )
+    for item, quantity, _amount in line_rows:
+        item.refunded_quantity += quantity
+        item.save(update_fields=["refunded_quantity", "updated_at"])
+    return refund
+
+
+def run_idempotent(*, cafe: Cafe, key, action: str, user, callback):
+    """Run callback once per optional Idempotency-Key and replay its response."""
+    if key is None:
+        return (*callback(), False)
+    key = str(key).strip()
+    if not key:
+        return (*callback(), False)
+    if len(key) > 128:
+        raise ValidationError({"Idempotency-Key": "طول کلید یکتایی حداکثر ۱۲۸ نویسه است."})
+    with transaction.atomic():
+        record = (
+            CafeIdempotencyRecord.objects.select_for_update()
+            .filter(cafe=cafe, key=key)
+            .first()
+        )
+        if record is not None:
+            if record.action != action:
+                raise ValidationError(
+                    {"Idempotency-Key": "این کلید یکتایی قبلاً برای عملیات دیگری استفاده شده است."}
+                )
+            return record.response_data, record.response_status, True
+        payload, response_status = callback()
+        try:
+            with transaction.atomic():
+                CafeIdempotencyRecord.objects.create(
+                    cafe=cafe,
+                    key=key,
+                    action=action,
+                    user=user if getattr(user, "is_authenticated", False) else None,
+                    response_status=response_status,
+                    response_data=payload,
+                )
+        except IntegrityError:
+            existing = CafeIdempotencyRecord.objects.filter(cafe=cafe, key=key).first()
+            if existing is not None and existing.action == action:
+                return existing.response_data, existing.response_status, True
+            raise ValidationError(
+                {"Idempotency-Key": "این کلید یکتایی قبلاً برای عملیات دیگری استفاده شده است."}
+            )
+        return payload, response_status, False
+
+
+def _refund_breakdown(shift) -> dict:
+    rows = (
+        CafeInvoiceRefund.objects.filter(shift=shift)
+        .values("payment_method")
+        .annotate(total=Sum("amount"), count=Count("id"))
+    )
+    breakdown = {}
+    for row in rows:
+        method = row["payment_method"] or CafeInvoice.PaymentMethod.CASH
+        breakdown[method] = {"total": row["total"] or Decimal("0.00"), "count": row["count"]}
+    return breakdown
+
+
 def shift_payment_summary(shift: CafeShift) -> dict:
-    """Return per-method totals and count of paid invoices linked to a shift."""
+    """Return net per-method totals and count of paid invoices linked to a shift."""
     rows = (
         CafeInvoice.objects.filter(shift=shift, status=CafeInvoice.Status.PAID)
         .values("payment_method")
@@ -978,12 +1748,22 @@ def shift_payment_summary(shift: CafeShift) -> dict:
             breakdown[method] = {"total": Decimal("0.00"), "count": 0}
         breakdown[method]["total"] = row["total"] or Decimal("0.00")
         breakdown[method]["count"] = row["count"]
+    for method, refund_row in _refund_breakdown(shift).items():
+        if method not in breakdown:
+            breakdown[method] = {"total": Decimal("0.00"), "count": 0}
+        breakdown[method]["total"] = (
+            breakdown[method]["total"] - refund_row["total"]
+        )
     total_sales = sum((entry["total"] for entry in breakdown.values()), Decimal("0.00"))
     invoice_count = sum(entry["count"] for entry in breakdown.values())
     return {
         "payment_breakdown": breakdown,
         "total_sales": total_sales,
         "invoice_count": invoice_count,
+        "refund_total": sum(
+            (entry["total"] for entry in _refund_breakdown(shift).values()),
+            Decimal("0.00"),
+        ),
     }
 
 
@@ -1148,7 +1928,27 @@ def _paid_invoices_queryset(cafe, from_date, to_date):
     )
 
 
-def _payment_breakdown_from_invoices(invoices):
+def _refund_breakdown_for_range(cafe, start, end):
+    rows = (
+        CafeInvoiceRefund.objects.filter(
+            invoice__cafe=cafe,
+            created_at__gte=start,
+            created_at__lt=end,
+        )
+        .values("payment_method")
+        .annotate(total=Sum("amount"), count=Count("id"))
+    )
+    breakdown = {}
+    for row in rows:
+        method = row["payment_method"] or CafeInvoice.PaymentMethod.CASH
+        breakdown[method] = {
+            "total": row["total"] or Decimal("0.00"),
+            "count": row["count"],
+        }
+    return breakdown
+
+
+def _payment_breakdown_from_invoices(invoices, refunds=None):
     breakdown = {
         method: {"total": Decimal("0.00"), "count": 0}
         for method in CafeInvoice.PaymentMethod.values
@@ -1163,6 +1963,12 @@ def _payment_breakdown_from_invoices(invoices):
             breakdown[method] = {"total": Decimal("0.00"), "count": 0}
         breakdown[method]["total"] = row["total"] or Decimal("0.00")
         breakdown[method]["count"] = row["count"]
+    for method, refund_row in (refunds or {}).items():
+        if method not in breakdown:
+            breakdown[method] = {"total": Decimal("0.00"), "count": 0}
+        breakdown[method]["total"] = (
+            breakdown[method]["total"] - refund_row["total"]
+        )
     total = sum((entry["total"] for entry in breakdown.values()), Decimal("0.00"))
     count = sum(entry["count"] for entry in breakdown.values())
     return breakdown, total, count
@@ -1178,8 +1984,10 @@ def _active_expenses_queryset(cafe, from_date, to_date):
 
 
 def build_dashboard_data(cafe, from_date, to_date):
+    start, end = _range_datetimes(from_date, to_date)
     invoices = _paid_invoices_queryset(cafe, from_date, to_date)
-    breakdown, sales_total, paid_count = _payment_breakdown_from_invoices(invoices)
+    refunds = _refund_breakdown_for_range(cafe, start, end)
+    breakdown, sales_total, paid_count = _payment_breakdown_from_invoices(invoices, refunds)
     pending_count = CafeInvoice.objects.filter(
         cafe=cafe, status=CafeInvoice.Status.PENDING_PAYMENT
     ).count()
@@ -1194,8 +2002,8 @@ def build_dashboard_data(cafe, from_date, to_date):
     )
     latest_invoices = (
         CafeInvoice.objects.filter(cafe=cafe)
-        .select_related("order")
-        .prefetch_related("order__items__addons")
+        .select_related("order", "created_by", "cancelled_by", "shift")
+        .prefetch_related("items__addons", "refunds__items")
         .order_by("-created_at", "-id")[:5]
     )
     return {
@@ -1227,8 +2035,10 @@ def _bucket_key(paid_at, group_by: str):
 def build_sales_report(cafe, from_date, to_date, group_by: str):
     if group_by not in {"day", "week", "month"}:
         raise ValidationError({"groupBy": "مقدار گروه‌بندی باید day، week یا month باشد."})
+    start, end = _range_datetimes(from_date, to_date)
     invoices = _paid_invoices_queryset(cafe, from_date, to_date)
-    breakdown, sales_total, paid_count = _payment_breakdown_from_invoices(invoices)
+    refunds = _refund_breakdown_for_range(cafe, start, end)
+    breakdown, sales_total, paid_count = _payment_breakdown_from_invoices(invoices, refunds)
     buckets = {}
     rows = list(invoices.values("id", "invoice_number", "total_price", "paid_at", "payment_method"))
     for row in rows:
@@ -1236,6 +2046,17 @@ def build_sales_report(cafe, from_date, to_date, group_by: str):
         bucket = buckets.setdefault(key, {"period": key, "revenue": Decimal("0.00"), "invoice_count": 0})
         bucket["revenue"] += row["total_price"]
         bucket["invoice_count"] += 1
+    refund_rows = list(
+        CafeInvoiceRefund.objects.filter(
+            invoice__cafe=cafe,
+            created_at__gte=start,
+            created_at__lt=end,
+        ).values("amount", "created_at")
+    )
+    for row in refund_rows:
+        key = _bucket_key(row["created_at"], group_by)
+        bucket = buckets.setdefault(key, {"period": key, "revenue": Decimal("0.00"), "invoice_count": 0})
+        bucket["revenue"] -= row["amount"]
     expenses_total = _active_expenses_queryset(
         cafe, from_date, to_date
     ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
@@ -1255,18 +2076,84 @@ def build_sales_report(cafe, from_date, to_date, group_by: str):
 
 def _product_sales_rows(cafe, from_date, to_date, sort_by: str):
     start, end = _range_datetimes(from_date, to_date)
-    items = CafeOrderItem.objects.filter(
-        order__cafe=cafe,
-        order__invoice__status=CafeInvoice.Status.PAID,
-        order__invoice__paid_at__gte=start,
-        order__invoice__paid_at__lt=end,
+    items = CafeInvoiceItem.objects.filter(
+        invoice__cafe=cafe,
+        invoice__status=CafeInvoice.Status.PAID,
+        invoice__paid_at__gte=start,
+        invoice__paid_at__lt=end,
     )
-    order_field = "-quantity" if sort_by == "quantity" else "-revenue"
-    return list(
+    rows = list(
         items.values("cafe_product_id", "product_title")
         .annotate(quantity=Sum("quantity"), revenue=Sum("total_price"))
-        .order_by(order_field, "product_title")
     )
+    row_map = {
+        (row["cafe_product_id"], row["product_title"]): {
+            "cafe_product_id": row["cafe_product_id"],
+            "product_title": row["product_title"],
+            "quantity": row["quantity"] or 0,
+            "revenue": row["revenue"] or Decimal("0.00"),
+        }
+        for row in rows
+    }
+    # Legacy invoices created before invoice-item snapshots: read order lines.
+    legacy_invoice_ids = list(
+        _paid_invoices_queryset(cafe, from_date, to_date)
+        .filter(items__isnull=True)
+        .values_list("id", flat=True)
+    )
+    if legacy_invoice_ids:
+        legacy_rows = (
+            CafeOrderItem.objects.filter(
+                order__invoice__in=legacy_invoice_ids,
+            )
+            .values("cafe_product_id", "product_title")
+            .annotate(quantity=Sum("quantity"), revenue=Sum("total_price"))
+        )
+        for row in legacy_rows:
+            key = (row["cafe_product_id"], row["product_title"])
+            target = row_map.setdefault(
+                key,
+                {
+                    "cafe_product_id": key[0],
+                    "product_title": key[1],
+                    "quantity": 0,
+                    "revenue": Decimal("0.00"),
+                },
+            )
+            target["quantity"] += row["quantity"] or 0
+            target["revenue"] += row["revenue"] or Decimal("0.00")
+    refund_rows = (
+        CafeInvoiceRefundItem.objects.filter(
+            refund__invoice__cafe=cafe,
+            refund__created_at__gte=start,
+            refund__created_at__lt=end,
+        )
+        .values("invoice_item__cafe_product_id", "invoice_item__product_title")
+        .annotate(quantity=Sum("quantity"), amount=Sum("amount"))
+    )
+    for row in refund_rows:
+        key = (row["invoice_item__cafe_product_id"], row["invoice_item__product_title"])
+        target = row_map.setdefault(
+            key,
+            {
+                "cafe_product_id": key[0],
+                "product_title": key[1],
+                "quantity": 0,
+                "revenue": Decimal("0.00"),
+            },
+        )
+        target["quantity"] -= row["quantity"] or 0
+        target["revenue"] -= row["amount"] or Decimal("0.00")
+    result = [
+        row
+        for row in row_map.values()
+        if row["quantity"] > 0 or row["revenue"] > 0
+    ]
+    if sort_by == "quantity":
+        result.sort(key=lambda row: (-row["quantity"], row["product_title"]))
+    else:
+        result.sort(key=lambda row: (-row["revenue"], row["product_title"]))
+    return result
 
 
 def build_product_sales_report(cafe, from_date, to_date, sort_by: str):
@@ -1282,8 +2169,10 @@ def build_product_sales_report(cafe, from_date, to_date, sort_by: str):
 
 
 def build_payment_report(cafe, from_date, to_date):
+    start, end = _range_datetimes(from_date, to_date)
     invoices = _paid_invoices_queryset(cafe, from_date, to_date)
-    breakdown, total, count = _payment_breakdown_from_invoices(invoices)
+    refunds = _refund_breakdown_for_range(cafe, start, end)
+    breakdown, total, count = _payment_breakdown_from_invoices(invoices, refunds)
     return {
         "from": from_date.isoformat(),
         "to": to_date.isoformat(),
