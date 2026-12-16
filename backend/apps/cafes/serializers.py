@@ -930,13 +930,6 @@ class ExpenseCategorySerializer(serializers.ModelSerializer):
         fields = ["id", "name", "is_active", "created_at", "updated_at"]
         read_only_fields = ["id", "is_active", "created_at", "updated_at"]
 
-    def validate(self, attrs):
-        catalog_item = attrs.get("catalog_item", getattr(self.instance, "catalog_item", None))
-        unit = attrs.get("unit", getattr(self.instance, "unit", None))
-        if catalog_item is not None and unit is not None and catalog_item.base_unit != unit:
-            raise serializers.ValidationError({"catalog_item": "واحد کاتالوگ باید با واحد پایه ماده اولیه یکسان باشد."})
-        return attrs
-
     def validate_name(self, value):
         value = value.strip()
         if not value:
@@ -1049,6 +1042,13 @@ class IngredientSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def validate(self, attrs):
+        catalog_item = attrs.get("catalog_item", getattr(self.instance, "catalog_item", None))
+        unit = attrs.get("unit", getattr(self.instance, "unit", None))
+        if catalog_item is not None and unit is not None and catalog_item.base_unit != unit:
+            raise serializers.ValidationError({"catalog_item": "واحد کاتالوگ باید با واحد پایه ماده اولیه یکسان باشد."})
+        return attrs
 
     def validate_name(self, value):
         value = value.strip()
