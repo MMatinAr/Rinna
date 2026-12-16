@@ -1,7 +1,7 @@
 from django.db.models.signals import pre_save, post_save
 from django.dispatch import receiver
-from apps.cafes.models import CafeInvoice, Expense, PurchaseReceipt
-from .services import post_expense, post_invoice_payment, post_purchase_receipt, reverse_source_entry
+from apps.cafes.models import CafeInvoice, CafeInvoiceRefund, Expense, PurchaseReceipt
+from .services import post_expense, post_invoice_payment, post_invoice_refund, post_purchase_receipt, reverse_source_entry
 
 
 @receiver(pre_save, sender=CafeInvoice)
@@ -47,3 +47,9 @@ def post_active_purchase(sender, instance, created, **kwargs):
         post_purchase_receipt(instance)
     elif previous == PurchaseReceipt.Status.ACTIVE and instance.status == PurchaseReceipt.Status.VOIDED:
         reverse_source_entry(cafe=instance.cafe, source_type="purchase_receipt", source_id=instance.pk, user=instance.voided_by, reason=instance.void_reason or "ابطال رسید خرید")
+
+
+@receiver(post_save, sender=CafeInvoiceRefund)
+def post_invoice_refund_entry(sender, instance, created, **kwargs):
+    if created:
+        post_invoice_refund(instance)
