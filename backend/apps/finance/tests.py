@@ -1,6 +1,7 @@
 from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.db.models import Sum
 from apps.cafes.models import Cafe, CafeInvoice, CafeEmployee, Expense, PurchaseReceipt, Supplier
 from .models import JournalEntry, JournalLine
 from .services import ensure_accounts, post_expense, post_purchase_receipt, reverse_source_entry
@@ -17,8 +18,8 @@ class CafeFinanceLedgerTests(TestCase):
     def test_expense_posts_balanced_journal_entry(self):
         expense=Expense.objects.create(cafe=self.cafe,title="اجاره",amount=Decimal("100000"),created_by=self.user)
         entry=JournalEntry.objects.get(cafe=self.cafe,source_type="expense",source_id=str(expense.pk))
-        self.assertEqual(entry.lines.aggregate(d=__import__("django.db.models").db.models.Sum("debit"))["d"],Decimal("100000.00"))
-        self.assertEqual(entry.lines.aggregate(c=__import__("django.db.models").db.models.Sum("credit"))["c"],Decimal("100000.00"))
+        self.assertEqual(entry.lines.aggregate(d=Sum("debit"))["d"],Decimal("100000.00"))
+        self.assertEqual(entry.lines.aggregate(c=Sum("credit"))["c"],Decimal("100000.00"))
 
     def test_purchase_receipt_posts_payable_and_reversal(self):
         supplier=Supplier.objects.create(cafe=self.cafe,name="تأمین‌کننده تست")
