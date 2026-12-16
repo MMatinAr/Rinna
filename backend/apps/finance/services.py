@@ -17,6 +17,7 @@ SYSTEM_ACCOUNTS = [
     ("2100", "مالیات پرداختنی", LedgerAccount.Type.LIABILITY),
     ("3000", "سرمایه", LedgerAccount.Type.EQUITY),
     ("4000", "درآمد فروش", LedgerAccount.Type.REVENUE),
+    ("4080", "مرجوعی فروش", LedgerAccount.Type.EXPENSE),
     ("4090", "تخفیف فروش", LedgerAccount.Type.EXPENSE),
     ("5000", "بهای تمام‌شده فروش", LedgerAccount.Type.EXPENSE),
     ("6000", "هزینه‌های عملیاتی", LedgerAccount.Type.EXPENSE),
@@ -97,6 +98,21 @@ def post_expense(expense: Expense):
             {"account": "6000", "debit": expense.amount, "description": expense.title},
             {"account": "1000", "credit": expense.amount, "description": "پرداخت هزینه از صندوق"},
         ], user=expense.created_by, entry_date=expense.spent_at,
+    )
+
+
+@transaction.atomic
+def post_invoice_refund(refund):
+    if refund.amount <= 0:
+        return None
+    payment_account = "1000" if refund.payment_method == CafeInvoice.PaymentMethod.CASH else "1010"
+    return _post_entry(
+        cafe=refund.invoice.cafe, source_type="refund", source_id=refund.pk,
+        memo=f"مرجوعی فاکتور {refund.invoice.invoice_number}",
+        lines=[
+            {"account": "4080", "debit": refund.amount, "description": "مرجوعی فروش"},
+            {"account": payment_account, "credit": refund.amount, "description": "بازپرداخت به مشتری"},
+        ], user=refund.created_by, entry_date=refund.created_at.date(),
     )
 
 
@@ -185,10 +201,13 @@ def finance_summary(cafe, from_date=None, to_date=None):
     lines = JournalLine.objects.filter(entry__in=entries)
     revenue = lines.filter(account__code="4000").aggregate(total=Sum("credit"))["total"] or Decimal("0")
     discounts = lines.filter(account__code="4090").aggregate(total=Sum("debit"))["total"] or Decimal("0")
+    refunds = lines.filter(account__code="4080").aggregate(total=Sum("debit"))["total"] or Decimal("0")
     expenses = lines.filter(account__code="6000").aggregate(total=Sum("debit"))["total"] or Decimal("0")
     purchases = lines.filter(account__code="1100").aggregate(total=Sum("debit"))["total"] or Decimal("0")
-    return {"revenue": revenue, "discounts": discounts, "operating_expenses": expenses,
-            "inventory_purchases": purchases, "net_operating": revenue-discounts-expenses,
+    net_sales = revenue - discounts - refunds
+    return {"revenue": revenue, "discounts": discounts, "refunds": refunds,
+            "net_sales": net_sales, "operating_expenses": expenses,
+            "inventory_purchases": purchases, "net_operating": net_sales-expenses,
             "entry_count": entries.count()}
 
 
