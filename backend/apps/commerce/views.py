@@ -200,6 +200,7 @@ class CafeProcurementViewSet(viewsets.ViewSet):
             requested_delivery_date=serializer.validated_data.get("requested_delivery_date"),
             notes=serializer.validated_data.get("notes", ""),
             shipping_fee=serializer.validated_data["shipping_fee"],
+            idempotency_key=request.headers.get("Idempotency-Key", "")[:100],
         )
         return Response(DistributorOrderSerializer(order).data, status=status.HTTP_201_CREATED)
 
