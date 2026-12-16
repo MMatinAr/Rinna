@@ -144,6 +144,10 @@ def create_settlement(*, cafe, user, direction, party_type, party_id, party_labe
     amount = Decimal(str(amount)).quantize(Decimal("0.01"))
     if amount <= 0:
         raise ValidationError({"amount": "مبلغ تسویه باید بیشتر از صفر باشد."})
+    if direction == FinanceSettlement.Direction.PAYABLE and party_type not in {JournalLine.PartyType.SUPPLIER, JournalLine.PartyType.DISTRIBUTOR}:
+        raise ValidationError({"party_type": "پرداخت بدهی فقط برای تأمین‌کننده یا شرکت پخش مجاز است."})
+    if direction == FinanceSettlement.Direction.RECEIVABLE and party_type != JournalLine.PartyType.CUSTOMER:
+        raise ValidationError({"party_type": "دریافت طلب فقط برای مشتری مجاز است."})
     if idempotency_key:
         existing = FinanceSettlement.objects.filter(cafe=cafe, idempotency_key=idempotency_key).select_related("journal_entry").first()
         if existing:
@@ -152,11 +156,7 @@ def create_settlement(*, cafe, user, direction, party_type, party_id, party_labe
         cafe=cafe, direction=direction, party_type=party_type, party_id=party_id,
         party_label=party_label, amount=amount, payment_method=payment_method,
         reference=reference, note=note, idempotency_key=idempotency_key,
-        journal_entry=JournalEntry.objects.create(
-            cafe=cafe, entry_number=_entry_number(cafe), source_type="settlement",
-            source_id=f"pending-{timezone.now().timestamp()}", memo="تسویه حساب",
-            created_by=user,
-        ), created_by=user,
+        journal_entry=None, created_by=user,
     )
     cash_account = "1000" if payment_method == FinanceSettlement.PaymentMethod.CASH else "1010"
     if direction == FinanceSettlement.Direction.PAYABLE:
@@ -169,7 +169,7 @@ def create_settlement(*, cafe, user, direction, party_type, party_id, party_labe
             {"account": cash_account, "debit": amount, "description": "دریافت از مشتری"},
             {"account": "1200", "credit": amount, "description": "کاهش مطالبات مشتری", "party_type": party_type, "party_id": party_id, "party_label": party_label},
         ]
-    entry = _post_entry(cafe=cafe, source_type="settlement-post", source_id=settlement.pk,
+    entry = _post_entry(cafe=cafe, source_type="settlement", source_id=settlement.pk,
         memo=f"تسویه {party_label}", lines=lines, user=user)
     settlement.journal_entry = entry
     settlement.save(update_fields=["journal_entry"])
