@@ -99,7 +99,7 @@ class FinanceSettlement(models.Model):
     reference = models.CharField(max_length=100, blank=True)
     note = models.TextField(blank=True)
     idempotency_key = models.CharField(max_length=100, blank=True)
-    journal_entry = models.OneToOneField(JournalEntry, on_delete=models.PROTECT, related_name="settlement")
+    journal_entry = models.OneToOneField(JournalEntry, on_delete=models.PROTECT, null=True, blank=True, related_name="settlement")
     settled_at = models.DateTimeField(default=timezone.now)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
