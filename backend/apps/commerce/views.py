@@ -27,7 +27,7 @@ class DistributorAccessMixin:
         return self.membership.distributor
 
 
-class CatalogItemViewSet(viewsets.ModelViewSet):
+class CatalogItemViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = CatalogItemSerializer
     permission_classes = [permissions.IsAuthenticated]
 
@@ -80,10 +80,10 @@ class DistributorProductViewSet(DistributorAccessMixin, viewsets.ModelViewSet):
         if self.membership.role not in {DistributorEmployee.Role.OWNER, DistributorEmployee.Role.WAREHOUSE}:
             raise PermissionDenied("مجوز مدیریت کاتالوگ و موجودی را ندارید.")
         instance = serializer.instance
-        previous_price = instance.price
-        updated = serializer.save()
-        if updated.price != previous_price:
-            update_distributor_product_price(product=instance, new_price=updated.price, user=self.request.user, note="تغییر قیمت از پنل شرکت پخش")
+        next_price = serializer.validated_data.get("price", instance.price)
+        if next_price != instance.price:
+            update_distributor_product_price(product=instance, new_price=next_price, user=self.request.user, note="تغییر قیمت از پنل شرکت پخش")
+        serializer.save()
 
     def perform_destroy(self, instance):
         if self.membership.role != DistributorEmployee.Role.OWNER:
