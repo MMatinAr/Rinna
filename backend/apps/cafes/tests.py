@@ -5353,3 +5353,61 @@ class CompanionGroupTests(CafeApiTestCase):
             for row in section["products"]
         }
         self.assertEqual(products_after[self.espresso.pk]["companion_groups"], [])
+
+    def test_companion_group_rules_follow_available_active_product_options(self):
+        unlinked = Addon.objects.create(
+            cafe=self.cafe, name="کارامل", price=Decimal("5000")
+        )
+        group = self._make_group(min_select=2, max_select=2)
+        CompanionGroupOption.objects.create(group=group, addon=self.water)
+        CompanionGroupOption.objects.create(group=group, addon=unlinked)
+        CafeProductCompanionGroup.objects.create(
+            cafe_product=self.espresso, group=group
+        )
+
+        menu = self.client.get(self.url("cafe-public-menu"))
+        products = {
+            row["id"]: row
+            for section in menu.data["categories"]
+            for row in section["products"]
+        }
+        menu_groups = products[self.espresso.pk]["companion_groups"]
+        self.assertEqual(len(menu_groups), 1)
+        self.assertEqual(
+            [addon["id"] for addon in menu_groups[0]["addons"]], [self.water.id]
+        )
+        self.assertEqual(menu_groups[0]["min_select"], 1)
+        self.assertEqual(menu_groups[0]["max_select"], 1)
+
+        started = self.client.post(self.table_url("cafe-table-cart"))
+        session_token = started.data["session_token"]
+
+        def add_item(addon_ids):
+            return self.client.post(
+                self.table_url("cafe-table-cart-item-list"),
+                {
+                    "session_token": session_token,
+                    "cafe_product": self.espresso.pk,
+                    "quantity": 1,
+                    "addon_ids": addon_ids,
+                },
+                format="json",
+            )
+
+        self.assertEqual(add_item([]).status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            add_item([self.water.id]).status_code, status.HTTP_201_CREATED
+        )
+
+        self.water.status = Addon.Status.INACTIVE
+        self.water.save(update_fields=["status"])
+        reopened = self.client.post(self.table_url("cafe-table-cart"))
+        session_token = reopened.data["session_token"]
+        menu_after = self.client.get(self.url("cafe-public-menu"))
+        products_after = {
+            row["id"]: row
+            for section in menu_after.data["categories"]
+            for row in section["products"]
+        }
+        self.assertEqual(products_after[self.espresso.pk]["companion_groups"], [])
+        self.assertEqual(add_item([]).status_code, status.HTTP_201_CREATED)

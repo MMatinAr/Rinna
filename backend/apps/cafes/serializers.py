@@ -563,12 +563,14 @@ class PublicMenuProductSerializer(serializers.ModelSerializer):
             ]
             if not options:
                 continue
+            # Bounds never exceed the options this product actually offers.
+            option_count = len(options)
             groups.append(
                 {
                     "id": group.pk,
                     "name": group.name,
-                    "min_select": group.min_select,
-                    "max_select": group.max_select,
+                    "min_select": min(group.min_select, option_count),
+                    "max_select": min(group.max_select, option_count),
                     "addons": PublicMenuAddonSerializer(options, many=True).data,
                 }
             )

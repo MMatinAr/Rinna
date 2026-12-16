@@ -195,6 +195,11 @@ def deactivate_companion_group(group: CompanionGroup) -> CompanionGroup:
 def _validate_companion_selection(product: CafeProduct, addons) -> None:
     """Enforce each active companion group's min/max selection on chosen addons."""
     chosen_ids = {addon.pk for addon in addons}
+    available_addon_ids = set(
+        product.addon_links.filter(addon__status=Addon.Status.ACTIVE).values_list(
+            "addon_id", flat=True
+        )
+    )
     groups = (
         CompanionGroup.objects.filter(
             is_active=True,
@@ -204,22 +209,31 @@ def _validate_companion_selection(product: CafeProduct, addons) -> None:
         .distinct()
     )
     for group in groups:
-        option_ids = {option.addon_id for option in group.options.all()}
+        # Only options the product actively offers count, the same set the public
+        # menu shows. A group with no such option is skipped instead of blocking
+        # every order. Bounds larger than the available options are clamped.
+        option_ids = {
+            option.addon_id for option in group.options.all()
+        } & available_addon_ids
+        if not option_ids:
+            continue
+        min_select = min(group.min_select, len(option_ids))
+        max_select = min(group.max_select, len(option_ids))
         selected = len(chosen_ids & option_ids)
-        if selected > group.max_select:
+        if selected > max_select:
             raise ValidationError(
                 {
                     "addon_ids": (
-                        f"از گروه «{group.name}» حداکثر {group.max_select} گزینه "
+                        f"از گروه «{group.name}» حداکثر {max_select} گزینه "
                         "قابل انتخاب است."
                     )
                 }
             )
-        if selected < group.min_select:
+        if selected < min_select:
             raise ValidationError(
                 {
                     "addon_ids": (
-                        f"از گروه «{group.name}» حداقل {group.min_select} گزینه "
+                        f"از گروه «{group.name}» حداقل {min_select} گزینه "
                         "باید انتخاب شود."
                     )
                 }
