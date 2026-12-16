@@ -2,7 +2,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from apps.cafes.models import Cafe, CafeEmployee
 from .models import CatalogItem, Distributor, DistributorEmployee, DistributorInventoryMovement, DistributorOrder, DistributorProduct
@@ -74,12 +74,21 @@ class DistributorProductViewSet(DistributorAccessMixin, viewsets.ModelViewSet):
     def perform_create(self, serializer):
         if self.membership.role not in {DistributorEmployee.Role.OWNER, DistributorEmployee.Role.WAREHOUSE}:
             raise PermissionDenied("مجوز مدیریت کاتالوگ و موجودی را ندارید.")
-        serializer.save(distributor=self.get_distributor())
+        product = serializer.save(distributor=self.get_distributor())
+        if product.stock_quantity:
+            DistributorInventoryMovement.objects.create(
+                product=product, movement_type=DistributorInventoryMovement.Type.OPENING,
+                stock_delta=product.stock_quantity, stock_after=product.stock_quantity,
+                reserved_after=product.reserved_quantity, note="موجودی اولیه هنگام ثبت کالا",
+                created_by=self.request.user,
+            )
 
     def perform_update(self, serializer):
         if self.membership.role not in {DistributorEmployee.Role.OWNER, DistributorEmployee.Role.WAREHOUSE}:
             raise PermissionDenied("مجوز مدیریت کاتالوگ و موجودی را ندارید.")
         instance = serializer.instance
+        if "stock_quantity" in serializer.validated_data and serializer.validated_data["stock_quantity"] != instance.stock_quantity:
+            raise ValidationError({"stock_quantity": "برای اصلاح موجودی از عملیات مستقل «اصلاح موجودی» استفاده کنید."})
         next_price = serializer.validated_data.get("price", instance.price)
         if next_price != instance.price:
             update_distributor_product_price(product=instance, new_price=next_price, user=self.request.user, note="تغییر قیمت از پنل شرکت پخش")
