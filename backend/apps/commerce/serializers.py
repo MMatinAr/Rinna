@@ -22,7 +22,7 @@ class DistributorProductSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = DistributorProduct
-        fields = ["id", "catalog_item", "catalog_item_detail", "sku", "package_label", "price", "stock_quantity", "reserved_quantity", "available_quantity", "low_stock_threshold", "minimum_order_quantity", "is_active", "updated_at"]
+        fields = ["id", "catalog_item", "catalog_item_detail", "sku", "package_label", "base_quantity", "price", "stock_quantity", "reserved_quantity", "available_quantity", "low_stock_threshold", "minimum_order_quantity", "is_active", "updated_at"]
         read_only_fields = ["id", "reserved_quantity", "available_quantity", "updated_at"]
 
     def validate_catalog_item(self, value):
