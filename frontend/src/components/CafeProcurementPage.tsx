@@ -54,7 +54,7 @@ export default function CafeProcurementPage({cafeSlug,onToast}:{cafeSlug:string;
   useEffect(()=>{const controller=new AbortController();const timer=window.setTimeout(()=>void loadCatalog(controller.signal),180);return()=>{window.clearTimeout(timer);controller.abort();};},[cafeSlug,query]);
   useEffect(()=>{void loadOrders();},[cafeSlug]);
 
-  const distributors=useMemo(()=>Array.from(new Map(catalog.map(row=>[row.distributor_id,{id:row.distributor_id,name:row.distributor_name,city:row.city}])).values());
+  const distributors=useMemo(()=>Array.from(new Map(catalog.map(row=>[row.distributor_id,{id:row.distributor_id,name:row.distributor_name,city:row.city}])).values()),[catalog]);
   const filtered=catalog.filter(row=>supplier==="all"||String(row.distributor_id)===supplier);
   const cartDistributor=cart[0]?.product.distributor_id;
   const subtotal=cart.reduce((sum,line)=>sum+Number(line.product.price)*line.quantity,0);
