@@ -47,9 +47,14 @@ class CafeFinanceLedgerTests(TestCase):
         self.assertEqual(entry.lines.aggregate(c=Sum("credit"))["c"], Decimal("100000.00"))
 
     def test_supplier_settlement_creates_one_balanced_journal(self):
+        supplier = Supplier.objects.create(cafe=self.cafe, name="تأمین‌کننده تسویه")
+        PurchaseReceipt.objects.create(
+            cafe=self.cafe, supplier=supplier, receipt_number="PR-FIN-SETTLE",
+            total_amount=Decimal("45000"), created_by=self.user,
+        )
         settlement = create_settlement(
             cafe=self.cafe, user=self.user, direction=FinanceSettlement.Direction.PAYABLE,
-            party_type=JournalLine.PartyType.SUPPLIER, party_id=77, party_label="تأمین‌کننده",
+            party_type=JournalLine.PartyType.SUPPLIER, party_id=supplier.pk, party_label=supplier.name,
             amount=Decimal("45000"), payment_method=FinanceSettlement.PaymentMethod.BANK,
             idempotency_key="settlement-test-1",
         )
@@ -63,6 +68,12 @@ class CafeFinanceLedgerTests(TestCase):
             idempotency_key="settlement-test-1",
         )
         self.assertEqual(settlement.pk, replay.pk)
+        with self.assertRaises(Exception):
+            create_settlement(
+                cafe=self.cafe, user=self.user, direction=FinanceSettlement.Direction.PAYABLE,
+                party_type=JournalLine.PartyType.SUPPLIER, party_id=supplier.pk, party_label=supplier.name,
+                amount=Decimal("1"), payment_method=FinanceSettlement.PaymentMethod.BANK,
+            )
 
     def test_system_accounts_are_created_once(self):
         ensure_accounts(self.cafe)
