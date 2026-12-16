@@ -15,7 +15,7 @@ class CatalogItem(models.Model):
         OTHER = "other", "سایر"
 
     name = models.CharField(max_length=180)
-    normalized_name = models.CharField(max_length=180, db_index=True)
+    normalized_name = models.CharField(max_length=180, db_index=True, blank=True)
     sku = models.CharField(max_length=80, blank=True, db_index=True)
     barcode = models.CharField(max_length=80, blank=True, db_index=True)
     kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.OTHER)
