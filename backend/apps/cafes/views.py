@@ -51,6 +51,8 @@ from .models import (
     InventoryTransaction,
     ProductCategory,
     ProductRecipeItem,
+    PurchaseReceipt,
+    Supplier,
 )
 from .serializers import (
     AddonRecipeItemSerializer,
@@ -66,6 +68,10 @@ from .serializers import (
     IngredientSerializer,
     InventoryTransactionCreateSerializer,
     InventoryTransactionSerializer,
+    PurchaseReceiptCreateSerializer,
+    PurchaseReceiptSerializer,
+    PurchaseReceiptVoidSerializer,
+    SupplierSerializer,
     PublicCafeOrderCreateSerializer,
     ProductCategorySerializer,
     ProductRecipeItemSerializer,
@@ -124,6 +130,8 @@ from .services import (
     add_cafe_invoice_item,
     checkout_cafe_invoice,
     create_manual_cafe_invoice,
+    create_purchase_receipt,
+    deactivate_supplier,
     record_inventory_transaction,
     refund_cafe_invoice,
     remove_cafe_invoice_item,
@@ -144,6 +152,7 @@ from .services import (
     table_by_qr_token,
     table_qr_url,
     void_expense,
+    void_purchase_receipt,
 )
 
 
@@ -187,6 +196,29 @@ class CafeAccessMixin:
         if self.membership is not None:
             context["cafe"] = self.membership.cafe
         return context
+
+    def _idempotent(self, action_name, callback):
+        key = self.request.headers.get("Idempotency-Key")
+        if key is None:
+            key = self.request.META.get("HTTP_IDEMPOTENCY_KEY")
+
+        def execute():
+            response = callback()
+            payload = json.loads(json.dumps(response.data, cls=DRFJSONEncoder))
+            return payload, response.status_code
+
+        payload, response_status, replayed = run_service(
+            run_idempotent,
+            cafe=self.membership.cafe,
+            key=key,
+            action=action_name,
+            user=self.request.user,
+            callback=execute,
+        )
+        response = Response(payload, status=response_status)
+        if replayed:
+            response["Idempotent-Replayed"] = "true"
+        return response
 
 
 class CafeViewSet(CafeAccessMixin, viewsets.ModelViewSet):
@@ -646,29 +678,6 @@ class CafeInvoiceViewSet(CafeAccessMixin, viewsets.ModelViewSet):
                     | Q(notes__icontains=search)
                 )
         return queryset
-
-    def _idempotent(self, action_name, callback):
-        key = self.request.headers.get("Idempotency-Key")
-        if key is None:
-            key = self.request.META.get("HTTP_IDEMPOTENCY_KEY")
-
-        def execute():
-            response = callback()
-            payload = json.loads(json.dumps(response.data, cls=DRFJSONEncoder))
-            return payload, response.status_code
-
-        payload, response_status, replayed = run_service(
-            run_idempotent,
-            cafe=self.membership.cafe,
-            key=key,
-            action=action_name,
-            user=self.request.user,
-            callback=execute,
-        )
-        response = Response(payload, status=response_status)
-        if replayed:
-            response["Idempotent-Replayed"] = "true"
-        return response
 
     def create(self, request, *args, **kwargs):
         serializer = CafeInvoiceCreateSerializer(data=request.data)
@@ -1275,7 +1284,7 @@ class InventoryTransactionViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = InventoryTransaction.objects.filter(
             cafe=self.membership.cafe
-        ).select_related("ingredient", "order")
+        ).select_related("ingredient", "order", "purchase_receipt")
         ingredient_id = self.request.query_params.get("ingredient")
         if ingredient_id:
             if not ingredient_id.isdigit():
@@ -1306,6 +1315,134 @@ class InventoryTransactionViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             InventoryTransactionSerializer(tx).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+class SupplierViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Suppliers of one cafe; DELETE deactivates instead of erasing."""
+
+    serializer_class = SupplierSerializer
+    write_roles = frozenset(
+        {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
+    )
+
+    def get_queryset(self):
+        queryset = Supplier.objects.filter(cafe=self.membership.cafe)
+        active = self.request.query_params.get("active")
+        if active is not None:
+            if active.lower() == "true":
+                queryset = queryset.filter(is_active=True)
+            elif active.lower() == "false":
+                queryset = queryset.filter(is_active=False)
+            else:
+                raise ValidationError(
+                    {"active": "مقدار فیلتر وضعیت فعال بودن معتبر نیست."}
+                )
+        search = self.request.query_params.get("q")
+        if search:
+            search = search.strip()
+            if search:
+                queryset = queryset.filter(
+                    Q(name__icontains=search)
+                    | Q(phone__icontains=search)
+                    | Q(contact_name__icontains=search)
+                )
+        return queryset
+
+    def perform_create(self, serializer):
+        serializer.save(cafe=self.membership.cafe)
+
+    def destroy(self, request, *args, **kwargs):
+        deactivate_supplier(self.get_object())
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PurchaseReceiptViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Manual purchase receipts: atomic stock increase and weighted-average cost."""
+
+    serializer_class = PurchaseReceiptSerializer
+    write_roles = frozenset(
+        {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
+    )
+
+    def get_queryset(self):
+        queryset = (
+            PurchaseReceipt.objects.filter(cafe=self.membership.cafe)
+            .select_related("supplier", "created_by", "voided_by")
+            .prefetch_related("items")
+        )
+        raw_from = self.request.query_params.get("from")
+        raw_to = self.request.query_params.get("to")
+        if raw_from or raw_to:
+            from_date, to_date = run_service(
+                parse_date_range,
+                query_params=self.request.query_params,
+            )
+            queryset = queryset.filter(
+                purchased_at__gte=from_date, purchased_at__lt=to_date
+            )
+        supplier_id = self.request.query_params.get("supplierId")
+        if supplier_id:
+            if not supplier_id.isdigit():
+                raise ValidationError(
+                    {"supplierId": "شناسه تأمین‌کننده معتبر نیست."}
+                )
+            queryset = queryset.filter(supplier_id=int(supplier_id))
+        receipt_status = self.request.query_params.get("status")
+        if receipt_status:
+            if receipt_status not in PurchaseReceipt.Status.values:
+                raise ValidationError({"status": "وضعیت رسید خرید معتبر نیست."})
+            queryset = queryset.filter(status=receipt_status)
+        search = self.request.query_params.get("q")
+        if search:
+            search = search.strip()
+            if search:
+                queryset = queryset.filter(
+                    Q(receipt_number__icontains=search)
+                    | Q(notes__icontains=search)
+                    | Q(supplier__name__icontains=search)
+                )
+        return queryset
+
+    def create(self, request, *args, **kwargs):
+        serializer = PurchaseReceiptCreateSerializer(
+            data=request.data, context=self.get_serializer_context()
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        def callback():
+            receipt = run_service(
+                create_purchase_receipt,
+                cafe=self.membership.cafe,
+                supplier_id=data.get("supplier_id"),
+                purchased_at=data.get("purchased_at"),
+                notes=data.get("notes", ""),
+                lines=data["lines"],
+                user=request.user,
+            )
+            return Response(
+                PurchaseReceiptSerializer(receipt).data,
+                status=status.HTTP_201_CREATED,
+            )
+
+        return self._idempotent("purchase_receipt:create", callback)
+
+    @action(detail=True, methods=["post"], url_path="void", url_name="void")
+    def void(self, request, *args, **kwargs):
+        receipt = self.get_object()
+        serializer = PurchaseReceiptVoidSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        def callback():
+            updated = run_service(
+                void_purchase_receipt,
+                receipt=receipt,
+                user=request.user,
+                reason=serializer.validated_data.get("reason", ""),
+            )
+            return Response(self.get_serializer(updated).data)
+
+        return self._idempotent("purchase_receipt:void", callback)
 
 
 class ProductRecipeItemViewSet(CafeAccessMixin, viewsets.ModelViewSet):

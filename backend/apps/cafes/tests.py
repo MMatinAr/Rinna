@@ -50,6 +50,9 @@ from .models import (
     InventoryTransaction,
     ProductCategory,
     ProductRecipeItem,
+    PurchaseReceipt,
+    PurchaseReceiptItem,
+    Supplier,
     CafeOrder,
     CafeOrderItem,
 )
@@ -4246,3 +4249,423 @@ class InvoicePosFinanceTests(CafeApiTestCase):
             ).status_code,
             status.HTTP_400_BAD_REQUEST,
         )
+
+
+class PurchaseReceiptTests(CafeApiTestCase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.accountant = User.objects.create_user(
+            username="pr_accountant", password="Accountant-pass-2026"
+        )
+        self.cashier = User.objects.create_user(
+            username="pr_cashier", password="Cashier-pass-2026"
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe, user=self.accountant, role=CafeEmployee.Role.ACCOUNTANT
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe, user=self.cashier, role=CafeEmployee.Role.CASHIER
+        )
+        self.coffee = Ingredient.objects.create(
+            cafe=self.cafe, name="دانه قهوه", unit=Ingredient.Unit.GRAM
+        )
+        self.milk = Ingredient.objects.create(
+            cafe=self.cafe, name="شیر", unit=Ingredient.Unit.MILLILITER
+        )
+        self.other_cafe = Cafe.objects.create(
+            name="کافه دیگر", slug="other-cafe", city="تهران"
+        )
+        self.foreign_ingredient = Ingredient.objects.create(
+            cafe=self.other_cafe, name="شکر", unit=Ingredient.Unit.GRAM
+        )
+
+    def test_supplier_crud_permissions_and_soft_deactivate(self):
+        self.authenticate(self.manager)
+        created = self.client.post(
+            self.url("cafe-supplier-list"),
+            {"name": "تأمین‌کننده الف", "phone": "02112345678", "contact_name": "علی"},
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        supplier_id = created.data["id"]
+        duplicate = self.client.post(
+            self.url("cafe-supplier-list"),
+            {"name": "تأمین‌کننده الف"},
+            format="json",
+        )
+        self.assertEqual(duplicate.status_code, status.HTTP_400_BAD_REQUEST)
+
+        for user in (self.staff, self.cashier):
+            self.authenticate(user)
+            self.assertEqual(
+                self.client.get(self.url("cafe-supplier-list")).status_code,
+                status.HTTP_200_OK,
+            )
+            self.assertEqual(
+                self.client.post(
+                    self.url("cafe-supplier-list"),
+                    {"name": "بدون دسترسی"},
+                    format="json",
+                ).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+
+        self.authenticate(self.accountant)
+        second = self.client.post(
+            self.url("cafe-supplier-list"),
+            {"name": "تأمین‌کننده ب", "phone": "09120000000"},
+            format="json",
+        )
+        self.assertEqual(second.status_code, status.HTTP_201_CREATED)
+        patched = self.client.patch(
+            self.url("cafe-supplier-detail", pk=supplier_id),
+            {"phone": "02187654321"},
+            format="json",
+        )
+        self.assertEqual(patched.status_code, status.HTTP_200_OK)
+        self.assertEqual(patched.data["phone"], "02187654321")
+        searched = self.client.get(self.url("cafe-supplier-list"), {"q": "تأمین‌کننده الف"})
+        self.assertEqual(len(searched.data["results"]), 1)
+
+        deleted = self.client.delete(self.url("cafe-supplier-detail", pk=supplier_id))
+        self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Supplier.objects.get(pk=supplier_id).is_active)
+        active = self.client.get(self.url("cafe-supplier-list"), {"active": "true"})
+        self.assertEqual([row["id"] for row in active.data["results"]], [second.data["id"]])
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-supplier-list"), {"active": "maybe"}
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def _receipt_payload(self, lines, supplier_id=None, purchased_at=None):
+        payload = {"lines": lines, "notes": "خرید تست"}
+        if supplier_id is not None:
+            payload["supplier_id"] = supplier_id
+        if purchased_at is not None:
+            payload["purchased_at"] = purchased_at.isoformat()
+        return payload
+
+    def test_purchase_receipt_stock_average_cost_snapshot_and_idempotency(self):
+        supplier = Supplier.objects.create(cafe=self.cafe, name="تأمین‌کننده اصلی")
+        today = timezone.localdate()
+        self.authenticate(self.manager)
+        first = self.client.post(
+            self.url("cafe-purchase-receipt-list"),
+            self._receipt_payload(
+                [
+                    {
+                        "ingredient": self.coffee.id,
+                        "quantity": "1000.000",
+                        "line_total": "500000.00",
+                    },
+                    {
+                        "ingredient": self.milk.id,
+                        "quantity": "2000.000",
+                        "line_total": "300000.00",
+                    },
+                ],
+                supplier_id=supplier.id,
+                purchased_at=today,
+            ),
+            format="json",
+        )
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(first.data["receipt_number"].startswith("PR-"))
+        self.assertEqual(first.data["status"], PurchaseReceipt.Status.ACTIVE)
+        self.assertEqual(first.data["supplier_name"], "تأمین‌کننده اصلی")
+        self.assertEqual(Decimal(first.data["total_amount"]), Decimal("800000.00"))
+        lines = {row["ingredient"]: row for row in first.data["items"]}
+        self.assertEqual(lines[self.coffee.id]["ingredient_name"], "دانه قهوه")
+        self.assertEqual(lines[self.coffee.id]["unit"], Ingredient.Unit.GRAM)
+        self.assertEqual(
+            Decimal(lines[self.coffee.id]["unit_cost"]), Decimal("500.0000")
+        )
+        self.assertEqual(
+            Decimal(lines[self.milk.id]["unit_cost"]), Decimal("150.0000")
+        )
+
+        self.coffee.refresh_from_db()
+        self.milk.refresh_from_db()
+        self.assertEqual(self.coffee.current_stock, Decimal("1000.000"))
+        self.assertEqual(self.coffee.average_cost, Decimal("500.0000"))
+        self.assertEqual(self.milk.current_stock, Decimal("2000.000"))
+        self.assertEqual(self.milk.average_cost, Decimal("150.0000"))
+        tx = InventoryTransaction.objects.get(purchase_receipt_id=first.data["id"], ingredient=self.coffee)
+        self.assertEqual(tx.transaction_type, InventoryTransaction.TransactionType.PURCHASE)
+        self.assertEqual(tx.quantity_delta, Decimal("1000.000"))
+        self.assertEqual(tx.balance_after, Decimal("1000.000"))
+
+        # A second receipt changes weighted average: (500000+400000)/(1000+500).
+        self.authenticate(self.accountant)
+        second = self.client.post(
+            self.url("cafe-purchase-receipt-list"),
+            self._receipt_payload(
+                [
+                    {
+                        "ingredient": self.coffee.id,
+                        "quantity": "500.000",
+                        "line_total": "400000.00",
+                    }
+                ],
+                purchased_at=today,
+            ),
+            format="json",
+        )
+        self.assertEqual(second.status_code, status.HTTP_201_CREATED)
+        self.coffee.refresh_from_db()
+        self.assertEqual(self.coffee.current_stock, Decimal("1500.000"))
+        self.assertEqual(self.coffee.average_cost, Decimal("600.0000"))
+
+        # Manual purchase ledger entry affects stock only, not receipt-based average cost.
+        self.authenticate(self.manager)
+        manual = self.client.post(
+            self.url("cafe-inventory-transaction-list"),
+            {
+                "ingredient": self.coffee.id,
+                "transaction_type": InventoryTransaction.TransactionType.PURCHASE,
+                "quantity": "100.000",
+                "notes": "ورود دستی",
+            },
+            format="json",
+        )
+        self.assertEqual(manual.status_code, status.HTTP_201_CREATED)
+        self.coffee.refresh_from_db()
+        self.assertEqual(self.coffee.current_stock, Decimal("1600.000"))
+        self.assertEqual(self.coffee.average_cost, Decimal("600.0000"))
+
+        # Optional Idempotency-Key replays the same receipt without double stock.
+        idem_headers = {"HTTP_IDEMPOTENCY_KEY": "receipt-create-1"}
+        idem_payload = self._receipt_payload(
+            [
+                {
+                    "ingredient": self.milk.id,
+                    "quantity": "100.000",
+                    "line_total": "20000.00",
+                }
+            ]
+        )
+        created_idem = self.client.post(
+            self.url("cafe-purchase-receipt-list"),
+            idem_payload,
+            format="json",
+            **idem_headers,
+        )
+        self.assertEqual(created_idem.status_code, status.HTTP_201_CREATED)
+        replay = self.client.post(
+            self.url("cafe-purchase-receipt-list"),
+            idem_payload,
+            format="json",
+            **idem_headers,
+        )
+        self.assertEqual(replay.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(replay["Idempotent-Replayed"], "true")
+        self.assertEqual(replay.data["id"], created_idem.data["id"])
+        self.milk.refresh_from_db()
+        self.assertEqual(self.milk.current_stock, Decimal("2100.000"))
+        self.assertEqual(self.milk.average_cost, Decimal("152.3810"))
+
+        # Validation errors.
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-purchase-receipt-list"),
+                {"lines": []},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-purchase-receipt-list"),
+                self._receipt_payload(
+                    [
+                        {"ingredient": self.coffee.id, "quantity": "1.000", "line_total": "1000.00"},
+                        {"ingredient": self.coffee.id, "quantity": "2.000", "line_total": "2000.00"},
+                    ]
+                ),
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        for bad_line in (
+            {"ingredient": self.coffee.id, "quantity": "0.000", "line_total": "1000.00"},
+            {"ingredient": self.coffee.id, "quantity": "10.000", "line_total": "-1.00"},
+            {"ingredient": self.foreign_ingredient.id, "quantity": "10.000", "line_total": "1000.00"},
+        ):
+            self.assertEqual(
+                self.client.post(
+                    self.url("cafe-purchase-receipt-list"),
+                    self._receipt_payload([bad_line]),
+                    format="json",
+                ).status_code,
+                status.HTTP_400_BAD_REQUEST,
+            )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-purchase-receipt-list"),
+                self._receipt_payload(
+                    [{"ingredient": self.coffee.id, "quantity": "10.000", "line_total": "1000.00"}],
+                    supplier_id=999999,
+                ),
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        supplier.is_active = False
+        supplier.save(update_fields=["is_active"])
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-purchase-receipt-list"),
+                self._receipt_payload(
+                    [{"ingredient": self.coffee.id, "quantity": "10.000", "line_total": "1000.00"}],
+                    supplier_id=supplier.id,
+                ),
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        for user in (self.staff, self.cashier):
+            self.authenticate(user)
+            self.assertEqual(
+                self.client.get(self.url("cafe-purchase-receipt-list")).status_code,
+                status.HTTP_200_OK,
+            )
+            self.assertEqual(
+                self.client.post(
+                    self.url("cafe-purchase-receipt-list"),
+                    self._receipt_payload(
+                        [{"ingredient": self.coffee.id, "quantity": "10.000", "line_total": "1000.00"}]
+                    ),
+                    format="json",
+                ).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+
+    def test_void_purchase_receipt_reverses_stock_and_recalculates_average_cost(self):
+        supplier = Supplier.objects.create(cafe=self.cafe, name="تأمین‌کننده ابطال")
+        today = timezone.localdate()
+        self.authenticate(self.manager)
+        first = self.client.post(
+            self.url("cafe-purchase-receipt-list"),
+            self._receipt_payload(
+                [
+                    {
+                        "ingredient": self.coffee.id,
+                        "quantity": "1000.000",
+                        "line_total": "500000.00",
+                    }
+                ],
+                supplier_id=supplier.id,
+                purchased_at=today,
+            ),
+            format="json",
+        )
+        second = self.client.post(
+            self.url("cafe-purchase-receipt-list"),
+            self._receipt_payload(
+                [
+                    {
+                        "ingredient": self.coffee.id,
+                        "quantity": "500.000",
+                        "line_total": "400000.00",
+                    }
+                ],
+                supplier_id=supplier.id,
+                purchased_at=today,
+            ),
+            format="json",
+        )
+        first_id = first.data["id"]
+        self.coffee.refresh_from_db()
+        self.assertEqual(self.coffee.current_stock, Decimal("1500.000"))
+        self.assertEqual(self.coffee.average_cost, Decimal("600.0000"))
+
+        for user in (self.staff, self.cashier):
+            self.authenticate(user)
+            self.assertEqual(
+                self.client.post(
+                    self.url("cafe-purchase-receipt-void", pk=first_id),
+                    {"reason": "بدون دسترسی"},
+                    format="json",
+                ).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+
+        self.authenticate(self.accountant)
+        voided = self.client.post(
+            self.url("cafe-purchase-receipt-void", pk=first_id),
+            {"reason": "ثبت اشتباه"},
+            format="json",
+        )
+        self.assertEqual(voided.status_code, status.HTTP_200_OK)
+        self.assertEqual(voided.data["status"], PurchaseReceipt.Status.VOIDED)
+        self.assertEqual(voided.data["void_reason"], "ثبت اشتباه")
+        self.assertEqual(voided.data["voided_by"], self.accountant.id)
+        self.assertIsNotNone(voided.data["voided_at"])
+        receipt = PurchaseReceipt.objects.get(pk=first_id)
+        self.assertEqual(receipt.status, PurchaseReceipt.Status.VOIDED)
+
+        self.coffee.refresh_from_db()
+        self.assertEqual(self.coffee.current_stock, Decimal("500.000"))
+        self.assertEqual(self.coffee.average_cost, Decimal("800.0000"))
+        reversing = InventoryTransaction.objects.get(
+            purchase_receipt_id=first_id,
+            transaction_type=InventoryTransaction.TransactionType.PURCHASE_RETURN,
+        )
+        self.assertEqual(reversing.quantity_delta, Decimal("-1000.000"))
+        self.assertEqual(reversing.balance_after, Decimal("500.000"))
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-purchase-receipt-void", pk=first_id), {}, format="json"
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Only the remaining receipt counts after void.
+        listed = self.client.get(
+            self.url("cafe-purchase-receipt-list"),
+            {"from": today.isoformat(), "to": (today + timedelta(days=1)).isoformat(), "supplierId": supplier.id},
+        )
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(listed.data["results"]), 2)
+        filtered = self.client.get(
+            self.url("cafe-purchase-receipt-list"),
+            {"status": PurchaseReceipt.Status.ACTIVE},
+        )
+        self.assertEqual(
+            [row["id"] for row in filtered.data["results"]], [second.data["id"]]
+        )
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-purchase-receipt-list"), {"supplierId": "bad"}
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        tx_list = self.client.get(
+            self.url("cafe-inventory-transaction-list"),
+            {"type": InventoryTransaction.TransactionType.PURCHASE_RETURN},
+        )
+        self.assertEqual(tx_list.status_code, status.HTTP_200_OK)
+        self.assertEqual(tx_list.data["results"][0]["purchase_receipt_number"], first.data["receipt_number"])
+
+        self.authenticate(self.accountant)
+        voided_second = self.client.post(
+            self.url("cafe-purchase-receipt-void", pk=second.data["id"]),
+            {},
+            format="json",
+        )
+        self.assertEqual(voided_second.status_code, status.HTTP_200_OK)
+        self.coffee.refresh_from_db()
+        self.assertEqual(self.coffee.current_stock, Decimal("0.000"))
+        self.assertEqual(self.coffee.average_cost, Decimal("0.0000"))
+
+        report = self.client.get(
+            self.url("cafe-report-inventory"),
+            {"from": today.isoformat(), "to": (today + timedelta(days=1)).isoformat()},
+        )
+        self.assertEqual(report.status_code, status.HTTP_200_OK)
+        row = next(item for item in report.data["items"] if item["ingredient_id"] == self.coffee.id)
+        self.assertEqual(Decimal(str(row["average_cost"])), Decimal("0.0000"))

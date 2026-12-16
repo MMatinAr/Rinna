@@ -1034,6 +1034,10 @@ class Ingredient(models.Model):
     low_stock_threshold = models.DecimalField(
         max_digits=14, decimal_places=3, default=Decimal("0.000")
     )
+    # Weighted average of all active purchase receipt lines for this ingredient.
+    average_cost = models.DecimalField(
+        max_digits=14, decimal_places=4, default=Decimal("0.0000")
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -1048,6 +1052,10 @@ class Ingredient(models.Model):
             models.CheckConstraint(
                 condition=models.Q(low_stock_threshold__gte=0),
                 name="chk_ingredient_low_stock_nonneg",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(average_cost__gte=0),
+                name="chk_ingredient_average_cost_nonneg",
             ),
         ]
 
@@ -1124,6 +1132,7 @@ class InventoryTransaction(models.Model):
 
     class TransactionType(models.TextChoices):
         PURCHASE = "purchase", "ورود خرید"
+        PURCHASE_RETURN = "purchase_return", "بازگشت رسید خرید"
         ORDER_DEDUCTION = "order_deduction", "کسر خودکار سفارش"
         ORDER_RETURN = "order_return", "بازگشت لغو سفارش"
         INVOICE_DEDUCTION = "invoice_deduction", "کسر فروش صندوق"
@@ -1170,6 +1179,13 @@ class InventoryTransaction(models.Model):
         blank=True,
         related_name="inventory_transactions",
     )
+    purchase_receipt = models.ForeignKey(
+        "PurchaseReceipt",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="inventory_transactions",
+    )
     notes = models.TextField(blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -1191,3 +1207,138 @@ class InventoryTransaction(models.Model):
 
     def __str__(self) -> str:
         return f"{self.ingredient} ({self.get_transaction_type_display()}: {self.quantity_delta})"
+
+
+class Supplier(models.Model):
+    """A supplier from whom a cafe buys raw materials."""
+
+    cafe = models.ForeignKey(
+        Cafe, on_delete=models.PROTECT, related_name="suppliers"
+    )
+    name = models.CharField(max_length=150)
+    phone = models.CharField(max_length=32, blank=True)
+    contact_name = models.CharField(max_length=150, blank=True)
+    notes = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cafe", "name"],
+                name="uq_supplier_name_per_cafe",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class PurchaseReceipt(models.Model):
+    """An atomic stock-receiving document with weighted-average costing."""
+
+    class Status(models.TextChoices):
+        ACTIVE = "active", "فعال"
+        VOIDED = "voided", "ابطال‌شده"
+
+    cafe = models.ForeignKey(
+        Cafe, on_delete=models.PROTECT, related_name="purchase_receipts"
+    )
+    supplier = models.ForeignKey(
+        Supplier,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="purchase_receipts",
+    )
+    receipt_number = models.CharField(max_length=32, unique=True)
+    purchased_at = models.DateField(default=timezone.localdate)
+    notes = models.TextField(blank=True)
+    total_amount = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0.00")
+    )
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.ACTIVE
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="created_purchase_receipts",
+    )
+    voided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="voided_purchase_receipts",
+    )
+    voided_at = models.DateTimeField(null=True, blank=True)
+    void_reason = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-purchased_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(total_amount__gte=0),
+                name="chk_purchase_receipt_total_nonneg",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(status="voided")
+                    | models.Q(voided_at__isnull=False, voided_by__isnull=False)
+                ),
+                name="chk_purchase_receipt_void_audit",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.receipt_number
+
+
+class PurchaseReceiptItem(models.Model):
+    """One snapshot line of a purchase receipt."""
+
+    receipt = models.ForeignKey(
+        PurchaseReceipt, on_delete=models.CASCADE, related_name="items"
+    )
+    ingredient = models.ForeignKey(
+        Ingredient, on_delete=models.PROTECT, related_name="purchase_receipt_items"
+    )
+    ingredient_name = models.CharField(max_length=150)
+    unit = models.CharField(max_length=20, choices=Ingredient.Unit.choices)
+    quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    unit_cost = models.DecimalField(
+        max_digits=14, decimal_places=4, default=Decimal("0.0000")
+    )
+    line_total = models.DecimalField(max_digits=14, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["receipt", "ingredient"],
+                name="uq_purchase_receipt_ingredient",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="chk_purchase_receipt_item_quantity_positive",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(unit_cost__gte=0),
+                name="chk_purchase_receipt_item_unit_cost_nonneg",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(line_total__gte=0),
+                name="chk_purchase_receipt_item_total_nonneg",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.receipt_id} - {self.ingredient_name} ({self.quantity})"

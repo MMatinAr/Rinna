@@ -22,6 +22,8 @@ from .views import (
     ExpenseViewSet,
     IngredientViewSet,
     InventoryTransactionViewSet,
+    PurchaseReceiptViewSet,
+    SupplierViewSet,
     PublicCafeOrderViewSet,
     ProductCategoryViewSet,
     ProductRecipeItemViewSet,
@@ -456,5 +458,36 @@ urlpatterns = [
         "<str:cafe_slug>/inventory/transactions/<int:pk>/",
         InventoryTransactionViewSet.as_view({"get": "retrieve"}),
         name="cafe-inventory-transaction-detail",
+    ),
+    path(
+        "<str:cafe_slug>/suppliers/",
+        SupplierViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-supplier-list",
+    ),
+    path(
+        "<str:cafe_slug>/suppliers/<int:pk>/",
+        SupplierViewSet.as_view(
+            {
+                "get": "retrieve",
+                "patch": "partial_update",
+                "delete": "destroy",
+            }
+        ),
+        name="cafe-supplier-detail",
+    ),
+    path(
+        "<str:cafe_slug>/purchase-receipts/",
+        PurchaseReceiptViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-purchase-receipt-list",
+    ),
+    path(
+        "<str:cafe_slug>/purchase-receipts/<int:pk>/",
+        PurchaseReceiptViewSet.as_view({"get": "retrieve"}),
+        name="cafe-purchase-receipt-detail",
+    ),
+    path(
+        "<str:cafe_slug>/purchase-receipts/<int:pk>/void/",
+        PurchaseReceiptViewSet.as_view({"post": "void"}),
+        name="cafe-purchase-receipt-void",
     ),
 ]

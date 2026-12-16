@@ -33,6 +33,9 @@ from .models import (
     InventoryTransaction,
     ProductCategory,
     ProductRecipeItem,
+    PurchaseReceipt,
+    PurchaseReceiptItem,
+    Supplier,
 )
 
 from .services import shift_payment_summary, table_qr_url
@@ -1024,6 +1027,7 @@ class IngredientSerializer(serializers.ModelSerializer):
             "unit",
             "current_stock",
             "low_stock_threshold",
+            "average_cost",
             "is_low_stock",
             "is_active",
             "created_at",
@@ -1032,6 +1036,7 @@ class IngredientSerializer(serializers.ModelSerializer):
         read_only_fields = [
             "id",
             "current_stock",
+            "average_cost",
             "is_low_stock",
             "created_at",
             "updated_at",
@@ -1171,6 +1176,9 @@ class InventoryTransactionSerializer(serializers.ModelSerializer):
     order_number = serializers.CharField(
         source="order.order_number", read_only=True, default=None
     )
+    purchase_receipt_number = serializers.CharField(
+        source="purchase_receipt.receipt_number", read_only=True, default=None
+    )
 
     class Meta:
         model = InventoryTransaction
@@ -1184,6 +1192,8 @@ class InventoryTransactionSerializer(serializers.ModelSerializer):
             "balance_after",
             "order",
             "order_number",
+            "purchase_receipt",
+            "purchase_receipt_number",
             "notes",
             "created_by",
             "created_at",
@@ -1206,3 +1216,155 @@ class InventoryTransactionCreateSerializer(serializers.Serializer):
         if ingredient is None:
             raise serializers.ValidationError("این ماده اولیه متعلق به این کافه نیست.")
         return ingredient
+
+
+class SupplierSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Supplier
+        fields = [
+            "id",
+            "name",
+            "phone",
+            "contact_name",
+            "notes",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    def validate_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("نام تأمین‌کننده را وارد کنید.")
+        cafe = self.context.get("cafe")
+        if cafe is not None:
+            qs = Supplier.objects.filter(cafe=cafe, name=value)
+            if self.instance is not None:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError(
+                    "تأمین‌کننده‌ای با این نام در این کافه ثبت شده است."
+                )
+        return value
+
+
+class PurchaseReceiptItemSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PurchaseReceiptItem
+        fields = [
+            "id",
+            "ingredient",
+            "ingredient_name",
+            "unit",
+            "quantity",
+            "unit_cost",
+            "line_total",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+class PurchaseReceiptSerializer(serializers.ModelSerializer):
+    supplier_name = serializers.CharField(
+        source="supplier.name", read_only=True, default=None
+    )
+    created_by_name = serializers.SerializerMethodField()
+    voided_by_name = serializers.SerializerMethodField()
+    items = PurchaseReceiptItemSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = PurchaseReceipt
+        fields = [
+            "id",
+            "receipt_number",
+            "status",
+            "supplier",
+            "supplier_name",
+            "purchased_at",
+            "notes",
+            "total_amount",
+            "items",
+            "created_by",
+            "created_by_name",
+            "voided_by",
+            "voided_by_name",
+            "voided_at",
+            "void_reason",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_created_by_name(self, obj):
+        return obj.created_by.get_username() if obj.created_by_id else None
+
+    def get_voided_by_name(self, obj):
+        return obj.voided_by.get_username() if obj.voided_by_id else None
+
+
+class PurchaseReceiptLineSerializer(serializers.Serializer):
+    ingredient = serializers.IntegerField(min_value=1)
+    quantity = serializers.DecimalField(max_digits=14, decimal_places=3)
+    line_total = serializers.DecimalField(max_digits=14, decimal_places=2)
+
+    def validate_ingredient(self, value):
+        cafe = self.context.get("cafe")
+        ingredient = Ingredient.objects.filter(pk=value, cafe=cafe).first()
+        if ingredient is None:
+            raise serializers.ValidationError("این ماده اولیه متعلق به این کافه نیست.")
+        if not ingredient.is_active:
+            raise serializers.ValidationError("این ماده اولیه غیرفعال است.")
+        return ingredient
+
+    def validate_quantity(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("مقدار خرید باید بیشتر از صفر باشد.")
+        return value
+
+    def validate_line_total(self, value):
+        if value < 0:
+            raise serializers.ValidationError("مبلغ ردیف نمی‌تواند منفی باشد.")
+        return value
+
+
+class PurchaseReceiptCreateSerializer(serializers.Serializer):
+    supplier_id = serializers.IntegerField(
+        min_value=1, required=False, allow_null=True
+    )
+    purchased_at = serializers.DateField(required=False)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+    lines = PurchaseReceiptLineSerializer(many=True)
+
+    def validate_supplier_id(self, value):
+        if value is None:
+            return None
+        supplier = Supplier.objects.filter(
+            pk=value, cafe=self.context.get("cafe")
+        ).first()
+        if supplier is None:
+            raise serializers.ValidationError(
+                "این تأمین‌کننده متعلق به این کافه نیست."
+            )
+        if not supplier.is_active:
+            raise serializers.ValidationError("این تأمین‌کننده غیرفعال است.")
+        return value
+
+    def validate_lines(self, value):
+        if not value:
+            raise serializers.ValidationError(
+                "حداقل یک ردیف برای رسید خرید لازم است."
+            )
+        seen = set()
+        for line in value:
+            ingredient = line["ingredient"]
+            if ingredient.pk in seen:
+                raise serializers.ValidationError(
+                    "هر ماده اولیه فقط یک بار در رسید خرید قابل ثبت است."
+                )
+            seen.add(ingredient.pk)
+        return value
+
+
+class PurchaseReceiptVoidSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True, default="")

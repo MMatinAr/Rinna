@@ -42,6 +42,9 @@ from .models import (
     InventoryTransaction,
     ProductCategory,
     ProductRecipeItem,
+    PurchaseReceipt,
+    PurchaseReceiptItem,
+    Supplier,
 )
 
 
@@ -762,6 +765,206 @@ def record_inventory_transaction(
         notes=notes,
         created_by=user,
     )
+
+
+def deactivate_supplier(supplier: Supplier) -> Supplier:
+    """Deactivate a supplier instead of deleting it so receipts stay intact."""
+    if supplier.is_active:
+        supplier.is_active = False
+        supplier.save(update_fields=["is_active", "updated_at"])
+    return supplier
+
+
+def _recalculate_ingredient_average_cost(ingredient: Ingredient) -> Decimal:
+    """Weighted average of all active purchase receipt lines for one ingredient."""
+    totals = PurchaseReceiptItem.objects.filter(
+        ingredient=ingredient,
+        receipt__cafe_id=ingredient.cafe_id,
+        receipt__status=PurchaseReceipt.Status.ACTIVE,
+    ).aggregate(
+        total_amount=Sum("line_total"),
+        total_quantity=Sum("quantity"),
+    )
+    total_quantity = totals["total_quantity"] or Decimal("0.000")
+    if total_quantity <= 0:
+        return Decimal("0.0000")
+    total_amount = totals["total_amount"] or Decimal("0.00")
+    return (total_amount / total_quantity).quantize(
+        Decimal("0.0001"), rounding=ROUND_HALF_UP
+    )
+
+
+@transaction.atomic
+def create_purchase_receipt(
+    *,
+    cafe: Cafe,
+    lines,
+    supplier_id=None,
+    purchased_at=None,
+    notes: str = "",
+    user=None,
+) -> PurchaseReceipt:
+    """Record a manual purchase receipt, increase stock and refresh average cost."""
+    supplier = None
+    if supplier_id is not None:
+        supplier = Supplier.objects.filter(pk=supplier_id, cafe=cafe).first()
+        if supplier is None:
+            raise ValidationError(
+                {"supplier_id": "این تأمین‌کننده متعلق به این کافه نیست."}
+            )
+        if not supplier.is_active:
+            raise ValidationError({"supplier_id": "این تأمین‌کننده غیرفعال است."})
+
+    if not lines:
+        raise ValidationError({"lines": "حداقل یک ردیف برای رسید خرید لازم است."})
+
+    parsed_lines = []
+    seen_ids = set()
+    for line in lines:
+        ingredient = line.get("ingredient")
+        if isinstance(ingredient, Ingredient):
+            ingredient_id = ingredient.pk
+        else:
+            ingredient_id = int(ingredient)
+        if ingredient_id in seen_ids:
+            raise ValidationError(
+                {"lines": "هر ماده اولیه فقط یک بار در رسید خرید قابل ثبت است."}
+            )
+        seen_ids.add(ingredient_id)
+        quantity = Decimal(line["quantity"])
+        line_total = _money(line["line_total"])
+        if quantity <= 0:
+            raise ValidationError({"quantity": "مقدار خرید باید بیشتر از صفر باشد."})
+        if line_total < 0:
+            raise ValidationError({"line_total": "مبلغ ردیف نمی‌تواند منفی باشد."})
+        parsed_lines.append((ingredient_id, quantity, line_total))
+
+    locked_ingredients = {
+        ingredient.pk: ingredient
+        for ingredient in Ingredient.objects.select_for_update()
+        .filter(cafe=cafe, pk__in=sorted(seen_ids))
+        .order_by("id")
+    }
+    if len(locked_ingredients) != len(seen_ids):
+        raise ValidationError({"lines": "برخی مواد اولیه متعلق به این کافه نیستند."})
+    for ingredient in locked_ingredients.values():
+        if not ingredient.is_active:
+            raise ValidationError({"lines": "ماده اولیه غیرفعال در رسید خرید مجاز نیست."})
+
+    receipt = PurchaseReceipt.objects.create(
+        cafe=cafe,
+        supplier=supplier,
+        receipt_number=f"TEMP-{uuid4().hex[:24]}",
+        purchased_at=purchased_at or timezone.localdate(),
+        notes=notes or "",
+        created_by=user,
+    )
+
+    total_amount = Decimal("0.00")
+    quantities: dict[int, Decimal] = {}
+    for ingredient_id, quantity, line_total in parsed_lines:
+        ingredient = locked_ingredients[ingredient_id]
+        unit_cost = (
+            line_total / quantity
+        ).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        PurchaseReceiptItem.objects.create(
+            receipt=receipt,
+            ingredient=ingredient,
+            ingredient_name=ingredient.name,
+            unit=ingredient.unit,
+            quantity=quantity,
+            unit_cost=unit_cost,
+            line_total=line_total,
+        )
+        quantities[ingredient_id] = quantity
+        total_amount += line_total
+
+    receipt.total_amount = _money(total_amount)
+    receipt.receipt_number = f"PR-{receipt.pk:07d}"
+    receipt.save(update_fields=["total_amount", "receipt_number", "updated_at"])
+
+    transactions = []
+    for ingredient_id in sorted(quantities):
+        ingredient = locked_ingredients[ingredient_id]
+        quantity = quantities[ingredient_id]
+        ingredient.current_stock += quantity
+        ingredient.average_cost = _recalculate_ingredient_average_cost(ingredient)
+        ingredient.save(
+            update_fields=["current_stock", "average_cost", "updated_at"]
+        )
+        transactions.append(
+            InventoryTransaction(
+                cafe=cafe,
+                ingredient=ingredient,
+                transaction_type=InventoryTransaction.TransactionType.PURCHASE,
+                quantity_delta=quantity,
+                balance_after=ingredient.current_stock,
+                purchase_receipt=receipt,
+                notes=f"رسید خرید {receipt.receipt_number}",
+                created_by=user,
+            )
+        )
+    InventoryTransaction.objects.bulk_create(transactions)
+    return receipt
+
+
+@transaction.atomic
+def void_purchase_receipt(
+    *, receipt: PurchaseReceipt, user, reason: str = ""
+) -> PurchaseReceipt:
+    """Void a purchase receipt with reversing stock movements and average-cost refresh."""
+    receipt = PurchaseReceipt.objects.select_for_update().get(pk=receipt.pk)
+    if receipt.status == PurchaseReceipt.Status.VOIDED:
+        raise ValidationError("این رسید خرید قبلاً ابطال شده است.")
+
+    items = list(
+        receipt.items.select_related("ingredient").order_by("ingredient_id")
+    )
+    ingredient_ids = sorted({item.ingredient_id for item in items})
+    locked_ingredients = {
+        ingredient.pk: ingredient
+        for ingredient in Ingredient.objects.select_for_update()
+        .filter(pk__in=ingredient_ids, cafe=receipt.cafe)
+        .order_by("id")
+    }
+
+    receipt.status = PurchaseReceipt.Status.VOIDED
+    receipt.voided_at = timezone.now()
+    receipt.voided_by = user
+    receipt.void_reason = reason or ""
+    receipt.save(
+        update_fields=[
+            "status",
+            "voided_at",
+            "voided_by",
+            "void_reason",
+            "updated_at",
+        ]
+    )
+
+    suffix = f" - {reason}" if reason else ""
+    transactions = []
+    for item in items:
+        ingredient = locked_ingredients[item.ingredient_id]
+        ingredient.current_stock -= item.quantity
+        ingredient.average_cost = _recalculate_ingredient_average_cost(ingredient)
+        ingredient.save(
+            update_fields=["current_stock", "average_cost", "updated_at"]
+        )
+        transactions.append(
+            InventoryTransaction(
+                cafe=receipt.cafe,
+                ingredient=ingredient,
+                transaction_type=InventoryTransaction.TransactionType.PURCHASE_RETURN,
+                quantity_delta=-item.quantity,
+                balance_after=ingredient.current_stock,
+                purchase_receipt=receipt,
+                notes=f"بازگشت رسید خرید {receipt.receipt_number}{suffix}",
+                created_by=user,
+            )
+        )
+    InventoryTransaction.objects.bulk_create(transactions)
+    return receipt
 
 
 def _invoice_item_recipe_totals(item: CafeInvoiceItem) -> dict[int, Decimal]:
@@ -2237,6 +2440,7 @@ def build_inventory_report(cafe, from_date, to_date):
                 "unit": ingredient.unit,
                 "current_stock": ingredient.current_stock,
                 "low_stock_threshold": ingredient.low_stock_threshold,
+                "average_cost": ingredient.average_cost,
                 "is_low_stock": ingredient.is_low_stock,
                 "is_active": ingredient.is_active,
                 "total_in": total_in,
