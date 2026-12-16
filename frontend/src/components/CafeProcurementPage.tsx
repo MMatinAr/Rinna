@@ -11,7 +11,7 @@ type CatalogRow = {
 type OrderRow = {
   id:number; order_number:string; distributor_name:string; status:string;
   subtotal:string|number; shipping_fee:string|number; total:string|number;
-  created_at:string; requested_delivery_date?:string|null; items:Array<{product_name:string;quantity:string|number;unit_price:string|number;line_total:string|number}>;
+  created_at:string; purchase_receipt?:number|null; received_at?:string|null; requested_delivery_date?:string|null; items:Array<{product_name:string;quantity:string|number;unit_price:string|number;line_total:string|number}>;
 };
 type CartLine = { product:CatalogRow; quantity:number };
 
@@ -69,6 +69,15 @@ export default function CafeProcurementPage({cafeSlug,onToast}:{cafeSlug:string;
     const min=Number(row.product.minimum_order_quantity)||1;
     setCart(current=>current.map(line=>line.product.id===id?{...line,quantity:Math.max(min,Math.min(Number(row.product.available_quantity)||0,value||min))}:line));
   };
+  const receiveOrder=async(order:OrderRow)=>{
+    try{
+      const response=await cafeApiFetch(endpoint+"/orders/"+order.id+"/receive/",{method:"POST"});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(data.mapping||data.unit||data.status||data.detail||"ثبت ورود کالا به انبار ناموفق بود.");
+      onToast("کالاها وارد انبار شدند و رسید خرید و سند مالی ثبت شد.");
+      await loadOrders();
+    }catch(e){onToast(e instanceof Error?e.message:"ثبت دریافت کالا ناموفق بود.");}
+  };
   const submit=async()=>{
     if(!cart.length||!cartDistributor)return;
     setSubmitting(true);
@@ -106,7 +115,7 @@ export default function CafeProcurementPage({cafeSlug,onToast}:{cafeSlug:string;
       {ordersLoading?<p className="cp-muted">در حال دریافت سفارش‌ها…</p>:orders.length===0?<p className="cp-muted">هنوز سفارش خریدی ثبت نکرده‌ای.</p>:<div className="cp-order-list">{orders.map(order=><article className="cp-order" key={order.id}>
         <div className="cp-order-main"><b>{order.order_number}</b><span>{order.distributor_name}</span><small>{new Date(order.created_at).toLocaleDateString("fa-IR")}</small></div>
         <div className="cp-order-items">{order.items.map((item,i)=><span key={i}>{item.product_name} × {Number(item.quantity).toLocaleString("fa-IR")}</span>)}</div>
-        <div className="cp-order-total"><b>{money(Number(order.total))}</b><span className={"cp-status "+order.status}>{statusLabels[order.status]||order.status}</span></div>
+        <div className="cp-order-total"><b>{money(Number(order.total))}</b><span className={"cp-status "+order.status}>{statusLabels[order.status]||order.status}</span>{order.status==="delivered"&&!order.purchase_receipt&&<button className="cp-receive" onClick={()=>void receiveOrder(order)}>تأیید دریافت و ورود به انبار</button>}{order.purchase_receipt&&<small className="cp-received">رسید انبار #{order.purchase_receipt}</small>}</div>
       </article>)}</div>}
     </section>
     {showCart&&<div className="cp-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setShowCart(false);}}><aside className="cp-drawer">
