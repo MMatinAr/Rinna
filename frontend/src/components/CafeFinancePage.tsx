@@ -25,7 +25,7 @@ export default function CafeFinancePage({cafeSlug,brandColor,dark,onToast}:{cafe
  const load=useCallback(async()=>{
   setLoading(true);setError("");
   try{
-   const [sr,tr,er,pr]=await Promise.all([
+   const [sr,tr,er,pr,br]=await Promise.all([
     cafeApiFetch(base+"/summary/"+query),cafeApiFetch(base+"/trial-balance/"+query),
     cafeApiGetAll<Entry>(base+"/journal-entries/"+query),
     cafeApiGetAll<Settlement>(base+"/settlements/"),
