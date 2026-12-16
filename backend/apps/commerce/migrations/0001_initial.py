@@ -23,7 +23,7 @@ class Migration(migrations.Migration):
                 ("barcode", models.CharField(blank=True, db_index=True, max_length=80)),
                 ("kind", models.CharField(choices=[("ingredient", "ماده اولیه"), ("packaged", "کالای بسته‌بندی"), ("equipment", "تجهیزات"), ("other", "سایر")], default="other", max_length=20)),
                 ("category", models.CharField(blank=True, max_length=100)),
-                ("base_unit", models.CharField(default="piece", max_length=24)),
+                ("base_unit", models.CharField(choices=[("gram", "گرم"), ("milliliter", "میلی‌لیتر"), ("piece", "عدد")], default="piece", max_length=24)),
                 ("description", models.TextField(blank=True)),
                 ("image", models.URLField(blank=True, max_length=500)),
                 ("is_active", models.BooleanField(default=True)),
