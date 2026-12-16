@@ -155,6 +155,28 @@ def reverse_source_entry(*, cafe, source_type, source_id, user, reason):
     return reversal
 
 
+def party_balances(cafe):
+    rows = JournalLine.objects.filter(
+        entry__cafe=cafe, entry__status=JournalEntry.Status.POSTED,
+        account__code__in=["2000", "1200"],
+    ).values("account__code", "party_type", "party_id", "party_label").annotate(
+        debit_total=Sum("debit"), credit_total=Sum("credit")
+    )
+    result = []
+    for row in rows:
+        debit = row["debit_total"] or Decimal("0")
+        credit = row["credit_total"] or Decimal("0")
+        balance = credit - debit if row["account__code"] == "2000" else debit - credit
+        if balance:
+            result.append({
+                "account_code": row["account__code"], "party_type": row["party_type"],
+                "party_id": row["party_id"], "party_label": row["party_label"],
+                "balance": balance,
+                "direction": "payable" if row["account__code"] == "2000" else "receivable",
+            })
+    return result
+
+
 @transaction.atomic
 def create_settlement(*, cafe, user, direction, party_type, party_id, party_label, amount, payment_method, reference="", note="", idempotency_key=""):
     amount = Decimal(str(amount)).quantize(Decimal("0.01"))
@@ -168,6 +190,19 @@ def create_settlement(*, cafe, user, direction, party_type, party_id, party_labe
         existing = FinanceSettlement.objects.filter(cafe=cafe, idempotency_key=idempotency_key).select_related("journal_entry").first()
         if existing:
             return existing
+    account_code = "2000" if direction == FinanceSettlement.Direction.PAYABLE else "1200"
+    party_query = JournalLine.objects.filter(
+        entry__cafe=cafe, entry__status=JournalEntry.Status.POSTED,
+        account__code=account_code, party_type=party_type,
+    )
+    if party_id is not None:
+        party_query = party_query.filter(party_id=party_id)
+    else:
+        party_query = party_query.filter(party_id__isnull=True, party_label=party_label)
+    totals = party_query.aggregate(debit=Sum("debit"), credit=Sum("credit"))
+    outstanding = (totals["credit"] or Decimal("0")) - (totals["debit"] or Decimal("0")) if account_code == "2000" else (totals["debit"] or Decimal("0")) - (totals["credit"] or Decimal("0"))
+    if outstanding < amount:
+        raise ValidationError({"amount": f"مبلغ تسویه از مانده طرف حساب بیشتر است. مانده فعلی: {outstanding}."})
     settlement = FinanceSettlement.objects.create(
         cafe=cafe, direction=direction, party_type=party_type, party_id=party_id,
         party_label=party_label, amount=amount, payment_method=payment_method,
