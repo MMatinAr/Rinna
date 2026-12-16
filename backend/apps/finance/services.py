@@ -2,8 +2,9 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Sum
+from django.db.models import Sum
 from django.utils import timezone
-from apps.cafes.models import CafeInvoice, Expense, PurchaseReceipt
+from apps.cafes.models import Cafe, CafeInvoice, Expense, PurchaseReceipt
 from .models import FinanceSettlement, JournalEntry, JournalLine, LedgerAccount
 
 
@@ -34,6 +35,7 @@ def _entry_number(cafe):
 
 
 def _post_entry(*, cafe, source_type, source_id, memo, lines, user=None, entry_date=None, reversal_of=None):
+    Cafe.objects.select_for_update().get(pk=cafe.pk)
     if source_type != "manual":
         existing = JournalEntry.objects.filter(cafe=cafe, source_type=source_type, source_id=str(source_id)).first()
         if existing:
@@ -75,9 +77,10 @@ def post_invoice_payment(invoice: CafeInvoice):
     payment_account = "1000" if invoice.payment_method == CafeInvoice.PaymentMethod.CASH else "1010"
     lines = [
         {"account": payment_account, "debit": invoice.total_price, "description": "دریافت وجه فاکتور"},
-        {"account": "4090", "debit": invoice.discount_total, "description": "تخفیف فروش"},
         {"account": "4000", "credit": invoice.subtotal, "description": "درآمد فروش"},
     ]
+    if invoice.discount_total:
+        lines.append({"account": "4090", "debit": invoice.discount_total, "description": "تخفیف فروش"})
     if invoice.tax_total:
         lines.append({"account": "2100", "credit": invoice.tax_total, "description": "مالیات فروش"})
     return _post_entry(cafe=invoice.cafe, source_type="invoice", source_id=invoice.pk, memo=f"ثبت فروش فاکتور {invoice.invoice_number}", lines=lines, user=invoice.created_by, entry_date=invoice.paid_at.date() if invoice.paid_at else None)
