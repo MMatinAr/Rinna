@@ -4,6 +4,7 @@ from rest_framework import permissions, status, viewsets
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from apps.cafes.models import CafeEmployee
+from apps.roasteries.api_errors import run_service
 from .models import FinanceSettlement, JournalEntry, JournalLine
 from .serializers import FinanceSettlementCreateSerializer, FinanceSettlementSerializer, JournalEntrySerializer
 from .services import create_settlement, finance_summary, party_balances, trial_balance
@@ -69,7 +70,7 @@ class FinanceSettlementViewSet(CafeFinanceAccessMixin, viewsets.ReadOnlyModelVie
             raise PermissionDenied("مجوز ثبت تسویه را ندارید.")
         serializer = FinanceSettlementCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        settlement = create_settlement(
+        settlement = run_service(create_settlement,
             cafe=self.cafe, user=request.user, **serializer.validated_data,
             idempotency_key=request.headers.get("Idempotency-Key", "")[:100],
         )
