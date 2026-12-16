@@ -67,4 +67,4 @@ class CafeFinanceLedgerTests(TestCase):
     def test_system_accounts_are_created_once(self):
         ensure_accounts(self.cafe)
         self.assertEqual(JournalEntry.objects.filter(cafe=self.cafe).count(),0)
-        self.assertEqual(self.cafe.ledger_accounts.count(),11)
+        self.assertEqual(self.cafe.ledger_accounts.count(),12)
