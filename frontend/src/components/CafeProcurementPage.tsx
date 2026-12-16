@@ -54,11 +54,12 @@ export default function CafeProcurementPage({cafeSlug,onToast}:{cafeSlug:string;
   useEffect(()=>{const controller=new AbortController();const timer=window.setTimeout(()=>void loadCatalog(controller.signal),180);return()=>{window.clearTimeout(timer);controller.abort();};},[cafeSlug,query]);
   useEffect(()=>{void loadOrders();},[cafeSlug]);
 
-  const distributors=useMemo(()=>Array.from(new Map(catalog.map(row=>[row.distributor_id,{id:row.distributor_id,name:row.distributor_name,city:row.city}])).values(),[catalog]);
+  const distributors=useMemo(()=>Array.from(new Map(catalog.map(row=>[row.distributor_id,{id:row.distributor_id,name:row.distributor_name,city:row.city}])).values());
   const filtered=catalog.filter(row=>supplier==="all"||String(row.distributor_id)===supplier);
   const cartDistributor=cart[0]?.product.distributor_id;
   const subtotal=cart.reduce((sum,line)=>sum+Number(line.product.price)*line.quantity,0);
   const add=(product:CatalogRow)=>{
+    if(Number(product.available_quantity)<Number(product.minimum_order_quantity)){onToast("موجودی کمتر از حداقل مقدار سفارش این کالا است.");return;}
     if(cartDistributor&&cartDistributor!==product.distributor_id){onToast("برای هر سفارش باید محصولات یک شرکت پخش را جداگانه ثبت کنید.");return;}
     setCart(current=>{const found=current.find(line=>line.product.id===product.id);if(found)return current.map(line=>line.product.id===product.id?{...line,quantity:line.quantity+1}:line);return [...current,{product,quantity:Math.max(1,Number(product.minimum_order_quantity)||1)}];});
     setShowCart(true);
@@ -97,7 +98,7 @@ export default function CafeProcurementPage({cafeSlug,onToast}:{cafeSlug:string;
         <h3>{row.name}</h3><p className="cp-supplier">{row.distributor_name}{row.city?" · "+row.city:""}</p>
         <div className="cp-package">{row.package_label||row.unit||"واحد ثبت‌نشده"} <span>کد {row.sku}</span></div>
         <div className="cp-product-bottom"><div><b>{money(Number(row.price))}</b><small>حداقل سفارش {Number(row.minimum_order_quantity)} {row.unit}</small></div>
-          <button disabled={Number(row.available_quantity)<=0} onClick={()=>add(row)} aria-label={"افزودن "+row.name}><Plus size={18}/></button>
+          <button disabled={Number(row.available_quantity)<Number(row.minimum_order_quantity)} onClick={()=>add(row)} aria-label={"افزودن "+row.name}><Plus size={18}/></button>
         </div>
       </article>)}</section>}
     <section className="cp-orders">
