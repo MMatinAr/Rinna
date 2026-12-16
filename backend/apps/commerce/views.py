@@ -1,3 +1,4 @@
+from decimal import InvalidOperation
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, status, viewsets
@@ -111,7 +112,7 @@ class DistributorProductViewSet(DistributorAccessMixin, viewsets.ModelViewSet):
             if not note:
                 return Response({"note": "علت اصلاح موجودی الزامی است."}, status=status.HTTP_400_BAD_REQUEST)
             updated = adjust_distributor_stock(product=product, delta=delta, user=request.user, note=note)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, InvalidOperation):
             return Response({"delta": "مقدار اصلاح معتبر نیست."}, status=status.HTTP_400_BAD_REQUEST)
         from .serializers import DistributorProductSerializer
         return Response(DistributorProductSerializer(updated).data)
