@@ -138,6 +138,9 @@ class RoasteryProductVariantSerializer(serializers.ModelSerializer):
             )
         attrs["quantity"] = quantity
         attrs["unit"] = unit
+        catalog_item = attrs.get("catalog_item", getattr(self.instance, "catalog_item", None))
+        if catalog_item is not None and catalog_item.base_unit != unit:
+            raise serializers.ValidationError({"catalog_item": "واحد کاتالوگ باید با واحد پایه بسته رستری یکسان باشد."})
         return attrs
 
 
