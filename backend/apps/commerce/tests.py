@@ -25,6 +25,8 @@ class DistributorProcurementTests(TestCase):
         line = order.items.get()
         self.assertEqual(order.status, DistributorOrder.Status.PENDING)
         self.assertEqual(self.product.reserved_quantity, Decimal("3"))
+        self.assertEqual(self.product.movements.filter(movement_type="reservation").count(), 1)
+        self.assertEqual(order.events.count(), 1)
         self.assertEqual(line.unit_price, Decimal("50000"))
         self.assertEqual(order.total, Decimal("150000.00"))
 
@@ -33,6 +35,7 @@ class DistributorProcurementTests(TestCase):
         transition_distributor_order(order=order, new_status=DistributorOrder.Status.CANCELLED, user=self.owner)
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, Decimal("0"))
+        self.assertEqual(self.product.movements.filter(movement_type="release").count(), 1)
 
     def test_shipment_deducts_stock_once(self):
         order = create_distributor_order(cafe=self.cafe, user=self.cafe_user, distributor=self.distributor, items=[{"product_id": self.product.pk, "quantity": Decimal("3")}])
@@ -40,6 +43,8 @@ class DistributorProcurementTests(TestCase):
             order = transition_distributor_order(order=order, new_status=state, user=self.owner)
         self.product.refresh_from_db()
         self.assertEqual(self.product.stock_quantity, Decimal("17"))
+        self.assertEqual(self.product.movements.filter(movement_type="shipment").count(), 1)
+        self.assertEqual(order.events.count(), 4)
         self.assertEqual(self.product.reserved_quantity, Decimal("0"))
 
     def test_invalid_transition_is_rejected(self):
