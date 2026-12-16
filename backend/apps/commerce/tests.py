@@ -2,9 +2,9 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
-from apps.cafes.models import Cafe, CafeEmployee
+from apps.cafes.models import Cafe, CafeEmployee, Ingredient
 from .models import CatalogItem, Distributor, DistributorEmployee, DistributorOrder, DistributorProduct
-from .services import create_distributor_order, transition_distributor_order
+from .services import create_distributor_order, receive_distributor_order, transition_distributor_order
 
 
 class DistributorProcurementTests(TestCase):
@@ -58,6 +58,26 @@ class DistributorProcurementTests(TestCase):
         self.assertEqual(self.product.movements.filter(movement_type="shipment").count(), 1)
         self.assertEqual(order.events.count(), 4)
         self.assertEqual(self.product.reserved_quantity, Decimal("0"))
+
+    def test_delivered_order_receipt_updates_cafe_inventory_and_finance(self):
+        Ingredient.objects.create(
+            cafe=self.cafe, name="شیر", catalog_item=self.item,
+            unit="liter", current_stock=Decimal("0"), low_stock_threshold=Decimal("1"),
+        )
+        order = create_distributor_order(
+            cafe=self.cafe, user=self.cafe_user, distributor=self.distributor,
+            items=[{"product_id": self.product.pk, "quantity": Decimal("3")}],
+        )
+        for state in [DistributorOrder.Status.ACCEPTED, DistributorOrder.Status.PROCESSING,
+                      DistributorOrder.Status.SHIPPED, DistributorOrder.Status.DELIVERED]:
+            order = transition_distributor_order(order=order, new_status=state, user=self.owner)
+        received = receive_distributor_order(order=order, user=self.cafe_user)
+        received.refresh_from_db()
+        ingredient = Ingredient.objects.get(cafe=self.cafe, catalog_item=self.item)
+        self.assertIsNotNone(received.purchase_receipt_id)
+        self.assertEqual(ingredient.current_stock, Decimal("3.000"))
+        self.assertEqual(received.purchase_receipt.total_amount, Decimal("150000.00"))
+        self.assertEqual(receive_distributor_order(order=received, user=self.cafe_user).purchase_receipt_id, received.purchase_receipt_id)
 
     def test_invalid_transition_is_rejected(self):
         order = create_distributor_order(cafe=self.cafe, user=self.cafe_user, distributor=self.distributor, items=[{"product_id": self.product.pk, "quantity": Decimal("3")}])
