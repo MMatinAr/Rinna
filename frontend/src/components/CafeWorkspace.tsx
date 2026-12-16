@@ -6,7 +6,7 @@ import {
   LayoutGrid, LogOut, Menu as MenuIcon, Moon, MoreHorizontal, Package,
   Palette, Plus, Search, Settings, ShoppingBag, SlidersHorizontal, Sparkles, Sun,
   Trash2, TrendingDown, TrendingUp, Users, Utensils, X, QrCode, ScanLine, Camera,
-  Wallet, ShieldCheck, CircleAlert, Pencil, Minus, CheckCircle2, Upload, Receipt
+  Wallet, ShieldCheck, CircleAlert, Pencil, Minus, CheckCircle2, Upload, Receipt, Truck
 } from "lucide-react";
 import {
   cafeAddonLibrary, cafeCategories, cafeStarterCatalog,
