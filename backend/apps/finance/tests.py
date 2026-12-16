@@ -1,5 +1,6 @@
 from decimal import Decimal
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.db.models import Sum
 from django.utils import timezone
@@ -68,7 +69,7 @@ class CafeFinanceLedgerTests(TestCase):
             idempotency_key="settlement-test-1",
         )
         self.assertEqual(settlement.pk, replay.pk)
-        with self.assertRaises(Exception):
+        with self.assertRaises(ValidationError):
             create_settlement(
                 cafe=self.cafe, user=self.user, direction=FinanceSettlement.Direction.PAYABLE,
                 party_type=JournalLine.PartyType.SUPPLIER, party_id=supplier.pk, party_label=supplier.name,
