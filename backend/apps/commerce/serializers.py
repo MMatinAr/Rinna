@@ -64,7 +64,7 @@ class DistributorOrderSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = DistributorOrder
-        fields = ["id", "order_number", "cafe", "cafe_name", "distributor", "distributor_name", "status", "payment_status", "subtotal", "shipping_fee", "total", "requested_delivery_date", "delivery_address", "notes", "items", "events", "accepted_at", "shipped_at", "delivered_at", "cancelled_at", "created_at"]
+        fields = ["id", "order_number", "cafe", "cafe_name", "distributor", "distributor_name", "status", "payment_status", "subtotal", "shipping_fee", "total", "purchase_receipt", "received_at", "requested_delivery_date", "delivery_address", "notes", "items", "events", "accepted_at", "shipped_at", "delivered_at", "cancelled_at", "created_at"]
         read_only_fields = fields
 
 
