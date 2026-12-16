@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import CatalogItem, Distributor, DistributorEmployee, DistributorOrder, DistributorOrderItem, DistributorProduct, DistributorPriceHistory
+from .models import CatalogItem, Distributor, DistributorEmployee, DistributorOrder, DistributorOrderEvent, DistributorOrderItem, DistributorProduct, DistributorPriceHistory
 
 
 class CatalogItemSerializer(serializers.ModelSerializer):
@@ -47,14 +47,24 @@ class DistributorOrderItemSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class DistributorOrderEventSerializer(serializers.ModelSerializer):
+    actor_name = serializers.CharField(source="actor.get_full_name", read_only=True)
+
+    class Meta:
+        model = DistributorOrderEvent
+        fields = ["id", "from_status", "to_status", "actor_name", "note", "created_at"]
+        read_only_fields = fields
+
+
 class DistributorOrderSerializer(serializers.ModelSerializer):
     items = DistributorOrderItemSerializer(many=True, read_only=True)
+    events = DistributorOrderEventSerializer(many=True, read_only=True)
     cafe_name = serializers.CharField(source="cafe.name", read_only=True)
     distributor_name = serializers.CharField(source="distributor.name", read_only=True)
 
     class Meta:
         model = DistributorOrder
-        fields = ["id", "order_number", "cafe", "cafe_name", "distributor", "distributor_name", "status", "payment_status", "subtotal", "shipping_fee", "total", "requested_delivery_date", "delivery_address", "notes", "items", "accepted_at", "shipped_at", "delivered_at", "cancelled_at", "created_at"]
+        fields = ["id", "order_number", "cafe", "cafe_name", "distributor", "distributor_name", "status", "payment_status", "subtotal", "shipping_fee", "total", "requested_delivery_date", "delivery_address", "notes", "items", "events", "accepted_at", "shipped_at", "delivered_at", "cancelled_at", "created_at"]
         read_only_fields = fields
 
 
