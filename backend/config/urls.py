@@ -14,6 +14,7 @@ urlpatterns = [
     path("roastery/", include("apps.roasteries.urls")),
     path("cafe/", include("apps.cafes.urls")),
     path("cafe/", include("apps.commerce.cafe_urls")),
+    path("cafe/", include("apps.finance.urls")),
     path("commerce/", include("apps.commerce.urls")),
     path("market/", include("apps.roasteries.public_urls")),
     path("market/", include("apps.roasteries.buyer_urls")),
