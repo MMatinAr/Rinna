@@ -112,7 +112,7 @@ class DistributorProduct(models.Model):
         ordering = ["catalog_item__name"]
         constraints = [
             models.UniqueConstraint(fields=["distributor", "sku"], name="uq_distributor_product_sku"),
-            models.CheckConstraint(condition=Q(price__gte=0) & Q(stock_quantity__gte=0) & Q(reserved_quantity__gte=0) & Q(low_stock_threshold__gte=0) & Q(minimum_order_quantity__gt=0), name="chk_distributor_product_amounts"),
+            models.CheckConstraint(condition=Q(base_quantity__gt=0) & Q(price__gte=0) & Q(stock_quantity__gte=0) & Q(reserved_quantity__gte=0) & Q(low_stock_threshold__gte=0) & Q(minimum_order_quantity__gt=0), name="chk_distributor_product_amounts"),
             models.CheckConstraint(condition=Q(reserved_quantity__lte=F("stock_quantity")), name="chk_distributor_reserved_le_stock"),
         ]
 

@@ -16,7 +16,7 @@ class DistributorProcurementTests(TestCase):
         CafeEmployee.objects.create(cafe=self.cafe, user=self.cafe_user, role=CafeEmployee.Role.MANAGER)
         self.distributor = Distributor.objects.create(owner=self.owner, name="پخش تست", slug="test-distributor", status=Distributor.Status.ACTIVE)
         DistributorEmployee.objects.create(distributor=self.distributor, user=self.owner, role=DistributorEmployee.Role.OWNER)
-        self.item = CatalogItem.objects.create(name="شیر", base_unit="liter", kind=CatalogItem.Kind.INGREDIENT)
+        self.item = CatalogItem.objects.create(name="شیر", base_unit="milliliter", kind=CatalogItem.Kind.INGREDIENT)
         self.product = DistributorProduct.objects.create(distributor=self.distributor, catalog_item=self.item, sku="MILK-1", price=Decimal("50000"), stock_quantity=Decimal("20"), minimum_order_quantity=Decimal("1"))
 
     def test_create_order_reserves_stock_and_snapshots_price(self):
@@ -62,7 +62,7 @@ class DistributorProcurementTests(TestCase):
     def test_delivered_order_receipt_updates_cafe_inventory_and_finance(self):
         Ingredient.objects.create(
             cafe=self.cafe, name="شیر", catalog_item=self.item,
-            unit="piece", current_stock=Decimal("0"), low_stock_threshold=Decimal("1"),
+            unit="milliliter", current_stock=Decimal("0"), low_stock_threshold=Decimal("1"),
         )
         order = create_distributor_order(
             cafe=self.cafe, user=self.cafe_user, distributor=self.distributor,
@@ -78,6 +78,23 @@ class DistributorProcurementTests(TestCase):
         self.assertEqual(ingredient.current_stock, Decimal("3.000"))
         self.assertEqual(received.purchase_receipt.total_amount, Decimal("150000.00"))
         self.assertEqual(receive_distributor_order(order=received, user=self.cafe_user).purchase_receipt_id, received.purchase_receipt_id)
+
+    def test_delivered_order_rejects_mismatched_ingredient_unit(self):
+        Ingredient.objects.create(
+            cafe=self.cafe, name="شیر", catalog_item=self.item,
+            unit="gram", current_stock=Decimal("0"), low_stock_threshold=Decimal("1"),
+        )
+        order = create_distributor_order(
+            cafe=self.cafe, user=self.cafe_user, distributor=self.distributor,
+            items=[{"product_id": self.product.pk, "quantity": Decimal("3")}],
+        )
+        for state in [DistributorOrder.Status.ACCEPTED, DistributorOrder.Status.PROCESSING,
+                      DistributorOrder.Status.SHIPPED, DistributorOrder.Status.DELIVERED]:
+            order = transition_distributor_order(order=order, new_status=state, user=self.owner)
+        with self.assertRaises(ValidationError) as raised:
+            receive_distributor_order(order=order, user=self.cafe_user)
+        self.assertIn("unit", raised.exception.message_dict)
+        self.assertIsNone(DistributorOrder.objects.get(pk=order.pk).purchase_receipt_id)
 
     def test_invalid_transition_is_rejected(self):
         order = create_distributor_order(cafe=self.cafe, user=self.cafe_user, distributor=self.distributor, items=[{"product_id": self.product.pk, "quantity": Decimal("3")}])
