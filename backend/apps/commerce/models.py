@@ -1,5 +1,4 @@
 from decimal import Decimal
-from uuid import uuid4
 from django.conf import settings
 from django.db import models
 from django.db.models import F, Q
@@ -148,6 +147,7 @@ class DistributorOrder(models.Model):
     cafe = models.ForeignKey("cafes.Cafe", on_delete=models.PROTECT, related_name="distributor_orders")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="created_distributor_orders")
     order_number = models.CharField(max_length=40)
+    idempotency_key = models.CharField(max_length=100, blank=True)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     payment_status = models.CharField(max_length=20, choices=PaymentStatus.choices, default=PaymentStatus.UNPAID)
     subtotal = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
@@ -167,6 +167,7 @@ class DistributorOrder(models.Model):
         ordering = ["-created_at"]
         constraints = [
             models.UniqueConstraint(fields=["distributor", "order_number"], name="uq_distributor_order_number"),
+            models.UniqueConstraint(fields=["cafe", "idempotency_key"], condition=~Q(idempotency_key=""), name="uq_cafe_distributor_order_idempotency"),
             models.CheckConstraint(condition=Q(subtotal__gte=0) & Q(shipping_fee__gte=0) & Q(total__gte=0), name="chk_distributor_order_totals"),
         ]
 
