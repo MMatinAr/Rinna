@@ -1024,6 +1024,7 @@ class IngredientSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "name",
+            "catalog_item",
             "unit",
             "current_stock",
             "low_stock_threshold",
