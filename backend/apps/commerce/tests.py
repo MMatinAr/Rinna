@@ -1,0 +1,48 @@
+from decimal import Decimal
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.test import TestCase
+from apps.cafes.models import Cafe, CafeEmployee
+from .models import CatalogItem, Distributor, DistributorEmployee, DistributorOrder, DistributorProduct
+from .services import create_distributor_order, transition_distributor_order
+
+
+class DistributorProcurementTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.owner = User.objects.create_user(username="dist-owner", password="StrongPass123!")
+        self.cafe_user = User.objects.create_user(username="cafe-owner", password="StrongPass123!")
+        self.cafe = Cafe.objects.create(name="کافه تست", slug="test-cafe", mobile_phone="09120000000")
+        CafeEmployee.objects.create(cafe=self.cafe, user=self.cafe_user, role=CafeEmployee.Role.MANAGER)
+        self.distributor = Distributor.objects.create(owner=self.owner, name="پخش تست", slug="test-distributor", status=Distributor.Status.ACTIVE)
+        DistributorEmployee.objects.create(distributor=self.distributor, user=self.owner, role=DistributorEmployee.Role.OWNER)
+        self.item = CatalogItem.objects.create(name="شیر", base_unit="liter", kind=CatalogItem.Kind.INGREDIENT)
+        self.product = DistributorProduct.objects.create(distributor=self.distributor, catalog_item=self.item, sku="MILK-1", price=Decimal("50000"), stock_quantity=Decimal("20"), minimum_order_quantity=Decimal("1"))
+
+    def test_create_order_reserves_stock_and_snapshots_price(self):
+        order = create_distributor_order(cafe=self.cafe, user=self.cafe_user, distributor=self.distributor, items=[{"product_id": self.product.pk, "quantity": Decimal("3")}])
+        self.product.refresh_from_db()
+        line = order.items.get()
+        self.assertEqual(order.status, DistributorOrder.Status.PENDING)
+        self.assertEqual(self.product.reserved_quantity, Decimal("3"))
+        self.assertEqual(line.unit_price, Decimal("50000"))
+        self.assertEqual(order.total, Decimal("150000.00"))
+
+    def test_cancel_releases_reserved_stock(self):
+        order = create_distributor_order(cafe=self.cafe, user=self.cafe_user, distributor=self.distributor, items=[{"product_id": self.product.pk, "quantity": Decimal("3")}])
+        transition_distributor_order(order=order, new_status=DistributorOrder.Status.CANCELLED, user=self.owner)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, Decimal("0"))
+
+    def test_shipment_deducts_stock_once(self):
+        order = create_distributor_order(cafe=self.cafe, user=self.cafe_user, distributor=self.distributor, items=[{"product_id": self.product.pk, "quantity": Decimal("3")}])
+        for state in [DistributorOrder.Status.ACCEPTED, DistributorOrder.Status.PROCESSING, DistributorOrder.Status.SHIPPED]:
+            order = transition_distributor_order(order=order, new_status=state, user=self.owner)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock_quantity, Decimal("17"))
+        self.assertEqual(self.product.reserved_quantity, Decimal("0"))
+
+    def test_invalid_transition_is_rejected(self):
+        order = create_distributor_order(cafe=self.cafe, user=self.cafe_user, distributor=self.distributor, items=[{"product_id": self.product.pk, "quantity": Decimal("3")}])
+        with self.assertRaises(ValidationError):
+            transition_distributor_order(order=order, new_status=DistributorOrder.Status.DELIVERED, user=self.owner)
