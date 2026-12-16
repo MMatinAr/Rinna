@@ -72,7 +72,7 @@ def _post_entry(*, cafe, source_type, source_id, memo, lines, user=None, entry_d
 
 @transaction.atomic
 def post_invoice_payment(invoice: CafeInvoice):
-    if invoice.status != CafeInvoice.Status.PAID:
+    if invoice.status != CafeInvoice.Status.PAID or invoice.total_price <= 0:
         return None
     payment_account = "1000" if invoice.payment_method == CafeInvoice.PaymentMethod.CASH else "1010"
     lines = [
