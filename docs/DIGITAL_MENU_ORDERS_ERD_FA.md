@@ -24,6 +24,11 @@ erDiagram
   PRODUCT_CATEGORY ||--o{ CAFE_PRODUCT : contains
   CAFE_PRODUCT ||--o{ CAFE_PRODUCT_ADDON : offers
   ADDON ||--o{ CAFE_PRODUCT_ADDON : linked
+  CAFE ||--o{ COMPANION_GROUP : owns
+  COMPANION_GROUP ||--o{ COMPANION_GROUP_OPTION : has
+  ADDON ||--o{ COMPANION_GROUP_OPTION : option
+  CAFE_PRODUCT ||--o{ CAFE_PRODUCT_COMPANION_GROUP : linked
+  COMPANION_GROUP ||--o{ CAFE_PRODUCT_COMPANION_GROUP : applies
   CAFE_TABLE ||--o{ CAFE_CART : has
   CAFE_CART ||--o{ CAFE_CART_ITEM : contains
   CAFE_PRODUCT ||--o{ CAFE_CART_ITEM : selected
@@ -33,6 +38,31 @@ erDiagram
   CAFE_PRODUCT ||--o{ CAFE_ORDER_ITEM : source
   CAFE_ORDER_ITEM ||--o{ CAFE_ORDER_ITEM_ADDON : snapshots
   ADDON ||--o{ CAFE_ORDER_ITEM_ADDON : source
+  CAFE ||--o{ CAFE_INVOICE : issues
+  CAFE_INVOICE ||--o{ CAFE_INVOICE_ITEM : contains
+  CAFE_INVOICE_ITEM ||--o{ CAFE_INVOICE_ITEM_ADDON : snapshots
+  CAFE_INVOICE_ITEM ||--o{ CAFE_INVOICE_ITEM_INGREDIENT : consumes
+  CAFE_INVOICE ||--o{ CAFE_INVOICE_REFUND : refunds
+  CAFE_INVOICE_REFUND ||--o{ CAFE_INVOICE_REFUND_ITEM : lines
+  CAFE ||--o{ CAFE_SHIFT : shifts
+  CAFE_SHIFT ||--o{ CAFE_INVOICE : sells
+  CAFE_SHIFT ||--o{ CAFE_INVOICE_REFUND : refunds
+  CAFE ||--o{ EXPENSE_CATEGORY : groups
+  EXPENSE_CATEGORY ||--o{ EXPENSE : contains
+  CAFE ||--o{ INGREDIENT : tracks
+  INGREDIENT ||--o{ PRODUCT_RECIPE_ITEM : used_in
+  CAFE_PRODUCT ||--o{ PRODUCT_RECIPE_ITEM : recipe
+  ADDON ||--o{ ADDON_RECIPE_ITEM : recipe
+  INGREDIENT ||--o{ ADDON_RECIPE_ITEM : used_in
+  INGREDIENT ||--o{ INVENTORY_TRANSACTION : ledger
+  CAFE_ORDER ||--o{ INVENTORY_TRANSACTION : deduct_return
+  CAFE_INVOICE ||--o{ INVENTORY_TRANSACTION : deduct_return
+  CAFE ||--o{ SUPPLIER : buys_from
+  SUPPLIER ||--o{ PURCHASE_RECEIPT : supplies
+  PURCHASE_RECEIPT ||--o{ PURCHASE_RECEIPT_ITEM : lines
+  INGREDIENT ||--o{ PURCHASE_RECEIPT_ITEM : bought
+  PURCHASE_RECEIPT ||--o{ INVENTORY_TRANSACTION : receives
+  CAFE ||--o{ CAFE_IDEMPOTENCY_RECORD : remembers
 ~~~
 
 ### DigitalMenuSettings (جدید)
@@ -59,8 +89,18 @@ erDiagram
 - CafeProduct: نام، توضیح، تصویر، قیمت و وضعیت انتشار محصول.
 - ProductCategory: دسته‌بندی و ترتیب نمایش.
 - Addon و CafeProductAddon: افزودنی‌های مجاز هر محصول.
+- CompanionGroup، CompanionGroupOption و CafeProductCompanionGroup: گروه همراه‌غذا با `min_select`/`max_select`، گزینه‌های آن از افزودنی‌های همان کافه و اتصال گروه به محصول.
 - CafeCart و اقلام آن: سبد مهمان در جریان QR میز.
 - CafeOrder، CafeOrderItem و CafeOrderItemAddon: سفارش و snapshot نام/قیمت/افزودنی‌ها.
+- CafeInvoice، CafeInvoiceItem و CafeInvoiceItemAddon: فاکتور POS (دستی یا سفارش مهمان) با snapshot ردیف‌ها و افزودنی‌ها؛ `discount_type`/`discount_value`/`discount_total`/`tax_total`/`total_price` و اتصال اختیاری به `shift`. قفل‌گذاری تراکنش‌های مالی به ترتیب سفارش←فاکتور←شیفت است.
+- CafeInvoiceItemIngredient: snapshot مصرف مواد اولیه هر ردیف در زمان کسر موجودی.
+- CafeInvoiceRefund و CafeInvoiceRefundItem: سند مرجوعی کامل/جزئی با اتصال به شیفت و مبلغ خالص هر ردیف؛ `refunded_quantity` روی ردیف فاکتور. گزارش‌های بازه‌ای مرجوعی را بر اساس تاریخ ثبت مرجوعی کم می‌کنند و ردیف محصول می‌تواند منفی باشد تا جمع گزارش محصولات با گزارش فروش برابر بماند.
+- CafeShift: شیفت صندوق‌دار با وضعیت open/closed/finalized، موجودی اولیه/شمارش‌شده، مغایرت نقدی و اطلاعات تسویه.
+- CafeIdempotencyRecord: پاسخ ذخیره‌شده برای هر `Idempotency-Key` در هر کافه (کلید یکتای `cafe` + `key`).
+- ExpenseCategory و Expense: دسته و هزینه عملیاتی با وضعیت active/voided و اطلاعات ابطال بدون حذف.
+- Ingredient، ProductRecipeItem و AddonRecipeItem: مواد اولیه با واحد ثابت، موجودی، آستانه هشدار و `average_cost` میانگین موزون، و دستور تهیه محصول/افزودنی.
+- InventoryTransaction: دفتر تغییرناپذیر گردش انبار با نوع purchase/purchase_return/order_deduction/order_return/invoice_deduction/refund_return/adjustment/waste.
+- Supplier، PurchaseReceipt و PurchaseReceiptItem: تأمین‌کننده، رسید خرید با ردیف‌های snapshot و بهای میانگین موزون، و وضعیت active/voided.
 
 تصویر محصول در فیلد CafeProduct.image ذخیره می‌شود. منوی دیجیتال نباید نسخه جداگانه‌ای از عکس یا قیمت بسازد.
 
@@ -157,7 +197,7 @@ QR میز به آدرس فرانت‌اند /menu/{slug}?tableToken={uuid} اش�
 
 صف سفارش آنلاین از API بک‌اند خوانده می‌شود و POS بعد از تأیید، یک فاکتور محلی با sourceOrderId در بخش «در انتظار پرداخت» ایجاد می‌کند. پس از پرداخت، endpoint سفارش به paid تغییر می‌کند.
 
-**محدودیت فعلی:** ماژول فاکتورهای POS موجود در فرانت‌اند هنوز از localStorage استفاده می‌کند و مدل مستقل فاکتور فروش در بک‌اند این تغییر ایجاد نکرده است. برای ماندگاری فاکتور بین دستگاه‌ها، گزارش حسابداری یکپارچه و بازیابی فاکتور بعد از تعویض مرورگر، باید مرحله بعد مدل/endpoint فاکتور POS اضافه و احراز هویت فعلی پنل کافه به API متصل شود.
+**وضعیت فعلی:** مدل و endpointهای فاکتور POS، ردیف‌ها، تخفیف، پرداخت/تسویه، ابطال، مرجوعی، شیفت، هزینه، تأمین‌کننده و رسید خرید در بک‌اند `apps.cafes` پیاده شده‌اند. اتصال کامل ماژول فاکتور فرانت‌اند به این APIها و حذف وابستگی localStorage یک کار جداگانه در فرانت‌اند است.
 
 ## ۸. معیارهای پذیرش
 

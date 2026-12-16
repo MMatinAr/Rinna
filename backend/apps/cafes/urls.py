@@ -8,7 +8,10 @@ from .views import (
     CafeInvoiceViewSet,
     CafeOrderViewSet,
     CafeProductAddonViewSet,
+    CafeProductCompanionGroupViewSet,
     CafeProductViewSet,
+    CompanionGroupOptionViewSet,
+    CompanionGroupViewSet,
     CafeReportViewSet,
     CafeRoasteryCartItemViewSet,
     CafeRoasteryCartViewSet,
@@ -392,6 +395,42 @@ urlpatterns = [
         "<str:cafe_slug>/menu/products/<int:product_pk>/addons/<int:addon_pk>/",
         CafeProductAddonViewSet.as_view({"delete": "destroy"}),
         name="cafe-product-addon-detail",
+    ),
+    path(
+        "<str:cafe_slug>/menu/companion-groups/",
+        CompanionGroupViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-companion-group-list",
+    ),
+    path(
+        "<str:cafe_slug>/menu/companion-groups/<int:pk>/",
+        CompanionGroupViewSet.as_view(
+            {
+                "get": "retrieve",
+                "patch": "partial_update",
+                "delete": "destroy",
+            }
+        ),
+        name="cafe-companion-group-detail",
+    ),
+    path(
+        "<str:cafe_slug>/menu/companion-groups/<int:group_pk>/options/",
+        CompanionGroupOptionViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-companion-group-option-list",
+    ),
+    path(
+        "<str:cafe_slug>/menu/companion-groups/<int:group_pk>/options/<int:pk>/",
+        CompanionGroupOptionViewSet.as_view({"delete": "destroy"}),
+        name="cafe-companion-group-option-detail",
+    ),
+    path(
+        "<str:cafe_slug>/menu/products/<int:product_pk>/companion-groups/",
+        CafeProductCompanionGroupViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-product-companion-group-list",
+    ),
+    path(
+        "<str:cafe_slug>/menu/products/<int:product_pk>/companion-groups/<int:pk>/",
+        CafeProductCompanionGroupViewSet.as_view({"delete": "destroy"}),
+        name="cafe-product-companion-group-detail",
     ),
     path(
         "<str:cafe_slug>/menu/addons/",

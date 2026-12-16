@@ -18,7 +18,10 @@ from .models import (
     CafeInvoiceItemAddon,
     CafeInvoiceRefund,
     CafeInvoiceRefundItem,
+    CafeProductCompanionGroup,
     CafeShift,
+    CompanionGroup,
+    CompanionGroupOption,
     DigitalMenuSettings,
     Expense,
     ExpenseCategory,
@@ -311,6 +314,130 @@ class CafeProductAddonSerializer(serializers.ModelSerializer):
         return attrs
 
 
+class CompanionGroupOptionSerializer(serializers.ModelSerializer):
+    addon_name = serializers.CharField(source="addon.name", read_only=True)
+    addon_price = serializers.DecimalField(
+        source="addon.price", max_digits=14, decimal_places=2, read_only=True
+    )
+    addon_status = serializers.CharField(source="addon.status", read_only=True)
+
+    class Meta:
+        model = CompanionGroupOption
+        fields = ["id", "addon", "addon_name", "addon_price", "addon_status"]
+        read_only_fields = ["id"]
+
+    def validate(self, attrs):
+        group = self.context["companion_group"]
+        addon = attrs["addon"]
+        if addon.cafe_id != group.cafe_id:
+            raise serializers.ValidationError(
+                {"addon": "این افزودنی متعلق به این کافه نیست."}
+            )
+        if CompanionGroupOption.objects.filter(group=group, addon=addon).exists():
+            raise serializers.ValidationError(
+                {"addon": "این افزودنی قبلاً گزینه این گروه شده است."}
+            )
+        return attrs
+
+
+class CompanionGroupSerializer(serializers.ModelSerializer):
+    min_select = serializers.IntegerField(
+        min_value=0,
+        required=False,
+        default=0,
+        error_messages={"min_value": "حداقل انتخاب نمی‌تواند منفی باشد."},
+    )
+    max_select = serializers.IntegerField(
+        min_value=1,
+        required=False,
+        default=1,
+        error_messages={"min_value": "حداکثر انتخاب باید حداقل ۱ باشد."},
+    )
+    options = CompanionGroupOptionSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = CompanionGroup
+        fields = [
+            "id",
+            "name",
+            "min_select",
+            "max_select",
+            "is_active",
+            "options",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "options", "created_at", "updated_at"]
+
+    def validate_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("نام گروه همراه‌غذا را وارد کنید.")
+        cafe = self.context.get("cafe")
+        if cafe is not None:
+            qs = CompanionGroup.objects.filter(cafe=cafe, name=value)
+            if self.instance is not None:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError(
+                    "گروهی با این نام در این کافه ثبت شده است."
+                )
+        return value
+
+    def validate(self, attrs):
+        min_select = attrs.get(
+            "min_select",
+            self.instance.min_select if self.instance is not None else 0,
+        )
+        max_select = attrs.get(
+            "max_select",
+            self.instance.max_select if self.instance is not None else 1,
+        )
+        if min_select > max_select:
+            raise serializers.ValidationError(
+                {"min_select": "حداقل انتخاب نمی‌تواند از حداکثر بیشتر باشد."}
+            )
+        return attrs
+
+
+class CafeProductCompanionGroupSerializer(serializers.ModelSerializer):
+    group_name = serializers.CharField(source="group.name", read_only=True)
+    min_select = serializers.IntegerField(source="group.min_select", read_only=True)
+    max_select = serializers.IntegerField(source="group.max_select", read_only=True)
+    is_active = serializers.BooleanField(source="group.is_active", read_only=True)
+
+    class Meta:
+        model = CafeProductCompanionGroup
+        fields = [
+            "id",
+            "group",
+            "group_name",
+            "min_select",
+            "max_select",
+            "is_active",
+        ]
+        read_only_fields = ["id", "group_name", "min_select", "max_select", "is_active"]
+
+    def validate(self, attrs):
+        product = self.context["cafe_product"]
+        group = attrs["group"]
+        if group.cafe_id != product.cafe_id:
+            raise serializers.ValidationError(
+                {"group": "این گروه همراه‌غذا متعلق به این کافه نیست."}
+            )
+        if not group.is_active:
+            raise serializers.ValidationError(
+                {"group": "این گروه همراه‌غذا غیرفعال است."}
+            )
+        if CafeProductCompanionGroup.objects.filter(
+            cafe_product=product, group=group
+        ).exists():
+            raise serializers.ValidationError(
+                {"group": "این گروه قبلاً به این محصول وصل شده است."}
+            )
+        return attrs
+
+
 class CafeProductSerializer(serializers.ModelSerializer):
     clear_image = serializers.BooleanField(write_only=True, required=False, default=False)
     price = serializers.DecimalField(
@@ -322,6 +449,9 @@ class CafeProductSerializer(serializers.ModelSerializer):
     category_name = serializers.SerializerMethodField()
     addons = CafeProductAddonSerializer(
         source="addon_links", many=True, read_only=True
+    )
+    companion_groups = CafeProductCompanionGroupSerializer(
+        source="companion_group_links", many=True, read_only=True
     )
 
     class Meta:
@@ -337,6 +467,7 @@ class CafeProductSerializer(serializers.ModelSerializer):
             "price",
             "status",
             "addons",
+            "companion_groups",
             "created_at",
             "updated_at",
         ]
@@ -395,6 +526,7 @@ class PublicMenuAddonSerializer(serializers.ModelSerializer):
 class PublicMenuProductSerializer(serializers.ModelSerializer):
     is_orderable = serializers.SerializerMethodField()
     addons = serializers.SerializerMethodField()
+    companion_groups = serializers.SerializerMethodField()
 
     class Meta:
         model = CafeProduct
@@ -407,6 +539,7 @@ class PublicMenuProductSerializer(serializers.ModelSerializer):
             "status",
             "is_orderable",
             "addons",
+            "companion_groups",
         ]
 
     def get_is_orderable(self, obj):
@@ -417,6 +550,29 @@ class PublicMenuProductSerializer(serializers.ModelSerializer):
         return PublicMenuAddonSerializer(
             [link.addon for link in obj.menu_addons], many=True
         ).data
+
+    def get_companion_groups(self, obj):
+        allowed_ids = {link.addon_id for link in obj.menu_addons}
+        groups = []
+        for link in getattr(obj, "menu_companion_groups", []):
+            group = link.group
+            options = [
+                option.addon
+                for option in getattr(group, "active_options", [])
+                if option.addon_id in allowed_ids
+            ]
+            if not options:
+                continue
+            groups.append(
+                {
+                    "id": group.pk,
+                    "name": group.name,
+                    "min_select": group.min_select,
+                    "max_select": group.max_select,
+                    "addons": PublicMenuAddonSerializer(options, many=True).data,
+                }
+            )
+        return groups
 
 
 class PublicMenuCategorySerializer(serializers.ModelSerializer):
@@ -764,6 +920,14 @@ class CafeInvoiceUpdateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"discount_value": "درصد تخفیف باید بین ۰ تا ۱۰۰ باشد."}
             )
+        if (
+            discount_type == CafeInvoice.DiscountType.NONE
+            and discount_value is not None
+            and discount_value != 0
+        ):
+            raise serializers.ValidationError(
+                {"discount_value": "برای بدون تخفیف، مقدار تخفیف باید صفر باشد."}
+            )
         return attrs
 
 
@@ -1074,6 +1238,8 @@ class IngredientSerializer(serializers.ModelSerializer):
         if self.instance is not None and value != self.instance.unit:
             in_use = (
                 self.instance.transactions.exists()
+                or self.instance.purchase_receipt_items.exists()
+                or self.instance.invoice_item_snapshots.exists()
                 or self.instance.product_recipe_items.exists()
                 or self.instance.addon_recipe_items.exists()
             )

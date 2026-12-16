@@ -43,7 +43,10 @@ from .models import (
     ExpenseCategory,
     CafeProduct,
     CafeProductAddon,
+    CafeProductCompanionGroup,
     CafeCart,
+    CompanionGroup,
+    CompanionGroupOption,
     CafeCartItem,
     CafeOrder,
     CafeTable,
@@ -61,7 +64,10 @@ from .serializers import (
     CafeEmployeeSerializer,
     CafePartnershipRequestCreateSerializer,
     CafeProductAddonSerializer,
+    CafeProductCompanionGroupSerializer,
     CafeProductSerializer,
+    CompanionGroupOptionSerializer,
+    CompanionGroupSerializer,
     CafeSerializer,
     CafeTableSerializer,
     DigitalMenuSettingsSerializer,
@@ -103,6 +109,7 @@ from .serializers import (
     PublicTableSerializer,
 )
 from .services import (
+    deactivate_companion_group,
     _range_datetimes,
     archive_product,
     build_dashboard_data,
@@ -400,7 +407,10 @@ class CafeProductViewSet(CafeAccessMixin, viewsets.ModelViewSet):
         return (
             CafeProduct.objects.filter(cafe=self.membership.cafe)
             .select_related("category")
-            .prefetch_related("addon_links__addon")
+            .prefetch_related(
+                "addon_links__addon",
+                "companion_group_links__group",
+            )
         )
 
     def perform_create(self, serializer):
@@ -445,6 +455,77 @@ class CafeProductAddonViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     def get_serializer_context(self):
         # The browsable API builds a serializer while rendering error responses,
         # which happens before initial() has resolved the product.
+        context = super().get_serializer_context()
+        if self.product is not None:
+            context["cafe_product"] = self.product
+        return context
+
+    def perform_create(self, serializer):
+        serializer.save(cafe_product=self.product)
+
+
+class CompanionGroupViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Cafe-level companion groups with selection bounds (DELETE = deactivate)."""
+
+    serializer_class = CompanionGroupSerializer
+
+    def get_queryset(self):
+        return CompanionGroup.objects.filter(
+            cafe=self.membership.cafe
+        ).prefetch_related("options__addon")
+
+    def perform_create(self, serializer):
+        serializer.save(cafe=self.membership.cafe)
+
+    def perform_destroy(self, instance):
+        deactivate_companion_group(instance)
+
+
+class CompanionGroupOptionViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Addons offered as options of one companion group."""
+
+    serializer_class = CompanionGroupOptionSerializer
+    group = None
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        self.group = get_object_or_404(
+            CompanionGroup, pk=self.kwargs["group_pk"], cafe=self.membership.cafe
+        )
+
+    def get_queryset(self):
+        return CompanionGroupOption.objects.filter(group=self.group).select_related(
+            "addon"
+        )
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        if self.group is not None:
+            context["companion_group"] = self.group
+        return context
+
+    def perform_create(self, serializer):
+        serializer.save(group=self.group)
+
+
+class CafeProductCompanionGroupViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Companion groups attached to one menu product."""
+
+    serializer_class = CafeProductCompanionGroupSerializer
+    product = None
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        self.product = get_object_or_404(
+            CafeProduct, pk=self.kwargs["product_pk"], cafe=self.membership.cafe
+        )
+
+    def get_queryset(self):
+        return CafeProductCompanionGroup.objects.filter(
+            cafe_product=self.product
+        ).select_related("group")
+
+    def get_serializer_context(self):
         context = super().get_serializer_context()
         if self.product is not None:
             context["cafe_product"] = self.product

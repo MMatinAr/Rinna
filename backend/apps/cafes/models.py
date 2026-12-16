@@ -352,6 +352,87 @@ class CafeProductAddon(models.Model):
         return f"{self.cafe_product} + {self.addon}"
 
 
+class CompanionGroup(models.Model):
+    """A group of addons with a selection cap for companion choices."""
+
+    cafe = models.ForeignKey(
+        Cafe, on_delete=models.PROTECT, related_name="companion_groups"
+    )
+    name = models.CharField(max_length=150)
+    min_select = models.PositiveSmallIntegerField(default=0)
+    max_select = models.PositiveSmallIntegerField(default=1)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cafe", "name"],
+                name="uq_companion_group_name_per_cafe",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(max_select__gte=1),
+                name="chk_companion_group_max_select_positive",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(min_select__lte=models.F("max_select")),
+                name="chk_companion_group_min_lte_max",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.cafe} — {self.name}"
+
+
+class CompanionGroupOption(models.Model):
+    """An addon that can be chosen as an option of a companion group."""
+
+    group = models.ForeignKey(
+        CompanionGroup, on_delete=models.CASCADE, related_name="options"
+    )
+    addon = models.ForeignKey(
+        Addon, on_delete=models.CASCADE, related_name="companion_group_options"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["group", "addon"],
+                name="uq_companion_group_option",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.group} + {self.addon}"
+
+
+class CafeProductCompanionGroup(models.Model):
+    """Which companion groups apply to which menu product."""
+
+    cafe_product = models.ForeignKey(
+        CafeProduct, on_delete=models.CASCADE, related_name="companion_group_links"
+    )
+    group = models.ForeignKey(
+        CompanionGroup, on_delete=models.CASCADE, related_name="product_links"
+    )
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cafe_product", "group"],
+                name="uq_cafe_product_companion_group",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.cafe_product} + {self.group}"
+
+
 class CafeCart(models.Model):
     """One guest cart; each phone starts its own and keeps the session token."""
 
