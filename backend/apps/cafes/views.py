@@ -118,6 +118,7 @@ from .services import (
     build_menu_qr_png,
     build_payment_report,
     build_product_sales_report,
+    build_profitability_report,
     build_sales_report,
     build_shifts_report,
     build_table_qr_png,
@@ -1108,6 +1109,19 @@ class CafeReportViewSet(CafeAccessMixin, viewsets.ModelViewSet):
         sort_by = request.query_params.get("sort", "quantity")
         data = run_service(
             build_product_sales_report,
+            cafe=self.membership.cafe,
+            from_date=from_date,
+            to_date=to_date,
+            sort_by=sort_by,
+        )
+        return Response(data)
+
+    @action(detail=False, methods=["get"], url_path="profitability", url_name="profitability")
+    def profitability(self, request, *args, **kwargs):
+        from_date, to_date = self._range()
+        sort_by = request.query_params.get("sort", "revenue")
+        data = run_service(
+            build_profitability_report,
             cafe=self.membership.cafe,
             from_date=from_date,
             to_date=to_date,

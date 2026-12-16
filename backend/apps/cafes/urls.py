@@ -268,6 +268,11 @@ urlpatterns = [
         name="cafe-report-products",
     ),
     path(
+        "<str:cafe_slug>/reports/profitability/",
+        CafeReportViewSet.as_view({"get": "profitability"}),
+        name="cafe-report-profitability",
+    ),
+    path(
         "<str:cafe_slug>/reports/inventory/",
         CafeReportViewSet.as_view({"get": "inventory"}),
         name="cafe-report-inventory",

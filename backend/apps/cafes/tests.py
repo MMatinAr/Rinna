@@ -4636,6 +4636,52 @@ class InvoicePosFinanceTests(CafeApiTestCase):
         )
         self.assertEqual(bad_value.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_profitability_report_uses_frozen_unit_cost(self):
+        self.coffee.average_cost = Decimal("500.0000")
+        self.milk.average_cost = Decimal("100.0000")
+        self.coffee.save(update_fields=["average_cost"])
+        self.milk.save(update_fields=["average_cost"])
+        shift_id = self._open_shift()
+        invoice = self._create_invoice()
+        item = self._add_item(invoice["id"], quantity=2, addons=[self.addon])
+        self.authenticate(self.cashier)
+        checkout = self.client.post(
+            self.url("cafe-invoice-checkout", pk=invoice["id"]),
+            {"payment_method": "cash"},
+            format="json",
+        )
+        self.assertEqual(checkout.status_code, status.HTTP_200_OK)
+
+        # Frozen snapshot keeps the sale-time cost even if averages change later.
+        self.coffee.average_cost = Decimal("999.0000")
+        self.coffee.save(update_fields=["average_cost"])
+        snapshot = CafeInvoiceItemIngredient.objects.get(
+            invoice_item_id=item["id"], ingredient=self.coffee
+        )
+        self.assertEqual(snapshot.unit_cost, Decimal("500.0000"))
+
+        today = timezone.localdate()
+        report_params = {
+            "from": today.isoformat(),
+            "to": (today + timedelta(days=1)).isoformat(),
+            "sort": "revenue",
+        }
+        response = self.client.get(
+            self.url("cafe-report-profitability"), report_params
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(str(response.data["revenue"])), Decimal("90000.00"))
+        self.assertEqual(Decimal(str(response.data["cogs_total"])), Decimal("67000.00"))
+        self.assertEqual(
+            Decimal(str(response.data["gross_profit"])), Decimal("23000.00")
+        )
+        self.assertEqual(response.data["invoice_count"], 1)
+        row = next(
+            r for r in response.data["products"] if r["cafe_product_id"] == self.latte.id
+        )
+        self.assertEqual(Decimal(str(row["cost"])), Decimal("67000.00"))
+        self.assertEqual(Decimal(str(row["gross_profit"])), Decimal("23000.00"))
+
 
 class PurchaseReceiptTests(CafeApiTestCase):
     def setUp(self):

@@ -93,7 +93,7 @@ erDiagram
 - CafeCart و اقلام آن: سبد مهمان در جریان QR میز.
 - CafeOrder، CafeOrderItem و CafeOrderItemAddon: سفارش و snapshot نام/قیمت/افزودنی‌ها.
 - CafeInvoice، CafeInvoiceItem و CafeInvoiceItemAddon: فاکتور POS (دستی یا سفارش مهمان) با snapshot ردیف‌ها و افزودنی‌ها؛ `discount_type`/`discount_value`/`discount_total`/`tax_total`/`total_price` و اتصال اختیاری به `shift`. قفل‌گذاری تراکنش‌های مالی به ترتیب سفارش←فاکتور←شیفت است.
-- CafeInvoiceItemIngredient: snapshot مصرف مواد اولیه هر ردیف در زمان کسر موجودی.
+- CafeInvoiceItemIngredient: snapshot مصرف مواد اولیه هر ردیف در زمان کسر موجودی؛ شامل `quantity` کل دستور و `unit_cost` بهای میانگین موزون زمان فروش (فروزن) برای محاسبه بهای تمام‌شدهٔ تاریخی.
 - CafeInvoiceRefund و CafeInvoiceRefundItem: سند مرجوعی کامل/جزئی با اتصال به شیفت و مبلغ خالص هر ردیف؛ `refunded_quantity` روی ردیف فاکتور. گزارش‌های بازه‌ای مرجوعی را بر اساس تاریخ ثبت مرجوعی کم می‌کنند و ردیف محصول می‌تواند منفی باشد تا جمع گزارش محصولات با گزارش فروش برابر بماند.
 - CafeShift: شیفت صندوق‌دار با وضعیت open/closed/finalized، موجودی اولیه/شمارش‌شده، مغایرت نقدی و اطلاعات تسویه.
 - CafeIdempotencyRecord: پاسخ ذخیره‌شده برای هر `Idempotency-Key` در هر کافه (کلید یکتای `cafe` + `key`).

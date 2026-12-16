@@ -1080,21 +1080,44 @@ def _deduct_order_inventory(*, order: CafeOrder, user=None) -> None:
         )
 
     totals: dict[int, Decimal] = {}
+    locked_ingredients = []
     if invoice_items:
+        # Collect ingredient ids from full recipe snapshots first, then lock them
+        # so unit_cost is read from the locked ingredient (weighted average at
+        # deduction time) and never changes later.
+        ingredient_ids: set[int] = set()
+        item_full_totals: dict = {}
         for item in invoice_items:
             full_totals = _invoice_item_recipe_totals(item)
+            item_full_totals[item] = full_totals
+            for ingredient_id, full_qty in (full_totals or {}).items():
+                if full_qty > 0:
+                    ingredient_ids.add(ingredient_id)
+        if ingredient_ids:
+            locked_ingredients = list(
+                Ingredient.objects.select_for_update()
+                .filter(pk__in=sorted(ingredient_ids), cafe=order.cafe)
+                .order_by("id")
+            )
+        locked_map = {ing.pk: ing for ing in locked_ingredients}
+        for item in invoice_items:
+            full_totals = item_full_totals.get(item) or {}
             if not full_totals:
                 continue
             remaining_qty = item.quantity - item.refunded_quantity
             for ingredient_id, full_qty in full_totals.items():
                 if full_qty <= 0:
                     continue
+                ingredient = locked_map.get(ingredient_id)
+                unit_cost = (
+                    ingredient.average_cost if ingredient is not None else Decimal("0.0000")
+                )
                 # Snapshot the full recipe of the line for later refunds; the
                 # deduction itself only covers units not refunded before preparation.
                 CafeInvoiceItemIngredient.objects.update_or_create(
                     invoice_item=item,
                     ingredient_id=ingredient_id,
-                    defaults={"quantity": full_qty},
+                    defaults={"quantity": full_qty, "unit_cost": unit_cost},
                 )
                 if remaining_qty <= 0:
                     continue
@@ -1126,16 +1149,23 @@ def _deduct_order_inventory(*, order: CafeOrder, user=None) -> None:
                         totals.get(addon_recipe.ingredient_id, Decimal("0.000"))
                         + addon_recipe.quantity * item.quantity
                     )
+        if totals:
+            locked_ingredients = list(
+                Ingredient.objects.select_for_update()
+                .filter(pk__in=sorted(totals.keys()), cafe=order.cafe)
+                .order_by("id")
+            )
 
     if totals:
-        locked_ingredients = list(
-            Ingredient.objects.select_for_update()
-            .filter(pk__in=sorted(totals.keys()), cafe=order.cafe)
-            .order_by("id")
-        )
+        if not locked_ingredients:
+            locked_ingredients = list(
+                Ingredient.objects.select_for_update()
+                .filter(pk__in=sorted(totals.keys()), cafe=order.cafe)
+                .order_by("id")
+            )
         transactions = []
         for ingredient in locked_ingredients:
-            qty = totals[ingredient.pk]
+            qty = totals.get(ingredient.pk, Decimal("0.000"))
             if qty == 0:
                 continue
             ingredient.current_stock -= qty
@@ -1670,29 +1700,53 @@ def _deduct_invoice_inventory(*, invoice: CafeInvoice, user=None) -> None:
             "addons__addon__recipe_items",
         )
     )
-    totals: dict[int, Decimal] = {}
+    # Collect ingredient ids first, then lock them so unit_cost is frozen from
+    # the locked ingredient's weighted average.
+    ingredient_ids: set[int] = set()
+    item_totals_map: dict = {}
     for item in items:
         item_totals = _invoice_item_recipe_totals(item)
+        item_totals_map[item] = item_totals
+        for ingredient_id, qty in item_totals.items():
+            if qty > 0:
+                ingredient_ids.add(ingredient_id)
+    locked_ingredients = []
+    locked_map = {}
+    if ingredient_ids:
+        locked_ingredients = list(
+            Ingredient.objects.select_for_update()
+            .filter(pk__in=sorted(ingredient_ids), cafe=invoice.cafe)
+            .order_by("id")
+        )
+        locked_map = {ing.pk: ing for ing in locked_ingredients}
+    totals: dict[int, Decimal] = {}
+    for item in items:
+        item_totals = item_totals_map.get(item, {})
         for ingredient_id, qty in item_totals.items():
             if qty <= 0:
                 continue
+            ingredient = locked_map.get(ingredient_id)
+            unit_cost = (
+                ingredient.average_cost if ingredient is not None else Decimal("0.0000")
+            )
             CafeInvoiceItemIngredient.objects.update_or_create(
                 invoice_item=item,
                 ingredient_id=ingredient_id,
-                defaults={"quantity": qty},
+                defaults={"quantity": qty, "unit_cost": unit_cost},
             )
             totals[ingredient_id] = (
                 totals.get(ingredient_id, Decimal("0.000")) + qty
             )
     if totals:
-        locked_ingredients = list(
-            Ingredient.objects.select_for_update()
-            .filter(pk__in=sorted(totals.keys()), cafe=invoice.cafe)
-            .order_by("id")
-        )
+        if not locked_ingredients:
+            locked_ingredients = list(
+                Ingredient.objects.select_for_update()
+                .filter(pk__in=sorted(totals.keys()), cafe=invoice.cafe)
+                .order_by("id")
+            )
         transactions = []
         for ingredient in locked_ingredients:
-            qty = totals[ingredient.pk]
+            qty = totals.get(ingredient.pk, Decimal("0.000"))
             if qty == 0:
                 continue
             ingredient.current_stock -= qty
@@ -2615,6 +2669,142 @@ def build_product_sales_report(cafe, from_date, to_date, sort_by: str):
         "to": to_date.isoformat(),
         "sort": sort_by,
         "products": rows,
+    }
+
+
+def _item_total_cost(item: CafeInvoiceItem) -> Decimal:
+    """COGS of one invoice line from its frozen ingredient snapshots."""
+    total = Decimal("0.00")
+    for snapshot in item.ingredient_snapshots.all():
+        total += (snapshot.quantity or Decimal("0")) * (snapshot.unit_cost or Decimal("0"))
+    return _money(total)
+
+
+def _product_cost_map(cafe, from_date, to_date) -> dict:
+    """Map (cafe_product_id, product_title) -> COGS for the date range."""
+    start, end = _range_datetimes(from_date, to_date)
+    invoices = _paid_invoices_queryset(cafe, from_date, to_date)
+    cost_map: dict = {}
+    item_cost_by_id: dict[int, Decimal] = {}
+    items = list(
+        CafeInvoiceItem.objects.filter(invoice__in=invoices).prefetch_related(
+            "ingredient_snapshots"
+        )
+    )
+    for item in items:
+        item_cost = _item_total_cost(item)
+        item_cost_by_id[item.id] = item_cost
+        key = (item.cafe_product_id, item.product_title)
+        cost_map[key] = cost_map.get(key, Decimal("0.00")) + item_cost
+
+    # Subtract refunded cost (refunds created in this range), proportional to
+    # refunded quantity, so COGS stays aligned with net sales revenue.
+    refund_items = list(
+        CafeInvoiceRefundItem.objects.filter(
+            refund__invoice__cafe=cafe,
+            refund__created_at__gte=start,
+            refund__created_at__lt=end,
+        ).select_related("invoice_item").prefetch_related(
+            "invoice_item__ingredient_snapshots"
+        )
+    )
+    for ri in refund_items:
+        item = ri.invoice_item
+        item_cost = item_cost_by_id.get(item.id)
+        if item_cost is None:
+            item_cost = _item_total_cost(item)
+            item_cost_by_id[item.id] = item_cost
+        if item.quantity and item.quantity > 0:
+            refunded_cost = _money(
+                item_cost * Decimal(ri.quantity) / Decimal(item.quantity)
+            )
+        else:
+            refunded_cost = Decimal("0.00")
+        key = (item.cafe_product_id, item.product_title)
+        cost_map[key] = cost_map.get(key, Decimal("0.00")) - refunded_cost
+    return cost_map
+
+
+def build_profitability_report(cafe, from_date, to_date, sort_by: str = "revenue"):
+    if sort_by not in {"revenue", "gross_profit"}:
+        raise ValidationError(
+            {"sort": "مقدار مرتب‌سازی باید revenue یا gross_profit باشد."}
+        )
+    start, end = _range_datetimes(from_date, to_date)
+    invoices = _paid_invoices_queryset(cafe, from_date, to_date)
+    refunds_qs = CafeInvoiceRefund.objects.filter(
+        invoice__cafe=cafe,
+        created_at__gte=start,
+        created_at__lt=end,
+    )
+    # Revenue / discount / tax totals aligned with the sales report.
+    revenue_total = Decimal("0.00")
+    discount_total = Decimal("0.00")
+    tax_total = Decimal("0.00")
+    for inv in invoices:
+        revenue_total += inv.total_price or Decimal("0.00")
+        discount_total += inv.discount_total or Decimal("0.00")
+        tax_total += inv.tax_total or Decimal("0.00")
+    refund_total = refunds_qs.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    revenue_net = _money(revenue_total - refund_total)
+
+    cost_map = _product_cost_map(cafe, from_date, to_date)
+    sales_rows = _product_sales_rows(cafe, from_date, to_date, "revenue")
+
+    products = []
+    for row in sales_rows:
+        key = (row["cafe_product_id"], row["product_title"])
+        cost = _money(cost_map.get(key, Decimal("0.00")))
+        revenue = _money(row["revenue"])
+        gross_profit = _money(revenue - cost)
+        if revenue != 0:
+            margin = (gross_profit / revenue * Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+        else:
+            margin = Decimal("0.00")
+        products.append(
+            {
+                "cafe_product_id": row["cafe_product_id"],
+                "product_title": row["product_title"],
+                "quantity": row["quantity"],
+                "revenue": revenue,
+                "cost": cost,
+                "gross_profit": gross_profit,
+                "gross_margin_percent": margin,
+            }
+        )
+
+    # Include products that have COGS but no sales row (net-negative refunds handled
+    # already inside _product_sales_rows; cost-only rows are not expected).
+
+    cogs_total = _money(sum((p["cost"] for p in products), Decimal("0.00")))
+    gross_profit_total = _money(revenue_net - cogs_total)
+    if revenue_net != 0:
+        gross_margin_percent = (gross_profit_total / revenue_net * Decimal("100")).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+    else:
+        gross_margin_percent = Decimal("0.00")
+
+    if sort_by == "gross_profit":
+        products.sort(key=lambda p: (-p["gross_profit"], p["product_title"]))
+    else:
+        products.sort(key=lambda p: (-p["revenue"], p["product_title"]))
+
+    return {
+        "from": from_date.isoformat(),
+        "to": to_date.isoformat(),
+        "sort": sort_by,
+        "revenue": revenue_net,
+        "discount_total": _money(discount_total),
+        "refund_total": _money(refund_total),
+        "tax_total": _money(tax_total),
+        "cogs_total": cogs_total,
+        "gross_profit": gross_profit_total,
+        "gross_margin_percent": gross_margin_percent,
+        "invoice_count": invoices.count(),
+        "products": products,
     }
 
 

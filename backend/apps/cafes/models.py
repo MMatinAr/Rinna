@@ -790,6 +790,11 @@ class CafeInvoiceItemIngredient(models.Model):
         "Ingredient", on_delete=models.PROTECT, related_name="invoice_item_snapshots"
     )
     quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    # Weighted-average cost of the ingredient at stock-deduction time, frozen
+    # so later purchase receipts never change historical COGS.
+    unit_cost = models.DecimalField(
+        max_digits=14, decimal_places=4, default=Decimal("0.0000")
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -802,6 +807,10 @@ class CafeInvoiceItemIngredient(models.Model):
             models.CheckConstraint(
                 condition=models.Q(quantity__gt=0),
                 name="chk_cafe_invoice_item_ingredient_positive",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(unit_cost__gte=0),
+                name="chk_cafe_invoice_item_ingredient_unit_cost_nonneg",
             ),
         ]
 
