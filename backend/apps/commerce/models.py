@@ -13,13 +13,18 @@ class CatalogItem(models.Model):
         EQUIPMENT = "equipment", "تجهیزات"
         OTHER = "other", "سایر"
 
+    class BaseUnit(models.TextChoices):
+        GRAM = "gram", "گرم"
+        MILLILITER = "milliliter", "میلی‌لیتر"
+        PIECE = "piece", "عدد"
+
     name = models.CharField(max_length=180)
     normalized_name = models.CharField(max_length=180, db_index=True, blank=True)
     sku = models.CharField(max_length=80, blank=True, db_index=True)
     barcode = models.CharField(max_length=80, blank=True, db_index=True)
     kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.OTHER)
     category = models.CharField(max_length=100, blank=True)
-    base_unit = models.CharField(max_length=24, default="piece")
+    base_unit = models.CharField(max_length=24, choices=BaseUnit.choices, default=BaseUnit.PIECE)
     description = models.TextField(blank=True)
     image = models.URLField(max_length=500, blank=True)
     is_active = models.BooleanField(default=True)
