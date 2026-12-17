@@ -40,8 +40,10 @@ from .models import (
     DigitalMenuSettings,
     Expense,
     ExpenseCategory,
+    CafeOperationalSettings,
     CafeOrder,
     CafeOrderItem,
+    CafePaymentMethod,
     CafeOrderItemAddon,
     CafePartnershipRequest,
     CafeProduct,
@@ -1081,6 +1083,149 @@ def deactivate_ingredient(ingredient: Ingredient) -> Ingredient:
 
 
 @transaction.atomic
+def get_cafe_operational_settings(cafe: Cafe) -> CafeOperationalSettings:
+    settings_obj, _ = CafeOperationalSettings.objects.get_or_create(cafe=cafe)
+    return settings_obj
+
+
+def update_cafe_operational_settings(*, cafe: Cafe, data) -> CafeOperationalSettings:
+    settings_obj = get_cafe_operational_settings(cafe)
+    changed = []
+    for field in ("timezone", "allow_negative_stock", "allow_discounts"):
+        if field in data:
+            setattr(settings_obj, field, data[field])
+            changed.append(field)
+    if changed:
+        settings_obj.save(update_fields=[*changed, "updated_at"])
+    return settings_obj
+
+
+def build_cafe_settings_payload(cafe: Cafe) -> dict:
+    settings_obj = get_cafe_operational_settings(cafe)
+    methods = ensure_cafe_payment_methods(cafe)
+    return {
+        "brand_color": cafe.brand_color,
+        "tax_rate": cafe.tax_rate,
+        "timezone": settings_obj.timezone,
+        "allow_negative_stock": settings_obj.allow_negative_stock,
+        "allow_discounts": settings_obj.allow_discounts,
+        "payment_methods": [
+            {
+                "code": method.code,
+                "label": method.get_code_display(),
+                "is_enabled": method.is_enabled,
+            }
+            for method in methods
+        ],
+        "enabled_payment_codes": [
+            method.code for method in methods if method.is_enabled
+        ],
+    }
+
+
+def update_cafe_settings(*, cafe: Cafe, data):
+    cafe_fields = {}
+    for field in ("brand_color", "tax_rate"):
+        if field in data:
+            setattr(cafe, field, data[field])
+            if field == "brand_color" and not data[field]:
+                setattr(cafe, field, "")
+            cafe_fields[field] = data[field]
+    if cafe_fields:
+        cafe.save(update_fields=[*cafe_fields.keys(), "updated_at"])
+    update_cafe_operational_settings(cafe=cafe, data=data)
+    return build_cafe_settings_payload(cafe)
+
+
+def ensure_cafe_payment_methods(cafe: Cafe):
+    existing = {
+        row.code: row for row in CafePaymentMethod.objects.filter(cafe=cafe)
+    }
+    created = []
+    for code in CafeInvoice.PaymentMethod.values:
+        if code not in existing:
+            created.append(
+                CafePaymentMethod(cafe=cafe, code=code, is_enabled=True)
+            )
+    if created:
+        CafePaymentMethod.objects.bulk_create(created, ignore_conflicts=True)
+        existing = {
+            row.code: row for row in CafePaymentMethod.objects.filter(cafe=cafe)
+        }
+    return [existing[code] for code in CafeInvoice.PaymentMethod.values]
+
+
+def set_cafe_payment_methods(*, cafe: Cafe, enabled_codes):
+    valid_codes = set(CafeInvoice.PaymentMethod.values)
+    enabled_set = set(enabled_codes or [])
+    unknown = enabled_set - valid_codes
+    if unknown:
+        raise ValidationError(
+            {"enabled_codes": "کد روش پرداخت معتبر نیست."}
+        )
+    if not enabled_set:
+        raise ValidationError(
+            {"enabled_codes": "حداقل یک روش پرداخت باید فعال باشد."}
+        )
+    ensure_cafe_payment_methods(cafe)
+    CafePaymentMethod.objects.filter(cafe=cafe).exclude(
+        code__in=enabled_set
+    ).update(is_enabled=False)
+    CafePaymentMethod.objects.filter(cafe=cafe, code__in=enabled_set).update(
+        is_enabled=True
+    )
+    return ensure_cafe_payment_methods(cafe)
+
+
+def is_payment_method_enabled(cafe: Cafe, code: str) -> bool:
+    row = CafePaymentMethod.objects.filter(cafe_id=cafe.pk, code=code).first()
+    return True if row is None else row.is_enabled
+
+
+def _ensure_payment_method_enabled(cafe: Cafe, code: str) -> None:
+    if code and not is_payment_method_enabled(cafe, code):
+        label = dict(CafeInvoice.PaymentMethod.choices).get(code, code)
+        raise ValidationError(
+            {"payment_method": f"روش پرداخت «{label}» برای این کافه غیرفعال است."}
+        )
+
+
+def _allow_negative_stock(cafe: Cafe) -> bool:
+    value = (
+        CafeOperationalSettings.objects.filter(cafe_id=cafe.pk)
+        .values_list("allow_negative_stock", flat=True)
+        .first()
+    )
+    return True if value is None else value
+
+
+def _ensure_discounts_allowed(cafe: Cafe, discount_type) -> None:
+    if not discount_type or discount_type == CafeInvoice.DiscountType.NONE:
+        return
+    allow_discounts = (
+        CafeOperationalSettings.objects.filter(cafe_id=cafe.pk)
+        .values_list("allow_discounts", flat=True)
+        .first()
+    )
+    if allow_discounts is False:
+        raise ValidationError(
+            {"discount_type": "سیاست کافه اجازه ثبت تخفیف را نمی‌دهد."}
+        )
+
+
+def _ensure_stock_sufficient(*, cafe: Cafe, required, locked_ingredients) -> None:
+    if _allow_negative_stock(cafe):
+        return
+    for ingredient in locked_ingredients:
+        qty = required.get(ingredient.pk, Decimal("0.000"))
+        if qty > 0 and ingredient.current_stock - qty < 0:
+            raise ValidationError(
+                {
+                    "inventory": f"موجودی «{ingredient.name}» کافی نیست و سیاست منع موجودی منفی فعال است."
+                }
+            )
+
+
 def record_inventory_transaction(
     *,
     cafe: Cafe,
@@ -1114,6 +1259,14 @@ def record_inventory_transaction(
         delta = quantity
 
     locked = Ingredient.objects.select_for_update().get(pk=ingredient.pk)
+    if (
+        delta < 0
+        and not _allow_negative_stock(cafe)
+        and locked.current_stock + delta < 0
+    ):
+        raise ValidationError(
+            {"quantity": f"موجودی «{locked.name}» کافی نیست و سیاست منع موجودی منفی فعال است."}
+        )
     locked.current_stock += delta
     locked.save(update_fields=["current_stock", "updated_at"])
 
@@ -1777,6 +1930,11 @@ def _deduct_order_inventory(*, order: CafeOrder, user=None) -> None:
                 .filter(pk__in=sorted(totals.keys()), cafe=order.cafe)
                 .order_by("id")
             )
+        _ensure_stock_sufficient(
+            cafe=order.cafe,
+            required=totals,
+            locked_ingredients=locked_ingredients,
+        )
         transactions = []
         for ingredient in locked_ingredients:
             qty = totals.get(ingredient.pk, Decimal("0.000"))
@@ -1998,6 +2156,9 @@ def set_cafe_order_payment(
         raise ValidationError("این سفارش هنوز تأیید نشده یا قابل پرداخت نیست.")
     if payment_method and payment_method not in CafeInvoice.PaymentMethod.values:
         raise ValidationError({"payment_method": "روش پرداخت معتبر نیست."})
+    resolved_payment_method = payment_method or CafeInvoice.PaymentMethod.CASH
+    if paid:
+        _ensure_payment_method_enabled(order.cafe, resolved_payment_method)
     invoice = CafeInvoice.objects.select_for_update().filter(order=order).first()
     if invoice is None:
         # Backfill invoices for orders created before the approval/invoice workflow.
@@ -2029,7 +2190,7 @@ def set_cafe_order_payment(
     )
     if paid:
         invoice.paid_at = timezone.now()
-        invoice.payment_method = payment_method or CafeInvoice.PaymentMethod.CASH
+        invoice.payment_method = resolved_payment_method
         invoice.shift = None
         if open_shift_candidate is not None:
             target_shift = locked_shifts.get(open_shift_candidate.pk)
@@ -2156,6 +2317,7 @@ def create_manual_cafe_invoice(
 ) -> CafeInvoice:
     if discount_type not in CafeInvoice.DiscountType.values:
         raise ValidationError({"discount_type": "نوع تخفیف معتبر نیست."})
+    _ensure_discounts_allowed(cafe, discount_type)
     if discount_value < 0:
         raise ValidationError({"discount_value": "مقدار تخفیف نمی‌تواند منفی باشد."})
     if (
@@ -2223,6 +2385,7 @@ def update_cafe_invoice(
         raise ValidationError(
             {"discount_value": "برای بدون تخفیف، مقدار تخفیف باید صفر باشد."}
         )
+    _ensure_discounts_allowed(invoice.cafe, invoice.discount_type)
     _recalculate_invoice_totals(invoice, save=False)
     invoice.save(
         update_fields=[
@@ -2372,6 +2535,11 @@ def _deduct_invoice_inventory(*, invoice: CafeInvoice, user=None) -> None:
                 .filter(pk__in=sorted(totals.keys()), cafe=invoice.cafe)
                 .order_by("id")
             )
+        _ensure_stock_sufficient(
+            cafe=invoice.cafe,
+            required=totals,
+            locked_ingredients=locked_ingredients,
+        )
         transactions = []
         for ingredient in locked_ingredients:
             qty = totals.get(ingredient.pk, Decimal("0.000"))
@@ -2413,6 +2581,8 @@ def checkout_cafe_invoice(
     invoice = _lock_invoice(invoice)
     if payment_method and payment_method not in CafeInvoice.PaymentMethod.values:
         raise ValidationError({"payment_method": "روش پرداخت معتبر نیست."})
+    resolved_payment_method = payment_method or CafeInvoice.PaymentMethod.CASH
+    _ensure_payment_method_enabled(invoice.cafe, resolved_payment_method)
     if invoice.status == CafeInvoice.Status.CANCELLED:
         raise ValidationError("فاکتور لغوشده قابل پرداخت نیست.")
     if invoice.status == CafeInvoice.Status.PAID:
@@ -2451,7 +2621,7 @@ def checkout_cafe_invoice(
         _deduct_invoice_inventory(invoice=invoice, user=user)
 
     invoice.status = CafeInvoice.Status.PAID
-    invoice.payment_method = payment_method or CafeInvoice.PaymentMethod.CASH
+    invoice.payment_method = resolved_payment_method
     invoice.paid_at = timezone.now()
     invoice.shift = open_shift
     invoice.save(

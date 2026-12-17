@@ -1,4 +1,5 @@
 from decimal import Decimal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
@@ -37,6 +38,9 @@ from .models import (
     Ingredient,
     InventoryTransaction,
     MenuPriceProposal,
+    CafeOperationalSettings,
+    CafePaymentMethod,
+    HEX_COLOR_VALIDATOR,
     ProductCategory,
     ProductRecipeItem,
     PurchaseReceipt,
@@ -1830,3 +1834,68 @@ def serialize_supply_order(source, order):
         "created_at": order.created_at,
         "updated_at": order.updated_at,
     }
+
+
+class CafePaymentMethodSerializer(serializers.ModelSerializer):
+    label = serializers.CharField(source="get_code_display", read_only=True)
+
+    class Meta:
+        model = CafePaymentMethod
+        fields = ["code", "label", "is_enabled"]
+        read_only_fields = fields
+
+
+class CafePaymentMethodsUpdateSerializer(serializers.Serializer):
+    enabled_codes = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=CafeInvoice.PaymentMethod.choices,
+            error_messages={"invalid_choice": "کد روش پرداخت معتبر نیست."},
+        ),
+        allow_empty=False,
+        error_messages={"empty": "حداقل یک روش پرداخت باید فعال باشد."},
+    )
+
+
+def _validate_timezone_value(value):
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise serializers.ValidationError("منطقه زمانی معتبر نیست.")
+    return value
+
+
+class CafeOperationalSettingsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CafeOperationalSettings
+        fields = [
+            "timezone",
+            "allow_negative_stock",
+            "allow_discounts",
+            "updated_at",
+        ]
+        read_only_fields = ["updated_at"]
+
+    def validate_timezone(self, value):
+        return _validate_timezone_value(value)
+
+
+class CafeSettingsSerializer(serializers.Serializer):
+    brand_color = serializers.CharField(
+        max_length=7,
+        required=False,
+        allow_blank=True,
+        validators=[HEX_COLOR_VALIDATOR],
+    )
+    tax_rate = serializers.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        required=False,
+        min_value=Decimal("0"),
+        max_value=Decimal("100"),
+    )
+    timezone = serializers.CharField(max_length=64, required=False)
+    allow_negative_stock = serializers.BooleanField(required=False)
+    allow_discounts = serializers.BooleanField(required=False)
+
+    def validate_timezone(self, value):
+        return _validate_timezone_value(value)

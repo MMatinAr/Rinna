@@ -5,8 +5,12 @@ from .views import (
     AddonRecipeItemViewSet,
     AddonViewSet,
     CafeDashboardViewSet,
+    CafeCustomerLookupViewSet,
     CafeEmployeeActivityViewSet,
     CafeEmployeeViewSet,
+    CafeOperationalPoliciesViewSet,
+    CafePaymentMethodViewSet,
+    CafeSettingsViewSet,
     CafeInvoiceViewSet,
     CafeOrderViewSet,
     CafeProductAddonViewSet,
@@ -146,6 +150,35 @@ urlpatterns = [
         "<str:cafe_slug>/tables/<int:pk>/qr-rotate/",
         CafeTableViewSet.as_view({"post": "qr_rotate"}),
         name="cafe-table-qr-rotate",
+    ),
+    path(
+        "<str:cafe_slug>/tables/<int:pk>/open-invoices/",
+        CafeTableViewSet.as_view({"get": "open_invoices"}),
+        name="cafe-table-open-invoices",
+    ),
+    path(
+        "<str:cafe_slug>/customers/",
+        CafeCustomerLookupViewSet.as_view({"get": "list"}),
+        name="cafe-customer-list",
+    ),
+    path(
+        "<str:cafe_slug>/payment-methods/",
+        CafePaymentMethodViewSet.as_view({"get": "list", "patch": "update"}),
+        name="cafe-payment-method-list",
+    ),
+    path(
+        "<str:cafe_slug>/settings/",
+        CafeSettingsViewSet.as_view(
+            {"get": "retrieve", "patch": "partial_update"}
+        ),
+        name="cafe-settings",
+    ),
+    path(
+        "<str:cafe_slug>/operational-policies/",
+        CafeOperationalPoliciesViewSet.as_view(
+            {"get": "retrieve", "patch": "partial_update"}
+        ),
+        name="cafe-operational-policies",
     ),
     path(
         "<str:cafe_slug>/digital-menu/settings/",

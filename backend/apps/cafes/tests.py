@@ -6263,3 +6263,468 @@ class SupplyOrdersAndPriceProposalTests(CafeApiTestCase):
             format="json",
         )
         self.assertEqual(bad_action.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class CustomerSettingsAndPoliciesTests(CafeApiTestCase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.accountant = User.objects.create_user(
+            username="cfg_accountant", password="Accountant-pass-2026"
+        )
+        self.cashier = User.objects.create_user(
+            username="cfg_cashier", password="Cashier-pass-2026"
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe,
+            user=self.accountant,
+            role=CafeEmployee.Role.ACCOUNTANT,
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe, user=self.cashier, role=CafeEmployee.Role.CASHIER
+        )
+        self.category = ProductCategory.objects.create(
+            cafe=self.cafe, name="نوشیدنی"
+        )
+        self.product = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.category,
+            name="قهوه",
+            price=Decimal("50000.00"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.ingredient = Ingredient.objects.create(
+            cafe=self.cafe,
+            name="دانه قهوه",
+            unit=Ingredient.Unit.GRAM,
+            current_stock=Decimal("5.000"),
+            low_stock_threshold=Decimal("1.000"),
+        )
+        ProductRecipeItem.objects.create(
+            cafe_product=self.product,
+            ingredient=self.ingredient,
+            quantity=Decimal("5.000"),
+        )
+        self.table = CafeTable.objects.create(cafe=self.cafe, table_number="7")
+
+    def _create_invoice(self, *, user=None, discount_type="none", discount_value="0.00"):
+        self.authenticate(user or self.manager)
+        return self.client.post(
+            self.url("cafe-invoice-list"),
+            {"discount_type": discount_type, "discount_value": discount_value},
+            format="json",
+        )
+
+    def _add_invoice_item(self, invoice_id, *, quantity=1, user=None):
+        self.authenticate(user or self.manager)
+        return self.client.post(
+            self.url("cafe-invoice-item-list", pk=invoice_id),
+            {
+                "cafe_product": self.product.id,
+                "quantity": quantity,
+                "addon_ids": [],
+                "notes": "",
+            },
+            format="json",
+        )
+
+    def test_customer_autocomplete_roles_and_minimum_query(self):
+        customer_user = User.objects.create_user(
+            username="cust_ali",
+            password="Customer-pass-2026",
+            phone="09121234567",
+            first_name="علی",
+            last_name="رضایی",
+        )
+        Customer.objects.create(
+            user=customer_user, city="تهران", province="تهران"
+        )
+        User.objects.create_user(
+            username="cust_sara", password="Customer-pass-2026", phone="09350001122"
+        )
+
+        self.authenticate(self.manager)
+        by_phone = self.client.get(
+            self.url("cafe-customer-list"), {"q": "0912123"}
+        )
+        self.assertEqual(by_phone.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(by_phone.data), 1)
+        self.assertEqual(by_phone.data[0]["username"], "cust_ali")
+        self.assertEqual(by_phone.data[0]["full_name"], "علی رضایی")
+        self.assertEqual(by_phone.data[0]["phone"], "09121234567")
+        by_name = self.client.get(
+            self.url("cafe-customer-list"), {"q": "cust"}
+        )
+        self.assertEqual(len(by_name.data), 1)
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-customer-list"), {"q": "ع"}
+            ).data,
+            [],
+        )
+        self.assertEqual(
+            self.client.get(self.url("cafe-customer-list")).data, []
+        )
+
+        self.authenticate(self.cashier)
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-customer-list"), {"q": "0912"}
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        self.authenticate(self.accountant)
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-customer-list"), {"q": "0912"}
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        for user in (self.staff, self.outsider):
+            self.authenticate(user)
+            self.assertEqual(
+                self.client.get(
+                    self.url("cafe-customer-list"), {"q": "0912"}
+                ).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+
+    def test_payment_methods_toggle_and_checkout_validation(self):
+        self.authenticate(self.manager)
+        listed = self.client.get(self.url("cafe-payment-method-list"))
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(listed.data), 4)
+        self.assertEqual(
+            {row["code"] for row in listed.data},
+            {"cash", "card", "card_to_card", "online"},
+        )
+        self.assertTrue(all(row["is_enabled"] for row in listed.data))
+        self.assertTrue(all(row["label"] for row in listed.data))
+
+        self.authenticate(self.cashier)
+        self.assertEqual(
+            self.client.get(self.url("cafe-payment-method-list")).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.patch(
+                self.url("cafe-payment-method-list"),
+                {"enabled_codes": ["card"]},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.authenticate(self.staff)
+        self.assertEqual(
+            self.client.get(self.url("cafe-payment-method-list")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.authenticate(self.manager)
+        updated = self.client.patch(
+            self.url("cafe-payment-method-list"),
+            {"enabled_codes": ["card"]},
+            format="json",
+        )
+        self.assertEqual(updated.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [row["code"] for row in updated.data if row["is_enabled"]], ["card"]
+        )
+        self.assertEqual(
+            self.client.patch(
+                self.url("cafe-payment-method-list"),
+                {"enabled_codes": []},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.patch(
+                self.url("cafe-payment-method-list"),
+                {"enabled_codes": ["bitcoin"]},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        invoice = self._create_invoice(user=self.cashier)
+        self.assertEqual(invoice.status_code, status.HTTP_201_CREATED)
+        item = self._add_invoice_item(invoice.data["id"], user=self.cashier)
+        self.assertEqual(item.status_code, status.HTTP_201_CREATED)
+        self.authenticate(self.cashier)
+        cash_rejected = self.client.post(
+            self.url("cafe-invoice-checkout", pk=invoice.data["id"]),
+            {"payment_method": "cash"},
+            format="json",
+        )
+        self.assertEqual(cash_rejected.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("payment_method", cash_rejected.data)
+        invoice_detail = self.client.get(
+            self.url("cafe-invoice-detail", pk=invoice.data["id"])
+        )
+        self.assertEqual(invoice_detail.data["status"], "pending_payment")
+        card_paid = self.client.post(
+            self.url("cafe-invoice-checkout", pk=invoice.data["id"]),
+            {"payment_method": "card"},
+            format="json",
+        )
+        self.assertEqual(card_paid.status_code, status.HTTP_200_OK)
+        self.assertEqual(card_paid.data["status"], "paid")
+
+    def test_discount_policy_blocks_create_and_update(self):
+        self.authenticate(self.cashier)
+        self.assertEqual(
+            self.client.get(self.url("cafe-operational-policies")).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.patch(
+                self.url("cafe-operational-policies"),
+                {"allow_discounts": False},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.authenticate(self.staff)
+        self.assertEqual(
+            self.client.get(self.url("cafe-operational-policies")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.authenticate(self.manager)
+        patched = self.client.patch(
+            self.url("cafe-operational-policies"),
+            {"allow_discounts": False},
+            format="json",
+        )
+        self.assertEqual(patched.status_code, status.HTTP_200_OK)
+        self.assertFalse(patched.data["allow_discounts"])
+        blocked_create = self._create_invoice(
+            discount_type="percent", discount_value="10.00"
+        )
+        self.assertEqual(blocked_create.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("discount_type", blocked_create.data)
+
+        invoice = self._create_invoice()
+        self.assertEqual(invoice.status_code, status.HTTP_201_CREATED)
+        added = self._add_invoice_item(invoice.data["id"])
+        self.assertEqual(added.status_code, status.HTTP_201_CREATED)
+        blocked_update = self.client.patch(
+            self.url("cafe-invoice-detail", pk=invoice.data["id"]),
+            {"discount_type": "amount", "discount_value": "1000.00"},
+            format="json",
+        )
+        self.assertEqual(blocked_update.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("discount_type", blocked_update.data)
+
+        enabled = self.client.patch(
+            self.url("cafe-operational-policies"),
+            {"allow_discounts": True},
+            format="json",
+        )
+        self.assertEqual(enabled.status_code, status.HTTP_200_OK)
+        updated = self.client.patch(
+            self.url("cafe-invoice-detail", pk=invoice.data["id"]),
+            {"discount_type": "amount", "discount_value": "1000.00"},
+            format="json",
+        )
+        self.assertEqual(updated.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(updated.data["discount_total"]), Decimal("1000.00"))
+
+    def test_negative_stock_policy_blocks_checkout_until_enabled(self):
+        self.authenticate(self.manager)
+        patched = self.client.patch(
+            self.url("cafe-operational-policies"),
+            {"allow_negative_stock": False},
+            format="json",
+        )
+        self.assertEqual(patched.status_code, status.HTTP_200_OK)
+        invoice = self._create_invoice()
+        self.assertEqual(invoice.status_code, status.HTTP_201_CREATED)
+        added = self._add_invoice_item(invoice.data["id"], quantity=2)
+        self.assertEqual(added.status_code, status.HTTP_201_CREATED)
+        blocked = self.client.post(
+            self.url("cafe-invoice-checkout", pk=invoice.data["id"]),
+            {"payment_method": "card"},
+            format="json",
+        )
+        self.assertEqual(blocked.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("inventory", blocked.data)
+        self.ingredient.refresh_from_db()
+        self.assertEqual(self.ingredient.current_stock, Decimal("5.000"))
+        pending = self.client.get(
+            self.url("cafe-invoice-detail", pk=invoice.data["id"])
+        )
+        self.assertEqual(pending.data["status"], "pending_payment")
+
+        self.client.patch(
+            self.url("cafe-operational-policies"),
+            {"allow_negative_stock": True},
+            format="json",
+        )
+        paid = self.client.post(
+            self.url("cafe-invoice-checkout", pk=invoice.data["id"]),
+            {"payment_method": "card"},
+            format="json",
+        )
+        self.assertEqual(paid.status_code, status.HTTP_200_OK)
+        self.ingredient.refresh_from_db()
+        self.assertEqual(self.ingredient.current_stock, Decimal("-5.000"))
+
+    def test_settings_endpoint_aggregates_and_validates(self):
+        self.authenticate(self.manager)
+        settings_resp = self.client.get(self.url("cafe-settings"))
+        self.assertEqual(settings_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(settings_resp.data["timezone"], "Asia/Tehran")
+        self.assertTrue(settings_resp.data["allow_negative_stock"])
+        self.assertTrue(settings_resp.data["allow_discounts"])
+        self.assertEqual(len(settings_resp.data["payment_methods"]), 4)
+        self.assertEqual(
+            set(settings_resp.data["enabled_payment_codes"]),
+            {"cash", "card", "card_to_card", "online"},
+        )
+
+        self.authenticate(self.cashier)
+        self.assertEqual(
+            self.client.get(self.url("cafe-settings")).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.patch(
+                self.url("cafe-settings"),
+                {"brand_color": "#112233"},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.authenticate(self.staff)
+        self.assertEqual(
+            self.client.get(self.url("cafe-settings")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.authenticate(self.manager)
+        updated = self.client.patch(
+            self.url("cafe-settings"),
+            {
+                "brand_color": "#112233",
+                "tax_rate": "9.00",
+                "timezone": "Asia/Tehran",
+                "allow_discounts": False,
+            },
+            format="json",
+        )
+        self.assertEqual(updated.status_code, status.HTTP_200_OK)
+        self.assertEqual(updated.data["brand_color"], "#112233")
+        self.assertEqual(Decimal(str(updated.data["tax_rate"])), Decimal("9.00"))
+        self.assertFalse(updated.data["allow_discounts"])
+        self.cafe.refresh_from_db()
+        self.assertEqual(self.cafe.brand_color, "#112233")
+        self.assertEqual(self.cafe.tax_rate, Decimal("9.00"))
+        policies = self.client.get(self.url("cafe-operational-policies"))
+        self.assertFalse(policies.data["allow_discounts"])
+
+        self.assertEqual(
+            self.client.patch(
+                self.url("cafe-settings"),
+                {"timezone": "Invalid/Zone"},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.patch(
+                self.url("cafe-settings"),
+                {"brand_color": "blue"},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.patch(
+                self.url("cafe-settings"),
+                {"tax_rate": "120.00"},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_table_open_invoices_only_pending_invoices_of_that_table(self):
+        from uuid import uuid4
+
+        other_table = CafeTable.objects.create(cafe=self.cafe, table_number="8")
+        order1 = CafeOrder.objects.create(
+            cafe=self.cafe,
+            table=self.table,
+            session_token=uuid4(),
+            order_number="ORD-OPEN-1",
+            status=CafeOrder.Status.REGISTERED,
+            subtotal=Decimal("50000.00"),
+            total_price=Decimal("50000.00"),
+        )
+        order2 = CafeOrder.objects.create(
+            cafe=self.cafe,
+            table=self.table,
+            session_token=uuid4(),
+            order_number="ORD-PAID-2",
+            status=CafeOrder.Status.REGISTERED,
+            subtotal=Decimal("50000.00"),
+            total_price=Decimal("50000.00"),
+        )
+        order3 = CafeOrder.objects.create(
+            cafe=self.cafe,
+            table=other_table,
+            session_token=uuid4(),
+            order_number="ORD-OPEN-3",
+            status=CafeOrder.Status.REGISTERED,
+            subtotal=Decimal("50000.00"),
+            total_price=Decimal("50000.00"),
+        )
+        open_invoice = CafeInvoice.objects.create(
+            cafe=self.cafe,
+            order=order1,
+            invoice_number="INV-OPEN-1",
+            status=CafeInvoice.Status.PENDING_PAYMENT,
+            subtotal=Decimal("50000.00"),
+            total_price=Decimal("50000.00"),
+        )
+        CafeInvoice.objects.create(
+            cafe=self.cafe,
+            order=order2,
+            invoice_number="INV-PAID-2",
+            status=CafeInvoice.Status.PAID,
+            subtotal=Decimal("50000.00"),
+            total_price=Decimal("50000.00"),
+        )
+        CafeInvoice.objects.create(
+            cafe=self.cafe,
+            order=order3,
+            invoice_number="INV-OPEN-3",
+            status=CafeInvoice.Status.PENDING_PAYMENT,
+            subtotal=Decimal("50000.00"),
+            total_price=Decimal("50000.00"),
+        )
+
+        for user in (self.manager, self.cashier, self.accountant):
+            self.authenticate(user)
+            response = self.client.get(
+                self.url("cafe-table-open-invoices", pk=self.table.pk)
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(len(response.data), 1)
+            self.assertEqual(response.data[0]["id"], open_invoice.id)
+            self.assertEqual(response.data[0]["invoice_number"], "INV-OPEN-1")
+        self.authenticate(self.staff)
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-table-open-invoices", pk=self.table.pk)
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.authenticate(self.manager)
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-table-open-invoices", pk=999999)
+            ).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )

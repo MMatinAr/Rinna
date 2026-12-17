@@ -108,6 +108,8 @@ erDiagram
 - InventoryTransaction: دفتر تغییرناپذیر گردش انبار با نوع purchase/purchase_return/order_deduction/order_return/invoice_deduction/refund_return/adjustment/waste.
 - Supplier، PurchaseReceipt و PurchaseReceiptItem: تأمین‌کننده، رسید خرید با ردیف‌های snapshot و بهای میانگین موزون، و وضعیت active/voided. هر رسید فعال یک `purchase_receipt` روی سفارش توزیع‌کننده یا سفارش بازار رستری (`RoasteryPurchaseOrder.purchase_receipt` با `received_at/received_by`) دارد؛ سفارش رستری فقط پس از وضعیت `delivered` و با نگاشت بسته‌ها به کالای کاتالوگ/ماده کافه رسید می‌سازد. سفارش‌های تأمین در API فقط نمایش تجمیعی دارند و سفارش موازی ذخیره نمی‌شود.
 - MenuPriceProposal: پیشنهاد بازبینی قیمت محصول یا افزودنی پس از تغییر میانگین بهای ماده اولیه در رسید خرید؛ مبلغ/هزینهٔ قبلی و جدید، قیمت فعلی و پیشنهادی (با حفظ درصد سود فعلی)، رسید مبنا، وضعیت `pending/reviewed/dismissed`، یادداشت و `reviewed_by/reviewed_at`. قیمت منو خودکار تغییر نمی‌کند.
+- CafePaymentMethod: فعال/غیرفعال‌کردن چهار روش پرداخت ثابت (`cash`، `card`، `card_to_card`، `online`) برای هر کافه؛ پیش‌فرض همه فعال و انتخاب روش غیرفعال در تسویه/پرداخت جدید رد می‌شود.
+- CafeOperationalSettings: سیاست‌های عملیاتی هر کافه با `timezone` (پیش‌فرض `Asia/Tehran`)، `allow_negative_stock` (پیش‌فرض فعال) و `allow_discounts` (پیش‌فرض فعال)؛ منع منفی‌شدن موجودی در کسر انبار و منع ثبت تخفیف وقتی غیرفعال باشند. فاکتورهای باز هر میز فاکتورهای `pending_payment` متصل به سفارش‌های آن میز هستند.
 
 تصویر محصول در فیلد CafeProduct.image ذخیره می‌شود. منوی دیجیتال نباید نسخه جداگانه‌ای از عکس یا قیمت بسازد.
 

@@ -1640,3 +1640,42 @@ class MenuPriceProposal(models.Model):
 
     def __str__(self) -> str:
         return f"پیشنهاد قیمت {self.ingredient} — {self.get_status_display()}"
+
+
+class CafePaymentMethod(models.Model):
+    """Enable or disable one of the fixed payment methods for a cafe."""
+
+    cafe = models.ForeignKey(
+        Cafe, on_delete=models.CASCADE, related_name="payment_methods"
+    )
+    code = models.CharField(max_length=24, choices=CafeInvoice.PaymentMethod.choices)
+    is_enabled = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cafe", "code"], name="uq_cafe_payment_method"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.cafe} — {self.get_code_display()}"
+
+
+class CafeOperationalSettings(models.Model):
+    """Per-cafe operational policies used by sales and inventory flows."""
+
+    cafe = models.OneToOneField(
+        Cafe, on_delete=models.CASCADE, related_name="operational_settings"
+    )
+    timezone = models.CharField(max_length=64, default="Asia/Tehran")
+    allow_negative_stock = models.BooleanField(default=True)
+    allow_discounts = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"تنظیمات عملیاتی {self.cafe}"
