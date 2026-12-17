@@ -1,4 +1,6 @@
+import hashlib
 import io
+import secrets
 from datetime import datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import uuid4
@@ -20,6 +22,8 @@ from .models import (
     CafeCartItem,
     CafeCartItemAddon,
     CafeEmployee,
+    CafeEmployeeActivity,
+    CafeEmployeeInvitation,
     CafeIdempotencyRecord,
     CafeInvoice,
     CafeInvoiceItem,
@@ -151,6 +155,280 @@ def ensure_not_last_manager(membership: CafeEmployee) -> None:
     ).exclude(pk=membership.pk)
     if not other_managers.exists():
         raise ValidationError("کافه باید حداقل یک مدیر فعال داشته باشد.")
+
+
+INVITATION_TTL = timedelta(days=7)
+
+
+def _hash_invitation_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _log_employee_activity(*, membership, actor, action, details=None) -> None:
+    CafeEmployeeActivity.objects.create(
+        cafe=membership.cafe,
+        membership=membership,
+        actor=actor,
+        action=action,
+        details=details or {},
+    )
+
+
+def _blacklist_user_sessions(user) -> int:
+    """Invalidate every outstanding refresh token of one user."""
+    from rest_framework_simplejwt.token_blacklist.models import (
+        BlacklistedToken,
+        OutstandingToken,
+    )
+
+    revoked = 0
+    now = timezone.now()
+    for token in OutstandingToken.objects.filter(user=user, expires_at__gt=now):
+        _blacklisted, created = BlacklistedToken.objects.get_or_create(token=token)
+        if created:
+            revoked += 1
+    return revoked
+
+
+def _issue_employee_invitation(*, membership, actor):
+    now = timezone.now()
+    token = secrets.token_urlsafe(32)
+    CafeEmployeeInvitation.objects.filter(
+        membership=membership, status=CafeEmployeeInvitation.Status.PENDING
+    ).update(status=CafeEmployeeInvitation.Status.REVOKED, updated_at=now)
+    invitation = CafeEmployeeInvitation.objects.create(
+        cafe=membership.cafe,
+        membership=membership,
+        token_hash=_hash_invitation_token(token),
+        expires_at=now + INVITATION_TTL,
+        created_by=actor,
+    )
+    return invitation, token
+
+
+@transaction.atomic
+def add_existing_cafe_employee(*, cafe, user, role, actor):
+    """Attach an existing active user to the cafe immediately (legacy username flow)."""
+    if role not in CafeEmployee.Role.values:
+        raise ValidationError({"role": "نقش انتخاب‌شده معتبر نیست."})
+    membership, created = CafeEmployee.objects.get_or_create(
+        cafe=cafe, user=user, defaults={"role": role, "is_active": True}
+    )
+    if not created:
+        raise ValidationError({"username": "این کاربر پیش‌تر عضو این کافه است."})
+    _log_employee_activity(
+        membership=membership, actor=actor,
+        action=CafeEmployeeActivity.Action.INVITED,
+        details={"mode": "username", "role": role},
+    )
+    return membership
+
+
+@transaction.atomic
+def invite_cafe_employee_by_phone(*, cafe, actor, phone, role):
+    """Create or reuse a user by mobile and issue a one-time activation token."""
+    if role not in CafeEmployee.Role.values:
+        raise ValidationError({"role": "نقش انتخاب‌شده معتبر نیست."})
+    User = get_user_model()
+    target = User.objects.filter(phone=phone).first()
+    if target is None:
+        if User.objects.filter(username__iexact=phone).exists():
+            raise ValidationError({"phone": "نام کاربری این شماره قبلاً ثبت شده است."})
+        target = User(username=phone, phone=phone, is_active=False)
+        target.set_unusable_password()
+        target.save()
+    membership = (
+        CafeEmployee.objects.select_for_update()
+        .filter(cafe=cafe, user=target)
+        .first()
+    )
+    if membership is not None and membership.is_active:
+        raise ValidationError({"phone": "این کاربر پیش‌تر عضو این کافه است."})
+    if membership is None:
+        membership = CafeEmployee.objects.create(
+            cafe=cafe, user=target, role=role, is_active=False
+        )
+    else:
+        if CafeEmployeeInvitation.objects.filter(
+            membership=membership, status=CafeEmployeeInvitation.Status.PENDING
+        ).exists():
+            raise ValidationError({"phone": "برای این شماره دعوت در انتظار پذیرش وجود دارد."})
+        membership.role = role
+        membership.is_active = False
+        membership.save(update_fields=["role", "is_active", "updated_at"])
+    invitation, token = _issue_employee_invitation(membership=membership, actor=actor)
+    _log_employee_activity(
+        membership=membership, actor=actor,
+        action=CafeEmployeeActivity.Action.INVITED,
+        details={"mode": "phone", "role": role, "invitation_id": invitation.pk},
+    )
+    return membership, invitation, token
+
+
+@transaction.atomic
+def resend_employee_invitation(*, membership, actor):
+    membership = (
+        CafeEmployee.objects.select_for_update()
+        .select_related("cafe", "user")
+        .get(pk=membership.pk)
+    )
+    if membership.is_active:
+        raise ValidationError("این کارمند فعال است و به دعوت نیاز ندارد.")
+    if not membership.invitations.exists():
+        raise ValidationError("برای این کارمند دعوتی ثبت نشده است.")
+    invitation, token = _issue_employee_invitation(membership=membership, actor=actor)
+    _log_employee_activity(
+        membership=membership, actor=actor,
+        action=CafeEmployeeActivity.Action.INVITATION_RESENT,
+        details={"invitation_id": invitation.pk},
+    )
+    return invitation, token
+
+
+@transaction.atomic
+def accept_cafe_employee_invitation(*, token, password=None):
+    if not token:
+        raise ValidationError({"token": "توکن دعوت‌نامه لازم است."})
+    invitation = (
+        CafeEmployeeInvitation.objects.select_for_update()
+        .select_related("membership__user", "membership__cafe", "cafe")
+        .filter(token_hash=_hash_invitation_token(str(token).strip()))
+        .first()
+    )
+    if invitation is None:
+        raise ValidationError({"token": "دعوت‌نامه معتبر نیست."})
+    if invitation.status != CafeEmployeeInvitation.Status.PENDING:
+        raise ValidationError({"token": "این دعوت‌نامه قبلاً استفاده یا لغو شده است."})
+    now = timezone.now()
+    if invitation.expires_at < now:
+        invitation.status = CafeEmployeeInvitation.Status.EXPIRED
+        invitation.save(update_fields=["status", "updated_at"])
+        raise ValidationError(
+            {"token": "این دعوت‌نامه منقضی شده است؛ از مدیر کافه ارسال مجدد بخواهید."}
+        )
+    membership = invitation.membership
+    user = membership.user
+    if not user.has_usable_password():
+        if not password:
+            raise ValidationError(
+                {"password": "تعیین گذرواژه برای فعال‌سازی حساب لازم است."}
+            )
+        from django.contrib.auth.password_validation import validate_password
+
+        try:
+            validate_password(password, user)
+        except ValidationError as error:
+            raise ValidationError({"password": list(error.messages)})
+        user.set_password(password)
+        user.is_active = True
+        user.save(update_fields=["password", "is_active"])
+    elif not user.is_active:
+        user.is_active = True
+        user.save(update_fields=["is_active"])
+    membership.is_active = True
+    membership.save(update_fields=["is_active", "updated_at"])
+    invitation.status = CafeEmployeeInvitation.Status.ACCEPTED
+    invitation.accepted_at = now
+    invitation.save(update_fields=["status", "accepted_at", "updated_at"])
+    _log_employee_activity(
+        membership=membership, actor=user,
+        action=CafeEmployeeActivity.Action.INVITATION_ACCEPTED,
+        details={"invitation_id": invitation.pk},
+    )
+    return membership, user
+
+
+@transaction.atomic
+def update_cafe_employee(*, membership, actor, role=None, is_active=None):
+    membership = (
+        CafeEmployee.objects.select_for_update()
+        .select_related("cafe", "user")
+        .get(pk=membership.pk)
+    )
+    old_role = membership.role
+    old_active = membership.is_active
+    new_role = old_role if role is None else role
+    new_active = old_active if is_active is None else bool(is_active)
+    if new_role not in CafeEmployee.Role.values:
+        raise ValidationError({"role": "نقش انتخاب‌شده معتبر نیست."})
+    if (
+        old_role == CafeEmployee.Role.MANAGER
+        and old_active
+        and (new_role != CafeEmployee.Role.MANAGER or not new_active)
+    ):
+        ensure_not_last_manager(membership)
+    membership.role = new_role
+    membership.is_active = new_active
+    membership.save(update_fields=["role", "is_active", "updated_at"])
+    if new_role != old_role:
+        _log_employee_activity(
+            membership=membership, actor=actor,
+            action=CafeEmployeeActivity.Action.ROLE_CHANGED,
+            details={"from": old_role, "to": new_role},
+        )
+    if old_active and not new_active:
+        CafeEmployeeInvitation.objects.filter(
+            membership=membership, status=CafeEmployeeInvitation.Status.PENDING
+        ).update(status=CafeEmployeeInvitation.Status.REVOKED, updated_at=timezone.now())
+        revoked = _blacklist_user_sessions(membership.user)
+        _log_employee_activity(
+            membership=membership, actor=actor,
+            action=CafeEmployeeActivity.Action.DEACTIVATED,
+            details={"sessions_revoked": revoked},
+        )
+    elif not old_active and new_active:
+        _log_employee_activity(
+            membership=membership, actor=actor,
+            action=CafeEmployeeActivity.Action.REACTIVATED,
+            details={"role": new_role},
+        )
+    return membership
+
+
+@transaction.atomic
+def deactivate_cafe_employee_membership(*, membership, actor):
+    membership = (
+        CafeEmployee.objects.select_for_update()
+        .select_related("cafe", "user")
+        .get(pk=membership.pk)
+    )
+    had_active = membership.is_active
+    if had_active:
+        ensure_not_last_manager(membership)
+    revoked_invitations = CafeEmployeeInvitation.objects.filter(
+        membership=membership, status=CafeEmployeeInvitation.Status.PENDING
+    ).update(status=CafeEmployeeInvitation.Status.REVOKED, updated_at=timezone.now())
+    if had_active:
+        membership.is_active = False
+        membership.save(update_fields=["is_active", "updated_at"])
+    revoked_sessions = _blacklist_user_sessions(membership.user) if had_active else 0
+    if had_active or revoked_invitations:
+        _log_employee_activity(
+            membership=membership, actor=actor,
+            action=CafeEmployeeActivity.Action.REMOVED,
+            details={
+                "was_active": had_active,
+                "sessions_revoked": revoked_sessions,
+                "revoked_invitations": revoked_invitations,
+            },
+        )
+    return membership
+
+
+@transaction.atomic
+def revoke_cafe_employee_sessions(*, membership, actor):
+    membership = (
+        CafeEmployee.objects.select_for_update()
+        .select_related("cafe", "user")
+        .get(pk=membership.pk)
+    )
+    revoked = _blacklist_user_sessions(membership.user)
+    _log_employee_activity(
+        membership=membership, actor=actor,
+        action=CafeEmployeeActivity.Action.SESSIONS_REVOKED,
+        details={"revoked": revoked},
+    )
+    return revoked
 
 
 def deactivate_table(table: CafeTable) -> CafeTable:

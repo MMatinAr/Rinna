@@ -343,7 +343,7 @@ class EmployeeTests(CafeApiTestCase):
             CafeEmployee.objects.filter(pk=self.manager_membership.pk).exists()
         )
 
-    def test_manager_is_removed_when_another_manager_stays(self):
+    def test_manager_is_deactivated_when_another_manager_stays(self):
         self.staff_membership.role = CafeEmployee.Role.MANAGER
         self.staff_membership.save(update_fields=["role"])
         self.authenticate(self.manager)
@@ -353,8 +353,186 @@ class EmployeeTests(CafeApiTestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
-        self.assertFalse(
-            CafeEmployee.objects.filter(pk=self.manager_membership.pk).exists()
+        self.manager_membership.refresh_from_db()
+        self.assertFalse(self.manager_membership.is_active)
+
+    def test_phone_invitation_creates_inactive_account_and_accept_activates(self):
+        self.authenticate(self.manager)
+        response = self.client.post(
+            self.url("cafe-employee-list"),
+            {"phone": "09121112233", "role": CafeEmployee.Role.CASHIER},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertIn("invitation_token", response.data)
+        self.assertFalse(response.data["is_active"])
+        self.assertEqual(response.data["phone"], "09121112233")
+        invitee = User.objects.get(username="09121112233")
+        self.assertFalse(invitee.is_active)
+        self.assertFalse(invitee.has_usable_password())
+        membership = CafeEmployee.objects.get(cafe=self.cafe, user=invitee)
+        self.assertFalse(membership.is_active)
+        self.assertEqual(membership.invitations.get().status, "pending")
+
+        token = response.data["invitation_token"]
+        self.client.force_authenticate(user=None)
+        accepted = self.client.post(
+            reverse("cafe-employee-invite-accept"),
+            {"token": token, "password": "StrongPass-2026"},
+            format="json",
+        )
+        self.assertEqual(accepted.status_code, status.HTTP_200_OK)
+        self.assertIn("access", accepted.data)
+        invitee.refresh_from_db()
+        membership.refresh_from_db()
+        self.assertTrue(invitee.is_active)
+        self.assertTrue(invitee.check_password("StrongPass-2026"))
+        self.assertTrue(membership.is_active)
+        self.assertEqual(membership.invitations.get().status, "accepted")
+        replay = self.client.post(
+            reverse("cafe-employee-invite-accept"),
+            {"token": token, "password": "StrongPass-2026"},
+            format="json",
+        )
+        self.assertEqual(replay.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_resend_invitation_revokes_old_token(self):
+        self.authenticate(self.manager)
+        created = self.client.post(
+            self.url("cafe-employee-list"),
+            {"phone": "09121112244"},
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        membership_id = created.data["id"]
+        old_token = created.data["invitation_token"]
+        resent = self.client.post(
+            self.url("cafe-employee-resend-invite", pk=membership_id)
+        )
+        self.assertEqual(resent.status_code, status.HTTP_200_OK)
+        self.assertNotEqual(resent.data["invitation_token"], old_token)
+        self.client.force_authenticate(user=None)
+        old = self.client.post(
+            reverse("cafe-employee-invite-accept"),
+            {"token": old_token, "password": "StrongPass-2026"},
+            format="json",
+        )
+        self.assertEqual(old.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_removing_employee_deactivates_and_revokes_sessions(self):
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        self.staff_membership.role = CafeEmployee.Role.CASHIER
+        self.staff_membership.save(update_fields=["role"])
+        RefreshToken.for_user(self.staff)
+        self.authenticate(self.manager)
+        response = self.client.delete(
+            self.url("cafe-employee-detail", pk=self.staff_membership.pk)
+        )
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.staff_membership.refresh_from_db()
+        self.assertFalse(self.staff_membership.is_active)
+        self.assertTrue(
+            BlacklistedToken.objects.filter(token__user=self.staff).exists()
+        )
+        self.assertTrue(
+            self.staff_membership.activities.filter(
+                action="removed", actor=self.manager
+            ).exists()
+        )
+        reactivated = self.client.patch(
+            self.url("cafe-employee-detail", pk=self.staff_membership.pk),
+            {"is_active": True},
+            format="json",
+        )
+        self.assertEqual(reactivated.status_code, status.HTTP_200_OK)
+        self.staff_membership.refresh_from_db()
+        self.assertTrue(self.staff_membership.is_active)
+
+    def test_revoke_sessions_and_activity_list_manager_only(self):
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        RefreshToken.for_user(self.staff)
+        self.authenticate(self.manager)
+        response = self.client.post(
+            self.url("cafe-employee-revoke-sessions", pk=self.staff_membership.pk)
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(response.data["revoked"], 1)
+        self.assertTrue(
+            BlacklistedToken.objects.filter(token__user=self.staff).exists()
+        )
+        self.authenticate(self.staff)
+        self.assertEqual(
+            self.client.get(self.url("cafe-employee-activity")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.authenticate(self.manager)
+        activities = self.client.get(
+            self.url("cafe-employee-activity"),
+            {"employeeId": self.staff_membership.pk},
+        )
+        self.assertEqual(activities.status_code, status.HTTP_200_OK)
+        rows = (
+            activities.data["results"]
+            if isinstance(activities.data, dict)
+            else activities.data
+        )
+        self.assertEqual(rows[0]["action"], "sessions_revoked")
+        self.assertEqual(rows[0]["actor_username"], "cafe_manager")
+
+    def test_role_matrix_for_sensitive_reads_and_writes(self):
+        cashier = User.objects.create_user(
+            username="cafe_cashier_matrix", password="Cashier-pass-2026"
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe, user=cashier, role=CafeEmployee.Role.CASHIER
+        )
+        accountant = User.objects.create_user(
+            username="cafe_accountant_matrix", password="Accountant-pass-2026"
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe, user=accountant, role=CafeEmployee.Role.ACCOUNTANT
+        )
+        self.authenticate(cashier)
+        self.assertEqual(
+            self.client.get(self.url("cafe-expense-list")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(self.url("cafe-report-sales")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(self.url("cafe-dashboard")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(self.url("cafe-invoice-list")).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(self.url("cafe-shift-list")).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.patch(
+                self.url("cafe-employee-detail", pk=self.staff_membership.pk),
+                {"role": CafeEmployee.Role.MANAGER},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.authenticate(accountant)
+        self.assertEqual(
+            self.client.get(self.url("cafe-expense-list")).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(self.url("cafe-report-sales")).status_code,
+            status.HTTP_200_OK,
         )
 
     def test_employee_of_another_cafe_is_not_reachable(self):
@@ -3685,7 +3863,7 @@ class ShiftExpenseReportTests(CafeApiTestCase):
         self.authenticate(self.staff)
         self.assertEqual(
             self.client.get(self.url("cafe-dashboard")).status_code,
-            status.HTTP_200_OK,
+            status.HTTP_403_FORBIDDEN,
         )
         self.authenticate(self.outsider)
         self.assertEqual(
@@ -4719,6 +4897,7 @@ class InvoicePosFinanceTests(CafeApiTestCase):
         )
         self.assertEqual(snapshot.unit_cost, Decimal("500.0000"))
 
+        self.authenticate(self.manager)
         today = timezone.localdate()
         report_params = {
             "from": today.isoformat(),

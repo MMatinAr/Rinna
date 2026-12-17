@@ -1,9 +1,11 @@
 from django.urls import path
 
 from .views import (
+    AcceptCafeEmployeeInviteView,
     AddonRecipeItemViewSet,
     AddonViewSet,
     CafeDashboardViewSet,
+    CafeEmployeeActivityViewSet,
     CafeEmployeeViewSet,
     CafeInvoiceViewSet,
     CafeOrderViewSet,
@@ -92,6 +94,11 @@ urlpatterns = [
         name="cafe-employee-list",
     ),
     path(
+        "<str:cafe_slug>/employees/activity/",
+        CafeEmployeeActivityViewSet.as_view({"get": "list"}),
+        name="cafe-employee-activity",
+    ),
+    path(
         "<str:cafe_slug>/employees/<int:pk>/",
         CafeEmployeeViewSet.as_view(
             {
@@ -101,6 +108,16 @@ urlpatterns = [
             }
         ),
         name="cafe-employee-detail",
+    ),
+    path(
+        "<str:cafe_slug>/employees/<int:pk>/resend-invite/",
+        CafeEmployeeViewSet.as_view({"post": "resend_invite"}),
+        name="cafe-employee-resend-invite",
+    ),
+    path(
+        "<str:cafe_slug>/employees/<int:pk>/revoke-sessions/",
+        CafeEmployeeViewSet.as_view({"post": "revoke_sessions"}),
+        name="cafe-employee-revoke-sessions",
     ),
     path(
         "<str:cafe_slug>/tables/",

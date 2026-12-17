@@ -10,6 +10,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.utils.encoders import JSONEncoder as DRFJSONEncoder
+from rest_framework.views import APIView
 
 from apps.roasteries.api_errors import run_service
 from apps.roasteries.models import (
@@ -37,6 +38,7 @@ from .models import (
     AddonRecipeItem,
     Cafe,
     CafeEmployee,
+    CafeEmployeeActivity,
     CafeInvoice,
     CafeShift,
     DigitalMenuSettings,
@@ -61,8 +63,11 @@ from .models import (
 from .serializers import (
     AddonRecipeItemSerializer,
     AddonSerializer,
+    CafeEmployeeActivitySerializer,
     CafeEmployeeCreateSerializer,
+    CafeEmployeeInviteAcceptSerializer,
     CafeEmployeeSerializer,
+    CafeEmployeeUpdateSerializer,
     CafePartnershipRequestCreateSerializer,
     CafeProductAddonSerializer,
     CafeProductCompanionGroupSerializer,
@@ -110,6 +115,8 @@ from .serializers import (
     PublicTableSerializer,
 )
 from .services import (
+    accept_cafe_employee_invitation,
+    deactivate_cafe_employee_membership,
     deactivate_companion_group,
     _range_datetimes,
     archive_product,
@@ -147,6 +154,9 @@ from .services import (
     deactivate_supplier,
     record_inventory_transaction,
     refund_cafe_invoice,
+    resend_employee_invitation,
+    revoke_cafe_employee_sessions,
+    update_cafe_employee,
     remove_cafe_invoice_item,
     rotate_table_qr_token,
     run_idempotent,
@@ -174,6 +184,7 @@ class CafeAccessMixin:
 
     membership = None
     write_roles = frozenset({CafeEmployee.Role.MANAGER})
+    read_roles = None
     action_write_roles = {}
 
     def can_write(self, membership):
@@ -197,8 +208,14 @@ class CafeAccessMixin:
             raise PermissionDenied("این کافه فعال نیست.")
 
         is_write = request.method not in permissions.SAFE_METHODS
+        if (
+            not is_write
+            and self.read_roles is not None
+            and membership.role not in self.read_roles
+        ):
+            raise PermissionDenied("دسترسی این بخش برای این نقش فعال نیست.")
         if is_write and not self.can_write(membership):
-            raise PermissionDenied("فقط مدیر کافه یا صندوق‌دار مجاز به این عملیات است.")
+            raise PermissionDenied("فقط مدیر کافه یا نقش‌های مجاز می‌توانند این عملیات را انجام دهند.")
 
         self.membership = membership
 
@@ -318,6 +335,7 @@ class CafeEmployeeViewSet(CafeAccessMixin, viewsets.ModelViewSet):
         return (
             CafeEmployee.objects.filter(cafe=self.membership.cafe)
             .select_related("user")
+            .prefetch_related("invitations")
             .order_by("id")
         )
 
@@ -326,13 +344,91 @@ class CafeEmployeeViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             return CafeEmployeeCreateSerializer
         return CafeEmployeeSerializer
 
-    def perform_update(self, serializer):
-        run_service(ensure_not_last_manager, membership=serializer.instance)
-        serializer.save()
+    def partial_update(self, request, *args, **kwargs):
+        membership = self.get_object()
+        serializer = CafeEmployeeUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        updated = run_service(
+            update_cafe_employee,
+            membership=membership,
+            actor=request.user,
+            role=serializer.validated_data.get("role"),
+            is_active=serializer.validated_data.get("is_active"),
+        )
+        return Response(CafeEmployeeSerializer(updated).data)
 
     def perform_destroy(self, instance):
-        run_service(ensure_not_last_manager, membership=instance)
-        instance.delete()
+        run_service(
+            deactivate_cafe_employee_membership,
+            membership=instance,
+            actor=self.request.user,
+        )
+
+    @action(detail=True, methods=["post"], url_path="resend-invite")
+    def resend_invite(self, request, *args, **kwargs):
+        membership = self.get_object()
+        invitation, token = run_service(
+            resend_employee_invitation,
+            membership=membership,
+            actor=request.user,
+        )
+        return Response(
+            {
+                "employee_id": membership.pk,
+                "invitation_token": token,
+                "expires_at": invitation.expires_at.isoformat(),
+            }
+        )
+
+    @action(detail=True, methods=["post"], url_path="revoke-sessions")
+    def revoke_sessions(self, request, *args, **kwargs):
+        membership = self.get_object()
+        revoked = run_service(
+            revoke_cafe_employee_sessions,
+            membership=membership,
+            actor=request.user,
+        )
+        return Response(
+            {"detail": "نشست‌های این کارمند باطل شد.", "revoked": revoked}
+        )
+
+
+class CafeEmployeeActivityViewSet(CafeAccessMixin, viewsets.ReadOnlyModelViewSet):
+    serializer_class = CafeEmployeeActivitySerializer
+    read_roles = frozenset({CafeEmployee.Role.MANAGER})
+
+    def get_queryset(self):
+        queryset = CafeEmployeeActivity.objects.filter(
+            cafe=self.membership.cafe
+        ).select_related("actor", "membership__user")
+        employee_id = self.request.query_params.get("employeeId")
+        if employee_id:
+            if not employee_id.isdigit():
+                raise ValidationError({"employeeId": "شناسه کارمند معتبر نیست."})
+            queryset = queryset.filter(membership_id=int(employee_id))
+        return queryset
+
+
+class AcceptCafeEmployeeInviteView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth-login"
+
+    def post(self, request):
+        serializer = CafeEmployeeInviteAcceptSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        membership, user = run_service(
+            accept_cafe_employee_invitation,
+            token=serializer.validated_data["token"],
+            password=serializer.validated_data.get("password") or None,
+        )
+        from apps.accounts.views import build_token_payload
+
+        payload = build_token_payload(user)
+        payload["detail"] = "دعوت‌نامه پذیرفته شد و حساب فعال است."
+        payload["cafe"] = {"slug": membership.cafe.slug, "role": membership.role}
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class CafeTableViewSet(CafeAccessMixin, viewsets.ModelViewSet):
@@ -1031,6 +1127,7 @@ class ExpenseCategoryViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     write_roles = frozenset(
         {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
     )
+    read_roles = write_roles
 
     def get_queryset(self):
         queryset = ExpenseCategory.objects.filter(cafe=self.membership.cafe)
@@ -1061,6 +1158,7 @@ class ExpenseViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     write_roles = frozenset(
         {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
     )
+    read_roles = write_roles
 
     def get_queryset(self):
         queryset = Expense.objects.filter(cafe=self.membership.cafe).select_related(
@@ -1098,6 +1196,9 @@ class CafeDashboardViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     """Manager dashboard for one cafe; defaults to today."""
 
     serializer_class = CafeInvoiceSerializer
+    read_roles = frozenset(
+        {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
+    )
 
     def list(self, request, *args, **kwargs):
         from_date, to_date = run_service(
@@ -1119,6 +1220,9 @@ class CafeReportViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     """Sales, product, payment, expense, shift and inventory reports."""
 
     serializer_class = CafeInvoiceSerializer
+    read_roles = frozenset(
+        {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
+    )
 
     def _range(self):
         return run_service(
@@ -1456,6 +1560,7 @@ class SupplierViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     write_roles = frozenset(
         {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
     )
+    read_roles = write_roles
 
     def get_queryset(self):
         queryset = Supplier.objects.filter(cafe=self.membership.cafe)
@@ -1495,6 +1600,7 @@ class PurchaseReceiptViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     write_roles = frozenset(
         {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
     )
+    read_roles = write_roles
 
     def get_queryset(self):
         queryset = (

@@ -14,6 +14,7 @@ from .models import (
     CafeCartItem,
     CafeCartItemAddon,
     CafeEmployee,
+    CafeEmployeeActivity,
     CafeInvoice,
     CafeInvoiceItem,
     CafeInvoiceItemAddon,
@@ -42,7 +43,12 @@ from .models import (
     Supplier,
 )
 
-from .services import shift_payment_summary, table_qr_url
+from .services import (
+    add_existing_cafe_employee,
+    invite_cafe_employee_by_phone,
+    shift_payment_summary,
+    table_qr_url,
+)
 
 
 class DigitalMenuSettingsSerializer(serializers.ModelSerializer):
@@ -130,21 +136,49 @@ class CafeSerializer(serializers.ModelSerializer):
 
 class CafeEmployeeSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source="user.username", read_only=True)
+    phone = serializers.CharField(source="user.phone", read_only=True)
+    invitation_status = serializers.SerializerMethodField()
 
     class Meta:
         model = CafeEmployee
-        fields = ["id", "username", "role", "is_active", "created_at"]
-        read_only_fields = ["id", "username", "created_at"]
+        fields = ["id", "username", "phone", "role", "is_active", "invitation_status", "created_at"]
+        read_only_fields = ["id", "username", "phone", "invitation_status", "created_at"]
+
+    def get_invitation_status(self, obj):
+        return (
+            obj.invitations.order_by("-created_at")
+            .values_list("status", flat=True)
+            .first()
+        )
 
 
 class CafeEmployeeCreateSerializer(serializers.Serializer):
-    username = serializers.CharField(max_length=150)
+    username = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    phone = serializers.CharField(max_length=32, required=False, allow_blank=True)
     role = serializers.ChoiceField(
         choices=CafeEmployee.Role.choices, default=CafeEmployee.Role.EMPLOYEE
     )
 
+    def validate(self, attrs):
+        username = (attrs.get("username") or "").strip()
+        phone = (attrs.get("phone") or "").strip()
+        if not username and not phone:
+            raise serializers.ValidationError(
+                {"username": "نام کاربری یا شماره موبایل را وارد کنید."}
+            )
+        if username and phone:
+            raise serializers.ValidationError(
+                {"phone": "فقط یکی از نام کاربری یا شماره موبایل را وارد کنید."}
+            )
+        attrs["username"] = username
+        attrs["phone"] = phone
+        return attrs
+
     def validate_username(self, value):
-        user = get_user_model().objects.filter(username__iexact=value.strip()).first()
+        value = value.strip()
+        if not value:
+            return ""
+        user = get_user_model().objects.filter(username__iexact=value).first()
         if user is None:
             raise serializers.ValidationError("کاربری با این نام کاربری یافت نشد.")
         if CafeEmployee.objects.filter(cafe=self.context["cafe"], user=user).exists():
@@ -152,15 +186,72 @@ class CafeEmployeeCreateSerializer(serializers.Serializer):
         self.user = user
         return user.username
 
+    def validate_phone(self, value):
+        value = value.strip()
+        if not value:
+            return ""
+        return normalize_iran_mobile(value)
+
     def create(self, validated_data):
-        return CafeEmployee.objects.create(
-            cafe=self.context["cafe"],
-            user=self.user,
-            role=validated_data["role"],
+        cafe = self.context["cafe"]
+        actor = self.context["request"].user
+        role = validated_data["role"]
+        if validated_data.get("phone"):
+            membership, invitation, token = invite_cafe_employee_by_phone(
+                cafe=cafe, actor=actor, phone=validated_data["phone"], role=role
+            )
+            self.invitation_token = token
+            self.invitation_expires_at = invitation.expires_at
+            return membership
+        return add_existing_cafe_employee(
+            cafe=cafe, user=self.user, role=role, actor=actor
         )
 
     def to_representation(self, instance):
-        return CafeEmployeeSerializer(instance).data
+        data = CafeEmployeeSerializer(instance).data
+        token = getattr(self, "invitation_token", None)
+        if token:
+            expires_at = getattr(self, "invitation_expires_at", None)
+            data["invitation_token"] = token
+            data["invitation_expires_at"] = (
+                expires_at.isoformat() if expires_at else None
+            )
+        return data
+
+
+class CafeEmployeeUpdateSerializer(serializers.Serializer):
+    role = serializers.ChoiceField(choices=CafeEmployee.Role.choices, required=False)
+    is_active = serializers.BooleanField(required=False)
+
+
+class CafeEmployeeInviteAcceptSerializer(serializers.Serializer):
+    token = serializers.CharField(max_length=200)
+    password = serializers.CharField(
+        max_length=128, required=False, allow_blank=True, write_only=True
+    )
+
+
+class CafeEmployeeActivitySerializer(serializers.ModelSerializer):
+    employee_username = serializers.CharField(
+        source="membership.user.username", read_only=True
+    )
+    actor_username = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CafeEmployeeActivity
+        fields = [
+            "id",
+            "membership",
+            "employee_username",
+            "actor_username",
+            "action",
+            "details",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_actor_username(self, obj):
+        return obj.actor.get_username() if obj.actor_id else None
 
 
 class CafeTableSerializer(serializers.ModelSerializer):

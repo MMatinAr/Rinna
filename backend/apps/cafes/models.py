@@ -4,6 +4,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
+from django.db.models import Q
 from django.utils import timezone
 
 HEX_COLOR_VALIDATOR = RegexValidator(
@@ -141,6 +142,67 @@ class CafeEmployee(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user} @ {self.cafe}"
+
+
+class CafeEmployeeInvitation(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "در انتظار پذیرش"
+        ACCEPTED = "accepted", "پذیرفته‌شده"
+        REVOKED = "revoked", "لغوشده"
+        EXPIRED = "expired", "منقضی‌شده"
+
+    cafe = models.ForeignKey(Cafe, on_delete=models.PROTECT, related_name="employee_invitations")
+    membership = models.ForeignKey(CafeEmployee, on_delete=models.CASCADE, related_name="invitations")
+    token_hash = models.CharField(max_length=64, unique=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    expires_at = models.DateTimeField()
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+        related_name="created_cafe_employee_invitations",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["membership"], condition=Q(status="pending"),
+                name="uq_pending_invitation_per_membership",
+            ),
+        ]
+
+    def __str__(self):
+        return f"دعوت {self.membership} — {self.get_status_display()}"
+
+
+class CafeEmployeeActivity(models.Model):
+    class Action(models.TextChoices):
+        INVITED = "invited", "دعوت شد"
+        INVITATION_RESENT = "invitation_resent", "ارسال مجدد دعوت"
+        INVITATION_ACCEPTED = "invitation_accepted", "پذیرش دعوت"
+        ROLE_CHANGED = "role_changed", "تغییر نقش"
+        DEACTIVATED = "deactivated", "غیرفعال شد"
+        REACTIVATED = "reactivated", "فعال شد"
+        REMOVED = "removed", "حذف دسترسی"
+        SESSIONS_REVOKED = "sessions_revoked", "ابطال نشست‌ها"
+
+    cafe = models.ForeignKey(Cafe, on_delete=models.PROTECT, related_name="employee_activities")
+    membership = models.ForeignKey(CafeEmployee, on_delete=models.PROTECT, related_name="activities")
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+        related_name="cafe_employee_activities",
+    )
+    action = models.CharField(max_length=30, choices=Action.choices)
+    details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"{self.membership} — {self.get_action_display()}"
 
 
 class CafeTable(models.Model):
