@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from django.db.models import F, Q
@@ -55,6 +56,7 @@ from .models import (
     CafeTable,
     Ingredient,
     InventoryTransaction,
+    MenuPriceProposal,
     ProductCategory,
     ProductRecipeItem,
     PurchaseReceipt,
@@ -79,11 +81,14 @@ from .serializers import (
     DigitalMenuSettingsSerializer,
     IngredientSerializer,
     InventoryTransactionCreateSerializer,
+    MenuPriceProposalReviewSerializer,
+    MenuPriceProposalSerializer,
     InventoryTransactionSerializer,
     PurchaseReceiptCreateSerializer,
     PurchaseReceiptSerializer,
     PurchaseReceiptVoidSerializer,
     SupplierSerializer,
+    serialize_supply_order,
     PublicCafeOrderCreateSerializer,
     ProductCategorySerializer,
     ProductRecipeItemSerializer,
@@ -135,6 +140,7 @@ from .services import (
     build_shifts_report,
     build_table_qr_png,
     close_cafe_shift,
+    confirm_roastery_order_delivery,
     deactivate_addon,
     deactivate_expense_category,
     deactivate_ingredient,
@@ -155,6 +161,7 @@ from .services import (
     record_inventory_transaction,
     refund_cafe_invoice,
     resend_employee_invitation,
+    review_menu_price_proposal,
     revoke_cafe_employee_sessions,
     update_cafe_employee,
     remove_cafe_invoice_item,
@@ -1755,3 +1762,169 @@ class AddonRecipeItemViewSet(CafeAccessMixin, viewsets.ModelViewSet):
         addon = self._addon()
         instance.delete()
         bump_addon_recipe_version(addon)
+
+
+class CafeSupplyOrderViewSet(CafeAccessMixin, viewsets.ViewSet):
+    """Unified read-only view over roastery and distributor supply orders."""
+
+    read_roles = frozenset(
+        {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
+    )
+    write_roles = read_roles
+
+    def _parse_order_id(self, order_id):
+        source, separator, raw_id = str(order_id).partition("-")
+        if source not in {"roastery", "distributor"} or not separator or not raw_id.isdigit():
+            raise NotFound("سفارش تأمین یافت نشد.")
+        return source, int(raw_id)
+
+    def _get_order(self, source, pk):
+        if source == "roastery":
+            return get_object_or_404(
+                RoasteryPurchaseOrder, pk=pk, cafe=self.membership.cafe
+            )
+        from apps.commerce.models import DistributorOrder
+
+        return get_object_or_404(
+            DistributorOrder, pk=pk, cafe=self.membership.cafe
+        )
+
+    def _filter_queryset(self, queryset, status_field):
+        raw_from = self.request.query_params.get("from")
+        raw_to = self.request.query_params.get("to")
+        try:
+            from_date = date.fromisoformat(raw_from) if raw_from else None
+            to_date = date.fromisoformat(raw_to) if raw_to else None
+        except ValueError:
+            raise ValidationError(
+                {"from": "تاریخ باید به شکل YYYY-MM-DD باشد."}
+            )
+        status_value = self.request.query_params.get("status")
+        if status_value:
+            queryset = queryset.filter(**{status_field: status_value})
+        if from_date:
+            queryset = queryset.filter(created_at__date__gte=from_date)
+        if to_date:
+            queryset = queryset.filter(created_at__date__lte=to_date)
+        return queryset
+
+    def list(self, request, *args, **kwargs):
+        cafe = self.membership.cafe
+        source_filter = request.query_params.get("source")
+        rows = []
+        if source_filter in {None, "", "roastery"}:
+            roastery_orders = self._filter_queryset(
+                RoasteryPurchaseOrder.objects.filter(cafe=cafe)
+                .select_related("roastery", "purchase_receipt")
+                .prefetch_related("items")
+                .order_by("-created_at"),
+                "order_status",
+            )
+            rows.extend(
+                serialize_supply_order("roastery", order)
+                for order in roastery_orders
+            )
+        if source_filter in {None, "", "distributor"}:
+            from apps.commerce.models import DistributorOrder
+
+            distributor_orders = self._filter_queryset(
+                DistributorOrder.objects.filter(cafe=cafe)
+                .select_related("distributor", "purchase_receipt")
+                .prefetch_related("items")
+                .order_by("-created_at"),
+                "status",
+            )
+            rows.extend(
+                serialize_supply_order("distributor", order)
+                for order in distributor_orders
+            )
+        if source_filter and source_filter not in {"roastery", "distributor"}:
+            raise ValidationError(
+                {"source": "منبع سفارش باید roastery یا distributor باشد."}
+            )
+        rows.sort(key=lambda row: row["created_at"], reverse=True)
+        return Response(rows)
+
+    def retrieve(self, request, *args, **kwargs):
+        source, pk = self._parse_order_id(kwargs.get("order_id"))
+        order = self._get_order(source, pk)
+        return Response(serialize_supply_order(source, order))
+
+    def confirm_delivery(self, request, *args, **kwargs):
+        source, pk = self._parse_order_id(kwargs.get("order_id"))
+        order = self._get_order(source, pk)
+        if source == "roastery":
+            updated = run_service(
+                confirm_roastery_order_delivery,
+                order=order,
+                user=request.user,
+            )
+        else:
+            from apps.commerce.services import receive_distributor_order
+
+            updated = run_service(
+                receive_distributor_order, order=order, user=request.user
+            )
+        return Response(serialize_supply_order(source, updated))
+
+    def cancel(self, request, *args, **kwargs):
+        source, pk = self._parse_order_id(kwargs.get("order_id"))
+        order = self._get_order(source, pk)
+        if source == "roastery":
+            updated = run_service(cancel_roastery_buyer_order, order=order)
+        else:
+            from apps.commerce.models import DistributorOrder
+            from apps.commerce.services import transition_distributor_order
+
+            if order.status not in {
+                DistributorOrder.Status.PENDING,
+                DistributorOrder.Status.ACCEPTED,
+                DistributorOrder.Status.PROCESSING,
+            }:
+                raise ValidationError(
+                    {"status": "این سفارش در وضعیت فعلی قابل لغو نیست."}
+                )
+            updated = run_service(
+                transition_distributor_order,
+                order=order,
+                new_status=DistributorOrder.Status.CANCELLED,
+                user=request.user,
+            )
+        return Response(serialize_supply_order(source, updated))
+
+
+class MenuPriceProposalViewSet(CafeAccessMixin, viewsets.ReadOnlyModelViewSet):
+    """Menu price review proposals; manager only, review never changes prices."""
+
+    serializer_class = MenuPriceProposalSerializer
+    read_roles = frozenset({CafeEmployee.Role.MANAGER})
+    write_roles = read_roles
+
+    def get_queryset(self):
+        queryset = MenuPriceProposal.objects.filter(
+            cafe=self.membership.cafe
+        ).select_related(
+            "cafe_product", "addon", "ingredient", "purchase_receipt", "reviewed_by"
+        )
+        status_value = self.request.query_params.get("status")
+        if status_value:
+            if status_value not in MenuPriceProposal.Status.values:
+                raise ValidationError(
+                    {"status": "وضعیت پیشنهاد معتبر نیست."}
+                )
+            queryset = queryset.filter(status=status_value)
+        return queryset
+
+    @action(detail=True, methods=["post"], url_path="review", url_name="review")
+    def review(self, request, *args, **kwargs):
+        proposal = self.get_object()
+        serializer = MenuPriceProposalReviewSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        updated = run_service(
+            review_menu_price_proposal,
+            proposal=proposal,
+            user=request.user,
+            new_status=serializer.validated_data["action"],
+            note=serializer.validated_data.get("note", ""),
+        )
+        return Response(MenuPriceProposalSerializer(updated).data)

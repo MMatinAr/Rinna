@@ -14,6 +14,8 @@ from django.db.models import Count, F, Prefetch, Q, Sum
 from django.utils import timezone
 from django.utils.text import slugify
 
+from apps.commerce.units import convert_quantity
+
 from .models import (
     Addon,
     AddonRecipeItem,
@@ -47,6 +49,7 @@ from .models import (
     CafeTable,
     Ingredient,
     InventoryTransaction,
+    MenuPriceProposal,
     ProductCategory,
     ProductRecipeItem,
     PurchaseReceipt,
@@ -1241,6 +1244,11 @@ def create_purchase_receipt(
     receipt.receipt_number = f"PR-{receipt.pk:07d}"
     receipt.save(update_fields=["total_amount", "receipt_number", "updated_at"])
 
+    old_average_costs = {
+        ingredient_id: locked_ingredients[ingredient_id].average_cost
+        for ingredient_id in quantities
+    }
+
     transactions = []
     for ingredient_id in sorted(quantities):
         ingredient = locked_ingredients[ingredient_id]
@@ -1263,7 +1271,251 @@ def create_purchase_receipt(
             )
         )
     InventoryTransaction.objects.bulk_create(transactions)
+    generate_menu_price_proposals(
+        receipt=receipt, old_average_costs=old_average_costs
+    )
     return receipt
+
+
+def _recipe_cost(recipe_items, old_average_costs=None) -> Decimal:
+    total = Decimal("0.00")
+    for recipe_item in recipe_items:
+        ingredient = recipe_item.ingredient
+        if old_average_costs is not None and ingredient.pk in old_average_costs:
+            unit_cost = old_average_costs[ingredient.pk]
+        else:
+            unit_cost = ingredient.average_cost or Decimal("0.0000")
+        total += _money(recipe_item.quantity * unit_cost)
+    return _money(total)
+
+
+def _suggested_menu_price(*, current_price, old_cost, new_cost) -> Decimal:
+    if old_cost > 0 and current_price > old_cost:
+        price_factor = old_cost / current_price
+        suggested = new_cost / price_factor
+    else:
+        suggested = current_price + (new_cost - old_cost)
+    if suggested < 0:
+        suggested = Decimal("0")
+    return _money(suggested)
+
+
+def generate_menu_price_proposals(*, receipt: PurchaseReceipt, old_average_costs):
+    """Create or refresh pending menu-price proposals after a receipt."""
+    items = list(receipt.items.select_related("ingredient").order_by("id"))
+    for item in items:
+        ingredient = item.ingredient
+        old_unit_cost = old_average_costs.get(ingredient.pk)
+        if old_unit_cost is None or old_unit_cost <= 0:
+            continue
+        new_unit_cost = ingredient.average_cost
+        if new_unit_cost == old_unit_cost:
+            continue
+
+        product_ids = list(
+            ProductRecipeItem.objects.filter(
+                ingredient=ingredient, cafe_product__cafe_id=receipt.cafe_id
+            )
+            .exclude(cafe_product__status=CafeProduct.Status.ARCHIVED)
+            .values_list("cafe_product_id", flat=True)
+            .distinct()
+        )
+        for product in CafeProduct.objects.filter(pk__in=product_ids).prefetch_related(
+            "recipe_items__ingredient"
+        ):
+            recipe_items = list(product.recipe_items.all())
+            old_recipe_cost = _recipe_cost(recipe_items, old_average_costs)
+            new_recipe_cost = _recipe_cost(recipe_items)
+            if new_recipe_cost == old_recipe_cost:
+                continue
+            suggested_price = _suggested_menu_price(
+                current_price=product.price,
+                old_cost=old_recipe_cost,
+                new_cost=new_recipe_cost,
+            )
+            MenuPriceProposal.objects.update_or_create(
+                cafe_id=receipt.cafe_id,
+                target_type=MenuPriceProposal.TargetType.PRODUCT,
+                cafe_product=product,
+                addon=None,
+                ingredient=ingredient,
+                status=MenuPriceProposal.Status.PENDING,
+                defaults={
+                    "purchase_receipt": receipt,
+                    "old_unit_cost": old_unit_cost,
+                    "new_unit_cost": new_unit_cost,
+                    "old_recipe_cost": old_recipe_cost,
+                    "new_recipe_cost": new_recipe_cost,
+                    "current_price": product.price,
+                    "suggested_price": suggested_price,
+                },
+            )
+
+        addon_ids = list(
+            AddonRecipeItem.objects.filter(
+                ingredient=ingredient,
+                addon__cafe_id=receipt.cafe_id,
+                addon__status=Addon.Status.ACTIVE,
+            )
+            .values_list("addon_id", flat=True)
+            .distinct()
+        )
+        for addon in Addon.objects.filter(pk__in=addon_ids).prefetch_related(
+            "recipe_items__ingredient"
+        ):
+            recipe_items = list(addon.recipe_items.all())
+            old_recipe_cost = _recipe_cost(recipe_items, old_average_costs)
+            new_recipe_cost = _recipe_cost(recipe_items)
+            if new_recipe_cost == old_recipe_cost:
+                continue
+            suggested_price = _suggested_menu_price(
+                current_price=addon.price,
+                old_cost=old_recipe_cost,
+                new_cost=new_recipe_cost,
+            )
+            MenuPriceProposal.objects.update_or_create(
+                cafe_id=receipt.cafe_id,
+                target_type=MenuPriceProposal.TargetType.ADDON,
+                cafe_product=None,
+                addon=addon,
+                ingredient=ingredient,
+                status=MenuPriceProposal.Status.PENDING,
+                defaults={
+                    "purchase_receipt": receipt,
+                    "old_unit_cost": old_unit_cost,
+                    "new_unit_cost": new_unit_cost,
+                    "old_recipe_cost": old_recipe_cost,
+                    "new_recipe_cost": new_recipe_cost,
+                    "current_price": addon.price,
+                    "suggested_price": suggested_price,
+                },
+            )
+
+
+@transaction.atomic
+def review_menu_price_proposal(*, proposal: MenuPriceProposal, user, new_status, note=""):
+    proposal = MenuPriceProposal.objects.select_for_update().get(pk=proposal.pk)
+    if proposal.status != MenuPriceProposal.Status.PENDING:
+        raise ValidationError("این پیشنهاد قبلاً بررسی شده است.")
+    if new_status not in {
+        MenuPriceProposal.Status.REVIEWED,
+        MenuPriceProposal.Status.DISMISSED,
+    }:
+        raise ValidationError(
+            {"action": "وضعیت بررسی باید reviewed یا dismissed باشد."}
+        )
+    proposal.status = new_status
+    proposal.note = note or ""
+    proposal.reviewed_by = user
+    proposal.reviewed_at = timezone.now()
+    proposal.save(
+        update_fields=["status", "note", "reviewed_by", "reviewed_at", "updated_at"]
+    )
+    return proposal
+
+
+@transaction.atomic
+def confirm_roastery_order_delivery(*, order, user):
+    """Create the cafe's purchase receipt for a delivered roastery order once."""
+    from apps.roasteries.models import RoasteryPurchaseOrder
+
+    order = RoasteryPurchaseOrder.objects.select_for_update().get(pk=order.pk)
+    if order.purchase_receipt_id:
+        return order
+    if order.order_status != RoasteryPurchaseOrder.Status.DELIVERED:
+        raise ValidationError(
+            {"status": "فقط سفارش تحویل‌شده قابل ورود به انبار است."}
+        )
+
+    lines = list(
+        order.items.select_related("roastery_product_variant__catalog_item").order_by(
+            "id"
+        )
+    )
+    if not lines:
+        raise ValidationError("این سفارش قلمی ندارد.")
+    unmapped = [
+        line.product_name
+        for line in lines
+        if line.roastery_product_variant.catalog_item_id is None
+    ]
+    if unmapped:
+        raise ValidationError(
+            {
+                "mapping": "ابتدا بسته‌های این سفارش را به کالای کاتالوگ مشترک وصل کنید: "
+                + "، ".join(unmapped)
+            }
+        )
+    catalog_ids = {
+        line.roastery_product_variant.catalog_item_id for line in lines
+    }
+    ingredients = {
+        row.catalog_item_id: row
+        for row in Ingredient.objects.filter(
+            cafe_id=order.cafe_id,
+            catalog_item_id__in=catalog_ids,
+            is_active=True,
+        )
+    }
+    missing = [
+        line.product_name
+        for line in lines
+        if line.roastery_product_variant.catalog_item_id not in ingredients
+    ]
+    if missing:
+        raise ValidationError(
+            {"mapping": "ابتدا مواد اولیه متناظر را به کاتالوگ مشترک وصل کنید: " + "، ".join(missing)}
+        )
+
+    grouped = {}
+    for line in lines:
+        variant = line.roastery_product_variant
+        ingredient = ingredients[variant.catalog_item_id]
+        try:
+            quantity = convert_quantity(
+                Decimal(line.quantity * variant.quantity),
+                variant.unit,
+                ingredient.unit,
+            )
+        except ValidationError:
+            raise ValidationError(
+                {
+                    "unit": f"واحد بسته «{line.product_name}» با واحد ماده اولیه کافه هم‌بعد نیست."
+                }
+            )
+        current = grouped.setdefault(
+            ingredient.pk,
+            {
+                "ingredient": ingredient.pk,
+                "quantity": Decimal("0"),
+                "line_total": Decimal("0"),
+            },
+        )
+        current["quantity"] += quantity
+        current["line_total"] += line.total_price
+
+    supplier, _ = Supplier.objects.get_or_create(
+        cafe_id=order.cafe_id,
+        name=order.roastery.name,
+        defaults={
+            "phone": order.roastery.landline_phone or order.roastery.mobile_phone or "",
+            "is_active": True,
+        },
+    )
+    receipt = create_purchase_receipt(
+        cafe=order.cafe,
+        supplier_id=supplier.pk,
+        lines=list(grouped.values()),
+        notes=f"ورود از سفارش بازار رستری {order.order_number}",
+        user=user,
+    )
+    order.purchase_receipt = receipt
+    order.received_at = timezone.now()
+    order.received_by = user
+    order.save(
+        update_fields=["purchase_receipt", "received_at", "received_by", "updated_at"]
+    )
+    return order
 
 
 @transaction.atomic

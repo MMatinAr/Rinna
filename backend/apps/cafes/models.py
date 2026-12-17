@@ -1518,3 +1518,125 @@ class PurchaseReceiptItem(models.Model):
 
     def __str__(self) -> str:
         return f"{self.receipt_id} - {self.ingredient_name} ({self.quantity})"
+
+
+class MenuPriceProposal(models.Model):
+    """Price review suggestion for a menu item after an ingredient cost change."""
+
+    class TargetType(models.TextChoices):
+        PRODUCT = "product", "محصول"
+        ADDON = "addon", "افزودنی"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "در انتظار بررسی"
+        REVIEWED = "reviewed", "بررسی‌شده"
+        DISMISSED = "dismissed", "ردشده"
+
+    cafe = models.ForeignKey(
+        Cafe, on_delete=models.PROTECT, related_name="menu_price_proposals"
+    )
+    target_type = models.CharField(max_length=20, choices=TargetType.choices)
+    cafe_product = models.ForeignKey(
+        CafeProduct,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="price_proposals",
+    )
+    addon = models.ForeignKey(
+        Addon,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="price_proposals",
+    )
+    ingredient = models.ForeignKey(
+        Ingredient, on_delete=models.PROTECT, related_name="price_proposals"
+    )
+    purchase_receipt = models.ForeignKey(
+        PurchaseReceipt,
+        on_delete=models.PROTECT,
+        related_name="price_proposals",
+    )
+    old_unit_cost = models.DecimalField(
+        max_digits=14, decimal_places=4, default=Decimal("0.0000")
+    )
+    new_unit_cost = models.DecimalField(
+        max_digits=14, decimal_places=4, default=Decimal("0.0000")
+    )
+    old_recipe_cost = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0.00")
+    )
+    new_recipe_cost = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0.00")
+    )
+    current_price = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0.00")
+    )
+    suggested_price = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0.00")
+    )
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PENDING
+    )
+    note = models.TextField(blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="reviewed_menu_price_proposals",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["cafe", "status"], name="idx_menu_price_prop_status")
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(target_type="product", cafe_product__isnull=False, addon__isnull=True)
+                    | Q(target_type="addon", cafe_product__isnull=True, addon__isnull=False)
+                ),
+                name="chk_menu_price_proposal_target",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(old_unit_cost__gte=0)
+                    & Q(new_unit_cost__gte=0)
+                    & Q(old_recipe_cost__gte=0)
+                    & Q(new_recipe_cost__gte=0)
+                    & Q(current_price__gte=0)
+                    & Q(suggested_price__gte=0)
+                ),
+                name="chk_menu_price_proposal_amounts",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(status="pending", reviewed_by__isnull=True, reviewed_at__isnull=True)
+                    | Q(
+                        status__in=["reviewed", "dismissed"],
+                        reviewed_by__isnull=False,
+                        reviewed_at__isnull=False,
+                    )
+                ),
+                name="chk_menu_price_proposal_review_audit",
+            ),
+            models.UniqueConstraint(
+                fields=["cafe", "cafe_product", "ingredient"],
+                condition=Q(status="pending", cafe_product__isnull=False),
+                name="uq_pending_product_price_proposal",
+            ),
+            models.UniqueConstraint(
+                fields=["cafe", "addon", "ingredient"],
+                condition=Q(status="pending", addon__isnull=False),
+                name="uq_pending_addon_price_proposal",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"پیشنهاد قیمت {self.ingredient} — {self.get_status_display()}"

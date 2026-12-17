@@ -36,6 +36,7 @@ from .models import (
     CafeTable,
     Ingredient,
     InventoryTransaction,
+    MenuPriceProposal,
     ProductCategory,
     ProductRecipeItem,
     PurchaseReceipt,
@@ -1686,3 +1687,146 @@ class PurchaseReceiptCreateSerializer(serializers.Serializer):
 
 class PurchaseReceiptVoidSerializer(serializers.Serializer):
     reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class MenuPriceProposalSerializer(serializers.ModelSerializer):
+    target_id = serializers.SerializerMethodField()
+    target_name = serializers.SerializerMethodField()
+    ingredient_name = serializers.CharField(source="ingredient.name", read_only=True)
+    ingredient_unit = serializers.CharField(source="ingredient.unit", read_only=True)
+    purchase_receipt_number = serializers.CharField(
+        source="purchase_receipt.receipt_number", read_only=True
+    )
+    reviewed_by_username = serializers.SerializerMethodField()
+
+    class Meta:
+        model = MenuPriceProposal
+        fields = [
+            "id",
+            "target_type",
+            "target_id",
+            "target_name",
+            "ingredient",
+            "ingredient_name",
+            "ingredient_unit",
+            "purchase_receipt",
+            "purchase_receipt_number",
+            "old_unit_cost",
+            "new_unit_cost",
+            "old_recipe_cost",
+            "new_recipe_cost",
+            "current_price",
+            "suggested_price",
+            "status",
+            "note",
+            "reviewed_by",
+            "reviewed_by_username",
+            "reviewed_at",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_target_id(self, obj):
+        if obj.target_type == MenuPriceProposal.TargetType.PRODUCT:
+            return obj.cafe_product_id
+        return obj.addon_id
+
+    def get_target_name(self, obj):
+        target = obj.cafe_product if obj.cafe_product_id else obj.addon
+        return target.name if target else None
+
+    def get_reviewed_by_username(self, obj):
+        return obj.reviewed_by.get_username() if obj.reviewed_by_id else None
+
+
+class MenuPriceProposalReviewSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(
+        choices=[
+            MenuPriceProposal.Status.REVIEWED,
+            MenuPriceProposal.Status.DISMISSED,
+        ],
+        error_messages={
+            "invalid_choice": "وضعیت بررسی باید reviewed یا dismissed باشد."
+        },
+    )
+    note = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+def serialize_supply_order(source, order):
+    """Read model for one source supply order; never persisted separately."""
+    if source == "roastery":
+        items = list(order.items.all())
+        receipt = order.purchase_receipt if order.purchase_receipt_id else None
+        return {
+            "id": f"roastery-{order.pk}",
+            "source": "roastery",
+            "source_order_id": order.pk,
+            "order_number": order.order_number,
+            "supplier_id": order.roastery_id,
+            "supplier_name": order.roastery.name,
+            "status": order.order_status,
+            "status_display": order.get_order_status_display(),
+            "payment_status": order.payment_status or "",
+            "subtotal": order.subtotal,
+            "shipping_cost": order.shipping_cost,
+            "total": order.total_price,
+            "item_count": len(items),
+            "purchase_receipt_id": order.purchase_receipt_id,
+            "purchase_receipt_number": receipt.receipt_number if receipt else None,
+            "received_at": order.received_at,
+            "can_confirm_delivery": order.order_status == "delivered"
+            and not order.purchase_receipt_id,
+            "can_cancel": order.order_status == "registered"
+            and not order.purchase_receipt_id,
+            "items": [
+                {
+                    "id": item.pk,
+                    "name": item.product_name,
+                    "package_label": item.package_size,
+                    "quantity": item.quantity,
+                    "unit_price": item.unit_price,
+                    "line_total": item.total_price,
+                }
+                for item in items
+            ],
+            "created_at": order.created_at,
+            "updated_at": order.updated_at,
+        }
+    items = list(order.items.all())
+    receipt = order.purchase_receipt if order.purchase_receipt_id else None
+    return {
+        "id": f"distributor-{order.pk}",
+        "source": "distributor",
+        "source_order_id": order.pk,
+        "order_number": order.order_number,
+        "supplier_id": order.distributor_id,
+        "supplier_name": order.distributor.name,
+        "status": order.status,
+        "status_display": order.get_status_display(),
+        "payment_status": order.payment_status,
+        "subtotal": order.subtotal,
+        "shipping_cost": order.shipping_fee,
+        "total": order.total,
+        "item_count": len(items),
+        "purchase_receipt_id": order.purchase_receipt_id,
+        "purchase_receipt_number": receipt.receipt_number if receipt else None,
+        "received_at": order.received_at,
+        "can_confirm_delivery": order.status == "delivered"
+        and not order.purchase_receipt_id,
+        "can_cancel": order.status in {"pending", "accepted", "processing"}
+        and not order.purchase_receipt_id,
+        "items": [
+            {
+                "id": item.pk,
+                "name": item.product_name,
+                "package_label": item.package_label,
+                "quantity": item.quantity,
+                "unit_price": item.unit_price,
+                "line_total": item.line_total,
+            }
+            for item in items
+        ],
+        "created_at": order.created_at,
+        "updated_at": order.updated_at,
+    }

@@ -481,6 +481,8 @@ class RoasteryPurchaseOrderSerializer(serializers.ModelSerializer):
             "notes",
             "subtotal",
             "total_price",
+            "purchase_receipt",
+            "received_at",
             "items",
             "created_at",
             "updated_at",

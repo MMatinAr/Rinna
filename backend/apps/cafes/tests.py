@@ -54,6 +54,7 @@ from .models import (
     CompanionGroupOption,
     Ingredient,
     InventoryTransaction,
+    MenuPriceProposal,
     ProductCategory,
     ProductRecipeItem,
     PurchaseReceipt,
@@ -5062,7 +5063,7 @@ class PurchaseReceiptTests(CafeApiTestCase):
             self.authenticate(user)
             self.assertEqual(
                 self.client.get(self.url("cafe-supplier-list")).status_code,
-                status.HTTP_200_OK,
+                status.HTTP_403_FORBIDDEN,
             )
             self.assertEqual(
                 self.client.post(
@@ -5299,7 +5300,7 @@ class PurchaseReceiptTests(CafeApiTestCase):
             self.authenticate(user)
             self.assertEqual(
                 self.client.get(self.url("cafe-purchase-receipt-list")).status_code,
-                status.HTTP_200_OK,
+                status.HTTP_403_FORBIDDEN,
             )
             self.assertEqual(
                 self.client.post(
@@ -5814,3 +5815,451 @@ class CompanionGroupTests(CafeApiTestCase):
         self.assertEqual(rejected_group.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("group", rejected_group.data)
         self.assertFalse(CompanionGroupOption.objects.exists())
+
+
+class SupplyOrdersAndPriceProposalTests(CafeApiTestCase):
+    def setUp(self):
+        super().setUp()
+        from apps.commerce.models import CatalogItem
+
+        self.cafe.mobile_phone = "09123456789"
+        self.cafe.province = "تهران"
+        self.cafe.city = "تهران"
+        self.cafe.address_text = "خیابان نمونه"
+        self.cafe.save()
+        self.catalog_item = CatalogItem.objects.create(
+            name="دانه قهوه مرجع",
+            base_unit="gram",
+            kind=CatalogItem.Kind.INGREDIENT,
+        )
+        self.ingredient = Ingredient.objects.create(
+            cafe=self.cafe,
+            name="دانه قهوه",
+            unit=Ingredient.Unit.GRAM,
+            catalog_item=self.catalog_item,
+        )
+        self.product = CafeProduct.objects.create(
+            cafe=self.cafe,
+            name="لاته",
+            price=Decimal("200000.00"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        ProductRecipeItem.objects.create(
+            cafe_product=self.product,
+            ingredient=self.ingredient,
+            quantity=Decimal("100.000"),
+        )
+        self.addon = Addon.objects.create(
+            cafe=self.cafe, name="شات اضافه", price=Decimal("80000.00")
+        )
+        AddonRecipeItem.objects.create(
+            addon=self.addon,
+            ingredient=self.ingredient,
+            quantity=Decimal("50.000"),
+        )
+
+    def _create_roastery_order(
+        self,
+        *,
+        catalog_item="default",
+        price=Decimal("1200000.00"),
+        deliver=True,
+    ):
+        if catalog_item == "default":
+            catalog_item = self.catalog_item
+        index = Roastery.objects.count() + 1
+        owner = User.objects.create_user(
+            username=f"supply_roastery_owner_{index}",
+            password="Owner-pass-2026",
+        )
+        roastery = Roastery.objects.create(
+            owner=owner,
+            name=f"رستری تأمین {index}",
+            slug=f"supply-roastery-{index}",
+            status=Roastery.Status.ACTIVE,
+        )
+        ensure_owner_membership(roastery)
+        product = RoasteryProduct.objects.create(
+            roastery=roastery,
+            name="قهوه رستری",
+            publication_status=RoasteryProduct.PublicationStatus.PUBLISHED,
+        )
+        variant = RoasteryProductVariant.objects.create(
+            roastery_product=product,
+            catalog_item=catalog_item,
+            quantity=1000,
+            unit=RoasteryProductVariant.Unit.GRAM,
+            price=price,
+            stock_quantity=10,
+        )
+        method = RoasteryShippingMethod.objects.create(
+            roastery=roastery,
+            name="پیک",
+            shipping_cost=Decimal("50000.00"),
+        )
+        self.authenticate(self.manager)
+        added = self.client.post(
+            self.url("cafe-roastery-cart-item-add"),
+            {"roastery_product_variant": variant.id, "quantity": 1},
+            format="json",
+        )
+        self.assertEqual(added.status_code, status.HTTP_201_CREATED)
+        placed = self.client.post(
+            self.url("cafe-roastery-order-list"),
+            {"cart": added.data["id"], "shipping_method": method.id},
+            format="json",
+        )
+        self.assertEqual(placed.status_code, status.HTTP_201_CREATED)
+        order = RoasteryPurchaseOrder.objects.get(pk=placed.data["id"])
+        if deliver:
+            from apps.roasteries.services import advance_order_status
+
+            for state in [
+                RoasteryPurchaseOrder.Status.PROCESSING,
+                RoasteryPurchaseOrder.Status.SHIPPED,
+                RoasteryPurchaseOrder.Status.DELIVERED,
+            ]:
+                order = advance_order_status(order=order, new_status=state)
+        return order
+
+    def _create_distributor_order(self, *, deliver=True):
+        from apps.commerce.models import (
+            Distributor,
+            DistributorEmployee,
+            DistributorOrder,
+            DistributorProduct,
+        )
+        from apps.commerce.services import (
+            create_distributor_order,
+            transition_distributor_order,
+        )
+
+        index = Distributor.objects.count() + 1
+        owner = User.objects.create_user(
+            username=f"supply_dist_owner_{index}", password="Owner-pass-2026"
+        )
+        distributor = Distributor.objects.create(
+            owner=owner,
+            name=f"پخش تأمین {index}",
+            slug=f"supply-dist-{index}",
+            status=Distributor.Status.ACTIVE,
+        )
+        DistributorEmployee.objects.create(
+            distributor=distributor,
+            user=owner,
+            role=DistributorEmployee.Role.OWNER,
+        )
+        product = DistributorProduct.objects.create(
+            distributor=distributor,
+            catalog_item=self.catalog_item,
+            sku=f"SPP-{index}",
+            price=Decimal("500000.00"),
+            base_quantity=Decimal("500"),
+            stock_quantity=Decimal("20"),
+            minimum_order_quantity=Decimal("1"),
+        )
+        order = create_distributor_order(
+            cafe=self.cafe,
+            user=self.manager,
+            distributor=distributor,
+            items=[{"product_id": product.pk, "quantity": Decimal("2")}],
+        )
+        if deliver:
+            for state in [
+                DistributorOrder.Status.ACCEPTED,
+                DistributorOrder.Status.PROCESSING,
+                DistributorOrder.Status.SHIPPED,
+                DistributorOrder.Status.DELIVERED,
+            ]:
+                order = transition_distributor_order(
+                    order=order, new_status=state, user=owner
+                )
+        return order
+
+    def test_supply_orders_list_combines_both_sources_and_filters(self):
+        roastery_order = self._create_roastery_order()
+        distributor_order = self._create_distributor_order()
+        self.authenticate(self.manager)
+
+        response = self.client.get(self.url("cafe-supply-order-list"))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            {row["source"] for row in response.data}, {"roastery", "distributor"}
+        )
+        ids = {row["id"] for row in response.data}
+        self.assertIn(f"roastery-{roastery_order.pk}", ids)
+        self.assertIn(f"distributor-{distributor_order.pk}", ids)
+        roastery_row = next(
+            row for row in response.data if row["source"] == "roastery"
+        )
+        self.assertEqual(roastery_row["supplier_name"], "رستری تأمین 1")
+        self.assertTrue(roastery_row["can_confirm_delivery"])
+        self.assertFalse(roastery_row["can_cancel"])
+        self.assertEqual(roastery_row["item_count"], 1)
+        self.assertEqual(Decimal(str(roastery_row["total"])), Decimal("1250000.00"))
+        distributor_row = next(
+            row for row in response.data if row["source"] == "distributor"
+        )
+        self.assertEqual(distributor_row["supplier_name"], "پخش تأمین 1")
+        self.assertTrue(distributor_row["can_confirm_delivery"])
+        self.assertEqual(Decimal(str(distributor_row["total"])), Decimal("1000000.00"))
+
+        filtered = self.client.get(
+            self.url("cafe-supply-order-list"),
+            {"source": "roastery", "status": "delivered"},
+        )
+        self.assertEqual(filtered.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(filtered.data), 1)
+        self.assertEqual(filtered.data[0]["source"], "roastery")
+        bad_source = self.client.get(
+            self.url("cafe-supply-order-list"), {"source": "unknown"}
+        )
+        self.assertEqual(bad_source.status_code, status.HTTP_400_BAD_REQUEST)
+        bad_date = self.client.get(
+            self.url("cafe-supply-order-list"), {"from": "not-a-date"}
+        )
+        self.assertEqual(bad_date.status_code, status.HTTP_400_BAD_REQUEST)
+
+        detail = self.client.get(
+            self.url(
+                "cafe-supply-order-detail",
+                order_id=f"distributor-{distributor_order.pk}",
+            )
+        )
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            Decimal(str(detail.data["items"][0]["quantity"])), Decimal("2.000")
+        )
+        missing = self.client.get(
+            self.url("cafe-supply-order-detail", order_id="bad-1")
+        )
+        self.assertEqual(missing.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_supply_order_permissions_and_unified_actions(self):
+        cashier = User.objects.create_user(
+            username="supply_cashier", password="Cashier-pass-2026"
+        )
+        accountant = User.objects.create_user(
+            username="supply_accountant", password="Accountant-pass-2026"
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe, user=cashier, role=CafeEmployee.Role.CASHIER
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe, user=accountant, role=CafeEmployee.Role.ACCOUNTANT
+        )
+        delivered_roastery = self._create_roastery_order()
+        pending_roastery = self._create_roastery_order(deliver=False)
+        delivered_distributor = self._create_distributor_order()
+        pending_distributor = self._create_distributor_order(deliver=False)
+
+        self.authenticate(self.staff)
+        self.assertEqual(
+            self.client.get(self.url("cafe-supply-order-list")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.authenticate(cashier)
+        self.assertEqual(
+            self.client.get(self.url("cafe-supply-order-list")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        confirm_url = self.url(
+            "cafe-supply-order-confirm-delivery",
+            order_id=f"roastery-{delivered_roastery.pk}",
+        )
+        self.assertEqual(
+            self.client.post(confirm_url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.authenticate(accountant)
+        self.assertEqual(
+            self.client.get(self.url("cafe-supply-order-list")).status_code,
+            status.HTTP_200_OK,
+        )
+        confirmed = self.client.post(confirm_url)
+        self.assertEqual(confirmed.status_code, status.HTTP_200_OK)
+        self.assertIsNotNone(confirmed.data["purchase_receipt_id"])
+        self.assertFalse(confirmed.data["can_confirm_delivery"])
+        repeat = self.client.post(confirm_url)
+        self.assertEqual(
+            repeat.data["purchase_receipt_id"], confirmed.data["purchase_receipt_id"]
+        )
+
+        distributor_confirm = self.client.post(
+            self.url(
+                "cafe-supply-order-confirm-delivery",
+                order_id=f"distributor-{delivered_distributor.pk}",
+            )
+        )
+        self.assertEqual(distributor_confirm.status_code, status.HTTP_200_OK)
+        self.assertIsNotNone(distributor_confirm.data["purchase_receipt_id"])
+        self.ingredient.refresh_from_db()
+        self.assertEqual(self.ingredient.current_stock, Decimal("2000.000"))
+        self.assertEqual(self.ingredient.average_cost, Decimal("1100.0000"))
+
+        cancelled_roastery = self.client.post(
+            self.url(
+                "cafe-supply-order-cancel",
+                order_id=f"roastery-{pending_roastery.pk}",
+            )
+        )
+        self.assertEqual(cancelled_roastery.status_code, status.HTTP_200_OK)
+        self.assertEqual(cancelled_roastery.data["status"], "cancelled")
+        cancelled_distributor = self.client.post(
+            self.url(
+                "cafe-supply-order-cancel",
+                order_id=f"distributor-{pending_distributor.pk}",
+            )
+        )
+        self.assertEqual(cancelled_distributor.status_code, status.HTTP_200_OK)
+        self.assertEqual(cancelled_distributor.data["status"], "cancelled")
+
+        self.assertEqual(
+            self.client.get(self.url("cafe-menu-price-proposal-list")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.authenticate(self.manager)
+        self.assertEqual(
+            self.client.get(self.url("cafe-menu-price-proposal-list")).status_code,
+            status.HTTP_200_OK,
+        )
+
+    def test_roastery_confirm_validation_errors(self):
+        not_delivered = self._create_roastery_order(deliver=False)
+        delivered = self._create_roastery_order()
+        unmapped = self._create_roastery_order(catalog_item=None)
+        self.authenticate(self.manager)
+        not_ready = self.client.post(
+            self.url(
+                "cafe-supply-order-confirm-delivery",
+                order_id=f"roastery-{not_delivered.pk}",
+            )
+        )
+        self.assertEqual(not_ready.status_code, status.HTTP_400_BAD_REQUEST)
+        mapping_error = self.client.post(
+            self.url(
+                "cafe-supply-order-confirm-delivery",
+                order_id=f"roastery-{unmapped.pk}",
+            )
+        )
+        self.assertEqual(mapping_error.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("mapping", mapping_error.data)
+        self.assertFalse(PurchaseReceipt.objects.exists())
+        self.assertIsNotNone(delivered.pk)
+
+    def test_roastery_receipt_creates_menu_price_proposals_and_review(self):
+        self.authenticate(self.manager)
+        first_receipt = self.client.post(
+            self.url("cafe-purchase-receipt-list"),
+            {
+                "purchased_at": timezone.localdate().isoformat(),
+                "lines": [
+                    {
+                        "ingredient": self.ingredient.pk,
+                        "quantity": "500.000",
+                        "line_total": "500000.00",
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(first_receipt.status_code, status.HTTP_201_CREATED)
+        self.ingredient.refresh_from_db()
+        self.assertEqual(self.ingredient.average_cost, Decimal("1000.0000"))
+        self.assertFalse(MenuPriceProposal.objects.exists())
+
+        order = self._create_roastery_order()
+        confirmed = self.client.post(
+            self.url(
+                "cafe-supply-order-confirm-delivery",
+                order_id=f"roastery-{order.pk}",
+            )
+        )
+        self.assertEqual(confirmed.status_code, status.HTTP_200_OK)
+        self.ingredient.refresh_from_db()
+        self.assertEqual(self.ingredient.current_stock, Decimal("1500.000"))
+        self.assertEqual(self.ingredient.average_cost, Decimal("1133.3333"))
+        receipt = PurchaseReceipt.objects.get(pk=confirmed.data["purchase_receipt_id"])
+        self.assertIn(order.order_number, receipt.notes)
+        self.assertEqual(receipt.total_amount, Decimal("1200000.00"))
+
+        proposals = list(
+            MenuPriceProposal.objects.filter(cafe=self.cafe).order_by("id")
+        )
+        self.assertEqual(len(proposals), 2)
+        product_proposal = next(
+            p for p in proposals if p.target_type == MenuPriceProposal.TargetType.PRODUCT
+        )
+        addon_proposal = next(
+            p for p in proposals if p.target_type == MenuPriceProposal.TargetType.ADDON
+        )
+        self.assertEqual(product_proposal.cafe_product_id, self.product.pk)
+        self.assertEqual(product_proposal.old_unit_cost, Decimal("1000.0000"))
+        self.assertEqual(product_proposal.new_unit_cost, Decimal("1133.3333"))
+        self.assertEqual(product_proposal.old_recipe_cost, Decimal("100000.00"))
+        self.assertEqual(product_proposal.new_recipe_cost, Decimal("113333.33"))
+        self.assertEqual(product_proposal.current_price, Decimal("200000.00"))
+        self.assertEqual(product_proposal.suggested_price, Decimal("226666.66"))
+        self.assertEqual(addon_proposal.addon_id, self.addon.pk)
+        self.assertEqual(addon_proposal.old_recipe_cost, Decimal("50000.00"))
+        self.assertEqual(addon_proposal.new_recipe_cost, Decimal("56666.67"))
+        self.assertEqual(addon_proposal.suggested_price, Decimal("90666.67"))
+
+        self.authenticate(self.staff)
+        self.assertEqual(
+            self.client.get(self.url("cafe-menu-price-proposal-list")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.authenticate(self.manager)
+        listed = self.client.get(
+            self.url("cafe-menu-price-proposal-list"), {"status": "pending"}
+        )
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        listed_rows = (
+            listed.data["results"]
+            if isinstance(listed.data, dict)
+            else listed.data
+        )
+        self.assertEqual(len(listed_rows), 2)
+        self.assertEqual(
+            {row["target_type"] for row in listed_rows}, {"product", "addon"}
+        )
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-menu-price-proposal-list"), {"status": "bad"}
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        reviewed = self.client.post(
+            self.url("cafe-menu-price-proposal-review", pk=product_proposal.pk),
+            {"action": "reviewed", "note": "قیمت جدید بررسی شد"},
+            format="json",
+        )
+        self.assertEqual(reviewed.status_code, status.HTTP_200_OK)
+        self.assertEqual(reviewed.data["status"], "reviewed")
+        self.assertEqual(reviewed.data["reviewed_by_username"], "cafe_manager")
+        self.assertIsNotNone(reviewed.data["reviewed_at"])
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.price, Decimal("200000.00"))
+        again = self.client.post(
+            self.url("cafe-menu-price-proposal-review", pk=product_proposal.pk),
+            {"action": "dismissed"},
+            format="json",
+        )
+        self.assertEqual(again.status_code, status.HTTP_400_BAD_REQUEST)
+        dismissed = self.client.post(
+            self.url("cafe-menu-price-proposal-review", pk=addon_proposal.pk),
+            {"action": "dismissed", "note": "فعلاً کافی است"},
+            format="json",
+        )
+        self.assertEqual(dismissed.status_code, status.HTTP_200_OK)
+        self.assertEqual(dismissed.data["status"], "dismissed")
+        self.addon.refresh_from_db()
+        self.assertEqual(self.addon.price, Decimal("80000.00"))
+        bad_action = self.client.post(
+            self.url("cafe-menu-price-proposal-review", pk=addon_proposal.pk),
+            {"action": "apply"},
+            format="json",
+        )
+        self.assertEqual(bad_action.status_code, status.HTTP_400_BAD_REQUEST)

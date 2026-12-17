@@ -18,6 +18,7 @@ from .views import (
     CafeRoasteryCartItemViewSet,
     CafeRoasteryCartViewSet,
     CafeRoasteryOrderViewSet,
+    CafeSupplyOrderViewSet,
     CafeShiftViewSet,
     CafeTableViewSet,
     CafeViewSet,
@@ -26,6 +27,7 @@ from .views import (
     ExpenseCategoryViewSet,
     ExpenseViewSet,
     IngredientViewSet,
+    MenuPriceProposalViewSet,
     InventoryTransactionViewSet,
     PurchaseReceiptViewSet,
     SupplierViewSet,
@@ -370,6 +372,41 @@ urlpatterns = [
         "<str:cafe_slug>/roastery-orders/<int:pk>/cancel/",
         CafeRoasteryOrderViewSet.as_view({"post": "cancel"}),
         name="cafe-roastery-order-cancel",
+    ),
+    path(
+        "<str:cafe_slug>/supply-orders/",
+        CafeSupplyOrderViewSet.as_view({"get": "list"}),
+        name="cafe-supply-order-list",
+    ),
+    path(
+        "<str:cafe_slug>/supply-orders/<str:order_id>/",
+        CafeSupplyOrderViewSet.as_view({"get": "retrieve"}),
+        name="cafe-supply-order-detail",
+    ),
+    path(
+        "<str:cafe_slug>/supply-orders/<str:order_id>/confirm-delivery/",
+        CafeSupplyOrderViewSet.as_view({"post": "confirm_delivery"}),
+        name="cafe-supply-order-confirm-delivery",
+    ),
+    path(
+        "<str:cafe_slug>/supply-orders/<str:order_id>/cancel/",
+        CafeSupplyOrderViewSet.as_view({"post": "cancel"}),
+        name="cafe-supply-order-cancel",
+    ),
+    path(
+        "<str:cafe_slug>/menu-price-proposals/",
+        MenuPriceProposalViewSet.as_view({"get": "list"}),
+        name="cafe-menu-price-proposal-list",
+    ),
+    path(
+        "<str:cafe_slug>/menu-price-proposals/<int:pk>/",
+        MenuPriceProposalViewSet.as_view({"get": "retrieve"}),
+        name="cafe-menu-price-proposal-detail",
+    ),
+    path(
+        "<str:cafe_slug>/menu-price-proposals/<int:pk>/review/",
+        MenuPriceProposalViewSet.as_view({"post": "review"}),
+        name="cafe-menu-price-proposal-review",
     ),
     path(
         "<str:cafe_slug>/menu/",

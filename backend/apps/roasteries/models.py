@@ -492,6 +492,21 @@ class RoasteryPurchaseOrder(models.Model):
     notes = models.TextField(blank=True)
     inventory_deducted_at = models.DateTimeField(null=True, blank=True)
     inventory_returned_at = models.DateTimeField(null=True, blank=True)
+    purchase_receipt = models.OneToOneField(
+        "cafes.PurchaseReceipt",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="roastery_order",
+    )
+    received_at = models.DateTimeField(null=True, blank=True)
+    received_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="received_roastery_orders",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
