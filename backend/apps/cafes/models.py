@@ -1130,7 +1130,9 @@ class Ingredient(models.Model):
 
     class Unit(models.TextChoices):
         GRAM = "gram", "گرم"
+        KILOGRAM = "kilogram", "کیلوگرم"
         MILLILITER = "milliliter", "میلی‌لیتر"
+        LITER = "liter", "لیتر"
         PIECE = "piece", "عدد"
 
     cafe = models.ForeignKey(

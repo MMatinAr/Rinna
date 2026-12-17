@@ -15,7 +15,9 @@ class CatalogItem(models.Model):
 
     class BaseUnit(models.TextChoices):
         GRAM = "gram", "گرم"
+        KILOGRAM = "kilogram", "کیلوگرم"
         MILLILITER = "milliliter", "میلی‌لیتر"
+        LITER = "liter", "لیتر"
         PIECE = "piece", "عدد"
 
     name = models.CharField(max_length=180)

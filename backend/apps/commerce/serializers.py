@@ -32,7 +32,7 @@ class DistributorProductSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         catalog_item = attrs.get("catalog_item", getattr(self.instance, "catalog_item", None))
-        if catalog_item is not None and catalog_item.base_unit not in {"gram", "milliliter", "piece"}:
+        if catalog_item is not None and catalog_item.base_unit not in CatalogItem.BaseUnit.values:
             raise serializers.ValidationError({"catalog_item": "واحد پایه کاتالوگ معتبر نیست."})
         return attrs
 

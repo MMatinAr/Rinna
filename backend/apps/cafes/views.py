@@ -1598,7 +1598,7 @@ class ProductRecipeItemViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         return ProductRecipeItem.objects.filter(
             cafe_product=self._product()
-        ).select_related("ingredient")
+        ).select_related("ingredient__catalog_item")
 
     def perform_create(self, serializer):
         serializer.save(cafe_product=self._product())
@@ -1635,7 +1635,7 @@ class AddonRecipeItemViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         return AddonRecipeItem.objects.filter(
             addon=self._addon()
-        ).select_related("ingredient")
+        ).select_related("ingredient__catalog_item")
 
     def perform_create(self, serializer):
         serializer.save(addon=self._addon())

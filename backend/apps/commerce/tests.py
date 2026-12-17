@@ -96,6 +96,34 @@ class DistributorProcurementTests(TestCase):
         self.assertIn("unit", raised.exception.message_dict)
         self.assertIsNone(DistributorOrder.objects.get(pk=order.pk).purchase_receipt_id)
 
+    def test_delivered_order_converts_kg_catalog_to_gram_ingredient(self):
+        coffee_item = CatalogItem.objects.create(
+            name="قهوه", base_unit="kilogram", kind=CatalogItem.Kind.INGREDIENT,
+        )
+        product = DistributorProduct.objects.create(
+            distributor=self.distributor, catalog_item=coffee_item, sku="COFFEE-1",
+            price=Decimal("100000"), stock_quantity=Decimal("10"),
+            minimum_order_quantity=Decimal("1"), base_quantity=Decimal("1"),
+        )
+        Ingredient.objects.create(
+            cafe=self.cafe, name="قهوه", catalog_item=coffee_item,
+            unit="gram", current_stock=Decimal("0"), low_stock_threshold=Decimal("1"),
+        )
+        order = create_distributor_order(
+            cafe=self.cafe, user=self.cafe_user, distributor=self.distributor,
+            items=[{"product_id": product.pk, "quantity": Decimal("2")}],
+        )
+        for state in [DistributorOrder.Status.ACCEPTED, DistributorOrder.Status.PROCESSING,
+                      DistributorOrder.Status.SHIPPED, DistributorOrder.Status.DELIVERED]:
+            order = transition_distributor_order(order=order, new_status=state, user=self.owner)
+        received = receive_distributor_order(order=order, user=self.cafe_user)
+        ingredient = Ingredient.objects.get(cafe=self.cafe, catalog_item=coffee_item)
+        self.assertEqual(ingredient.current_stock, Decimal("2000.000"))
+        self.assertEqual(ingredient.average_cost, Decimal("100.0000"))
+        item = received.purchase_receipt.items.get()
+        self.assertEqual(item.quantity, Decimal("2000.000"))
+        self.assertEqual(item.unit_cost, Decimal("100.0000"))
+
     def test_invalid_transition_is_rejected(self):
         order = create_distributor_order(cafe=self.cafe, user=self.cafe_user, distributor=self.distributor, items=[{"product_id": self.product.pk, "quantity": Decimal("3")}])
         with self.assertRaises(ValidationError):

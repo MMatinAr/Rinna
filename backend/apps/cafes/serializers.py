@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
+from apps.commerce.units import units_compatible
 from apps.roasteries.serializers import normalize_iran_mobile
 
 from .models import (
@@ -1224,8 +1225,8 @@ class IngredientSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         catalog_item = attrs.get("catalog_item", getattr(self.instance, "catalog_item", None))
         unit = attrs.get("unit", getattr(self.instance, "unit", None))
-        if catalog_item is not None and unit is not None and catalog_item.base_unit != unit:
-            raise serializers.ValidationError({"catalog_item": "واحد کاتالوگ باید با واحد پایه ماده اولیه یکسان باشد."})
+        if catalog_item is not None and unit is not None and not units_compatible(catalog_item.base_unit, unit):
+            raise serializers.ValidationError({"catalog_item": "واحد کالای مرجع و ماده اولیه باید هم‌بعد باشند (مثل گرم و کیلوگرم)."})
         return attrs
 
     def validate_name(self, value):
@@ -1264,9 +1265,28 @@ class IngredientSerializer(serializers.ModelSerializer):
         return value
 
 
-class ProductRecipeItemSerializer(serializers.ModelSerializer):
+class RecipeCatalogItemFieldsMixin:
+    def _catalog_item(self, obj):
+        return obj.ingredient.catalog_item if obj.ingredient.catalog_item_id else None
+
+    def get_catalog_item_id(self, obj):
+        return obj.ingredient.catalog_item_id
+
+    def get_catalog_item_name(self, obj):
+        catalog_item = self._catalog_item(obj)
+        return catalog_item.name if catalog_item else None
+
+    def get_catalog_item_unit(self, obj):
+        catalog_item = self._catalog_item(obj)
+        return catalog_item.base_unit if catalog_item else None
+
+
+class ProductRecipeItemSerializer(RecipeCatalogItemFieldsMixin, serializers.ModelSerializer):
     ingredient_name = serializers.CharField(source="ingredient.name", read_only=True)
     ingredient_unit = serializers.CharField(source="ingredient.unit", read_only=True)
+    catalog_item_id = serializers.SerializerMethodField()
+    catalog_item_name = serializers.SerializerMethodField()
+    catalog_item_unit = serializers.SerializerMethodField()
 
     class Meta:
         model = ProductRecipeItem
@@ -1276,6 +1296,9 @@ class ProductRecipeItemSerializer(serializers.ModelSerializer):
             "ingredient",
             "ingredient_name",
             "ingredient_unit",
+            "catalog_item_id",
+            "catalog_item_name",
+            "catalog_item_unit",
             "quantity",
             "created_at",
             "updated_at",
@@ -1285,6 +1308,9 @@ class ProductRecipeItemSerializer(serializers.ModelSerializer):
             "cafe_product",
             "ingredient_name",
             "ingredient_unit",
+            "catalog_item_id",
+            "catalog_item_name",
+            "catalog_item_unit",
             "created_at",
             "updated_at",
         ]
@@ -1295,6 +1321,8 @@ class ProductRecipeItemSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("این ماده اولیه متعلق به این کافه نیست.")
         if not value.is_active:
             raise serializers.ValidationError("این ماده اولیه غیرفعال است.")
+        if value.catalog_item is not None and not units_compatible(value.catalog_item.base_unit, value.unit):
+            raise serializers.ValidationError("واحد کالای مرجع با واحد این ماده اولیه هم‌بعد نیست.")
         product = self.context["product"]
         qs = ProductRecipeItem.objects.filter(cafe_product=product, ingredient=value)
         if self.instance is not None:
@@ -1311,9 +1339,12 @@ class ProductRecipeItemSerializer(serializers.ModelSerializer):
         return value
 
 
-class AddonRecipeItemSerializer(serializers.ModelSerializer):
+class AddonRecipeItemSerializer(RecipeCatalogItemFieldsMixin, serializers.ModelSerializer):
     ingredient_name = serializers.CharField(source="ingredient.name", read_only=True)
     ingredient_unit = serializers.CharField(source="ingredient.unit", read_only=True)
+    catalog_item_id = serializers.SerializerMethodField()
+    catalog_item_name = serializers.SerializerMethodField()
+    catalog_item_unit = serializers.SerializerMethodField()
 
     class Meta:
         model = AddonRecipeItem
@@ -1323,6 +1354,9 @@ class AddonRecipeItemSerializer(serializers.ModelSerializer):
             "ingredient",
             "ingredient_name",
             "ingredient_unit",
+            "catalog_item_id",
+            "catalog_item_name",
+            "catalog_item_unit",
             "quantity",
             "created_at",
             "updated_at",
@@ -1332,6 +1366,9 @@ class AddonRecipeItemSerializer(serializers.ModelSerializer):
             "addon",
             "ingredient_name",
             "ingredient_unit",
+            "catalog_item_id",
+            "catalog_item_name",
+            "catalog_item_unit",
             "created_at",
             "updated_at",
         ]
@@ -1342,6 +1379,8 @@ class AddonRecipeItemSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("این ماده اولیه متعلق به این کافه نیست.")
         if not value.is_active:
             raise serializers.ValidationError("این ماده اولیه غیرفعال است.")
+        if value.catalog_item is not None and not units_compatible(value.catalog_item.base_unit, value.unit):
+            raise serializers.ValidationError("واحد کالای مرجع با واحد این ماده اولیه هم‌بعد نیست.")
         addon = self.context["addon"]
         qs = AddonRecipeItem.objects.filter(addon=addon, ingredient=value)
         if self.instance is not None:

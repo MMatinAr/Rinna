@@ -2622,6 +2622,65 @@ class InventoryAndRecipeTests(CafeApiTestCase):
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         return CafeOrder.objects.get(order_number=resp.data["order_number"])
 
+    def test_ingredient_catalog_link_uses_compatible_units_and_recipe_exposes_catalog_item(self):
+        from apps.commerce.models import CatalogItem
+
+        coffee_catalog = CatalogItem.objects.create(
+            name="دانه قهوه مرجع", base_unit="kilogram", kind=CatalogItem.Kind.INGREDIENT,
+        )
+        milk_catalog = CatalogItem.objects.create(
+            name="شیر مرجع", base_unit="milliliter", kind=CatalogItem.Kind.INGREDIENT,
+        )
+        self.authenticate(self.manager)
+        created = self.client.post(
+            self.url("cafe-ingredient-list"),
+            {"name": "قهوه کیلویی", "unit": Ingredient.Unit.GRAM, "catalog_item": coffee_catalog.pk},
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(created.data["catalog_item"], coffee_catalog.pk)
+        rejected = self.client.post(
+            self.url("cafe-ingredient-list"),
+            {"name": "شیر گرمی", "unit": Ingredient.Unit.GRAM, "catalog_item": milk_catalog.pk},
+            format="json",
+        )
+        self.assertEqual(rejected.status_code, status.HTTP_400_BAD_REQUEST)
+
+        ingredient = Ingredient.objects.get(pk=created.data["id"])
+        ingredient.average_cost = Decimal("120.0000")
+        ingredient.save(update_fields=["average_cost"])
+        recipe = ProductRecipeItem.objects.create(
+            cafe_product=self.product, ingredient=ingredient, quantity=Decimal("10.000"),
+        )
+        recipe_response = self.client.get(
+            self.url("cafe-product-recipe-list", product_pk=self.product.pk)
+        )
+        self.assertEqual(recipe_response.status_code, status.HTTP_200_OK)
+        rows = recipe_response.data["results"] if isinstance(recipe_response.data, dict) else recipe_response.data
+        row = next(r for r in rows if r["id"] == recipe.id)
+        self.assertEqual(row["catalog_item_id"], coffee_catalog.pk)
+        self.assertEqual(row["catalog_item_name"], "دانه قهوه مرجع")
+        self.assertEqual(row["catalog_item_unit"], "kilogram")
+
+        preview = self.client.get(
+            self.url("cafe-product-cost-preview", pk=self.product.pk), {"margin": "50"},
+        )
+        self.assertEqual(preview.status_code, status.HTTP_200_OK)
+        line = next(l for l in preview.data["lines"] if l["ingredient_id"] == ingredient.pk)
+        self.assertEqual(Decimal(str(line["line_cost"])), Decimal("1200.00"))
+        self.assertEqual(line["catalog_item_name"], "دانه قهوه مرجع")
+        self.assertEqual(line["catalog_item_unit"], "kilogram")
+
+        bad_ingredient = Ingredient.objects.create(
+            cafe=self.cafe, name="ماده ناسازگار", unit=Ingredient.Unit.GRAM, catalog_item=milk_catalog,
+        )
+        bad_recipe = self.client.post(
+            self.url("cafe-product-recipe-list", product_pk=self.product.pk),
+            {"ingredient": bad_ingredient.pk, "quantity": "5.000"},
+            format="json",
+        )
+        self.assertEqual(bad_recipe.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_ingredient_crud_soft_delete_low_stock_filter_and_unit_lock(self):
         self.authenticate(self.manager)
         created = self.client.post(

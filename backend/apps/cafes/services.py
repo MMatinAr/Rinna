@@ -1069,6 +1069,7 @@ def _recipe_cost_lines(recipe_items):
         unit_cost = ingredient.average_cost or Decimal("0.0000")
         line_cost = _money(recipe_item.quantity * unit_cost)
         total += line_cost
+        catalog_item = ingredient.catalog_item if ingredient.catalog_item_id else None
         lines.append(
             {
                 "ingredient_id": ingredient.pk,
@@ -1078,6 +1079,8 @@ def _recipe_cost_lines(recipe_items):
                 "unit_cost": unit_cost,
                 "line_cost": line_cost,
                 "catalog_item_id": ingredient.catalog_item_id,
+                "catalog_item_name": catalog_item.name if catalog_item else None,
+                "catalog_item_unit": catalog_item.base_unit if catalog_item else None,
             }
         )
     return _money(total), lines
@@ -1097,7 +1100,7 @@ def _suggested_price(total_cost: Decimal, margin_percent):
 def build_product_cost_preview(product: CafeProduct, margin_percent=None):
     """Current recipe cost and suggested price for one menu product."""
     total_cost, lines = _recipe_cost_lines(
-        product.recipe_items.select_related("ingredient").order_by("id")
+        product.recipe_items.select_related("ingredient__catalog_item").order_by("id")
     )
     return {
         "cafe_product_id": product.pk,
@@ -1114,7 +1117,7 @@ def build_product_cost_preview(product: CafeProduct, margin_percent=None):
 def build_addon_cost_preview(addon: Addon, margin_percent=None):
     """Current recipe cost and suggested price for one addon."""
     total_cost, lines = _recipe_cost_lines(
-        addon.recipe_items.select_related("ingredient").order_by("id")
+        addon.recipe_items.select_related("ingredient__catalog_item").order_by("id")
     )
     return {
         "addon_id": addon.pk,

@@ -6,6 +6,7 @@ from django.utils import timezone
 from apps.cafes.models import Ingredient, Supplier
 from apps.cafes.services import create_purchase_receipt
 from .models import Distributor, DistributorEmployee, DistributorInventoryMovement, DistributorOrder, DistributorOrderEvent, DistributorOrderItem, DistributorProduct, DistributorPriceHistory
+from .units import convert_quantity
 
 
 @transaction.atomic
@@ -175,9 +176,14 @@ def receive_distributor_order(*, order, user):
     grouped = {}
     for line in lines:
         ingredient = ingredients[line.product.catalog_item_id]
-        if ingredient.unit != line.product.catalog_item.base_unit:
-            raise ValidationError({"unit": f"واحد کاتالوگ «{line.product_name}» با واحد ماده اولیه کافه یکسان نیست."})
-        quantity = line.quantity * line.product.base_quantity
+        try:
+            quantity = convert_quantity(
+                line.quantity * line.product.base_quantity,
+                line.product.catalog_item.base_unit,
+                ingredient.unit,
+            )
+        except ValidationError:
+            raise ValidationError({"unit": f"واحد کاتالوگ «{line.product_name}» با واحد ماده اولیه کافه هم‌بعد نیست."})
         current = grouped.setdefault(ingredient.pk, {"ingredient": ingredient.pk, "quantity": Decimal("0"), "line_total": Decimal("0")})
         current["quantity"] += quantity
         current["line_total"] += line.line_total
