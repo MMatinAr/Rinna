@@ -43,6 +43,7 @@ from .models import (
     CafeInvoice,
     CafeShift,
     DigitalMenuSettings,
+    DigitalMenuPublication,
     Expense,
     ExpenseCategory,
     CafeProduct,
@@ -126,6 +127,10 @@ from .serializers import (
 )
 from .services import (
     accept_cafe_employee_invitation,
+    active_digital_menu_publication,
+    digital_menu_public_payload,
+    publish_digital_menu,
+    unpublish_digital_menu,
     deactivate_cafe_employee_membership,
     deactivate_companion_group,
     _range_datetimes,
@@ -293,10 +298,12 @@ class CafeViewSet(CafeAccessMixin, viewsets.ModelViewSet):
 class CafeDigitalMenuSettingsViewSet(CafeAccessMixin, viewsets.ViewSet):
     """Read and update the digital-menu settings of the authenticated cafe."""
 
+    read_roles = {CafeEmployee.Role.MANAGER}
+    write_roles = {CafeEmployee.Role.MANAGER}
+
     def _settings(self):
         settings_obj, _ = DigitalMenuSettings.objects.get_or_create(
             cafe=self.membership.cafe,
-            defaults={"is_published": True},
         )
         return settings_obj
 
@@ -305,11 +312,23 @@ class CafeDigitalMenuSettingsViewSet(CafeAccessMixin, viewsets.ViewSet):
 
     def partial_update(self, request, *args, **kwargs):
         settings_obj = self._settings()
+        was_published = active_digital_menu_publication(self.membership.cafe) is not None
         serializer = DigitalMenuSettingsSerializer(
             settings_obj, data=request.data, partial=True
         )
         serializer.is_valid(raise_exception=True)
+        requested_publish = serializer.validated_data.get("is_published")
         serializer.save()
+        # Keep older clients that toggle is_published through the settings screen
+        # on the same versioned path as the explicit publication endpoints.
+        if requested_publish is True and not was_published:
+            publish_digital_menu(self.membership.cafe, user=request.user)
+            settings_obj.refresh_from_db()
+            serializer = DigitalMenuSettingsSerializer(settings_obj)
+        elif requested_publish is False and was_published:
+            unpublish_digital_menu(self.membership.cafe)
+            settings_obj.refresh_from_db()
+            serializer = DigitalMenuSettingsSerializer(settings_obj)
         return Response(serializer.data)
 
     def qr(self, request, *args, **kwargs):
@@ -322,6 +341,9 @@ class CafeDigitalMenuSettingsViewSet(CafeAccessMixin, viewsets.ViewSet):
 
 class CafeDigitalMenuPreviewViewSet(CafeAccessMixin, viewsets.ViewSet):
     """Authenticated preview of the current menu draft, even before publication."""
+
+    read_roles = {CafeEmployee.Role.MANAGER}
+    write_roles = {CafeEmployee.Role.MANAGER}
 
     def retrieve(self, request, *args, **kwargs):
         return Response(PublicCafeMenuSerializer(public_menu(self.membership.cafe)).data)
@@ -730,10 +752,10 @@ class PublicCafeMenuViewSet(viewsets.ModelViewSet):
 
     def retrieve(self, request, *args, **kwargs):
         cafe = self.get_object()
-        menu_settings = DigitalMenuSettings.objects.filter(cafe=cafe).first()
-        if menu_settings is not None and not menu_settings.is_published:
+        publication = active_digital_menu_publication(cafe)
+        if publication is None:
             raise NotFound("منوی این کافه منتشر نشده است.")
-        return Response(PublicCafeMenuSerializer(public_menu(cafe)).data)
+        return Response(digital_menu_public_payload(cafe, shape="old"))
 
 
 class PublicCafeTableMenuView(viewsets.ModelViewSet):
@@ -751,11 +773,89 @@ class PublicCafeTableMenuView(viewsets.ModelViewSet):
 
     def retrieve(self, request, *args, **kwargs):
         table = run_service(table_by_qr_token, qr_token=kwargs["qr_token"])
-        menu_settings = DigitalMenuSettings.objects.filter(cafe=table.cafe).first()
-        if menu_settings is not None and not menu_settings.is_published:
+        publication = active_digital_menu_publication(table.cafe)
+        if publication is None:
             raise NotFound("منوی این کافه منتشر نشده است.")
-        payload = PublicCafeMenuSerializer(public_menu(table.cafe)).data
+        payload = digital_menu_public_payload(table.cafe, shape="old")
         payload["table"] = PublicTableSerializer(table).data
+        return Response(payload)
+
+
+class PublicCafeMenuContractViewSet(viewsets.ModelViewSet):
+    """Public menu in the contract shape, served from the published snapshot."""
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    serializer_class = PublicCafeMenuSerializer
+    lookup_field = "slug"
+    lookup_url_kwarg = "cafe_slug"
+
+    def get_queryset(self):
+        return Cafe.objects.filter(status=Cafe.Status.ACTIVE)
+
+    def retrieve(self, request, *args, **kwargs):
+        cafe = self.get_object()
+        publication = active_digital_menu_publication(cafe)
+        if publication is None:
+            raise NotFound("منوی این کافه منتشر نشده است.")
+        return Response(digital_menu_public_payload(cafe, shape="new"))
+
+
+class CafeDigitalMenuPublicationViewSet(CafeAccessMixin, viewsets.ViewSet):
+    """Publish, unpublish and read simple scan statistics for the digital menu."""
+
+    read_roles = {CafeEmployee.Role.MANAGER}
+    write_roles = {CafeEmployee.Role.MANAGER}
+
+    def create(self, request, *args, **kwargs):
+        from django.conf import settings as django_settings
+
+        note = request.data.get("note", "") if isinstance(request.data, dict) else ""
+        if not isinstance(note, str):
+            note = "" if note is None else str(note)
+        publication = run_service(
+            publish_digital_menu,
+            cafe=self.membership.cafe,
+            user=request.user,
+            note=note,
+        )
+        return Response(
+            {
+                "is_published": True,
+                "published_at": publication.published_at,
+                "publication_version": publication.version,
+                "public_url": f"{django_settings.FRONTEND_BASE_URL}/menu/{self.membership.cafe.slug}",
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(detail=False, methods=["post"], url_path="unpublish", url_name="unpublish")
+    def unpublish(self, request, *args, **kwargs):
+        run_service(unpublish_digital_menu, cafe=self.membership.cafe)
+        return Response({"is_published": False})
+
+    @action(detail=False, methods=["get"], url_path="stats", url_name="stats")
+    def stats(self, request, *args, **kwargs):
+        publications = DigitalMenuPublication.objects.filter(
+            cafe=self.membership.cafe
+        ).order_by("-version")
+        active_publication = active_digital_menu_publication(self.membership.cafe)
+        active_id = active_publication.pk if active_publication is not None else None
+        is_published = active_publication is not None
+        payload = {
+            "total_scans": sum(item.scan_count for item in publications),
+            "is_published": is_published,
+            "active_version": active_publication.version if active_publication else None,
+            "publications": [
+                {
+                    "version": item.version,
+                    "published_at": item.published_at,
+                    "scan_count": item.scan_count,
+                    "is_current": is_published and item.pk == active_id,
+                }
+                for item in publications
+            ],
+        }
         return Response(payload)
 
 

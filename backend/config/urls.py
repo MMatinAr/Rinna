@@ -13,6 +13,7 @@ urlpatterns = [
     path("", include("apps.accounts.urls")),
     path("roastery/", include("apps.roasteries.urls")),
     path("cafe/", include("apps.cafes.urls")),
+    path("public/", include("apps.cafes.public_urls")),
     path("cafe/", include("apps.commerce.cafe_urls")),
     path("cafe/", include("apps.finance.urls")),
     path("commerce/", include("apps.commerce.urls")),

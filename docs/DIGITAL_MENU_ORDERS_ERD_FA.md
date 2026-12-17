@@ -1,6 +1,6 @@
 # ERD و قرارداد منوی دیجیتال و سفارش‌گیری POS در RINNA
 
-> نسخه ۲ — همسو با مدل‌های موجود اپلیکیشن apps.cafes  
+> نسخه ۳ — همسو با مدل‌های موجود اپلیکیشن apps.cafes (به‌روزرسانی ۲۰۲۶-۱۲-۱۷)  
 > این سند مکمل زیرساخت فعلی کافه است؛ مدل میز، QR، سبد مهمان، محصول و سفارش قبلاً وجود داشته‌اند و نباید با جداول موازی جایگزین شوند.
 
 ## ۱. تصمیم‌های محصول
@@ -19,6 +19,8 @@
 ~~~mermaid
 erDiagram
   CAFE ||--|| DIGITAL_MENU_SETTINGS : configures
+  CAFE ||--o{ DIGITAL_MENU_PUBLICATION : publishes
+  DIGITAL_MENU_SETTINGS |o--o| DIGITAL_MENU_PUBLICATION : active
   CAFE ||--o{ CAFE_TABLE : owns
   CAFE ||--o{ PRODUCT_CATEGORY : groups
   PRODUCT_CATEGORY ||--o{ CAFE_PRODUCT : contains
@@ -34,7 +36,8 @@ erDiagram
   CAFE_PRODUCT ||--o{ CAFE_CART_ITEM : selected
   CAFE ||--o{ CAFE_ORDER : receives
   CAFE_TABLE o|--o{ CAFE_ORDER : assigned
-  CAFE_ORDER ||--|| CAFE_INVOICE : invoiced\n  CAFE_ORDER ||--|{ CAFE_ORDER_ITEM : snapshots
+  CAFE_ORDER ||--|| CAFE_INVOICE : invoiced
+  CAFE_ORDER ||--|{ CAFE_ORDER_ITEM : snapshots
   CAFE_PRODUCT ||--o{ CAFE_ORDER_ITEM : source
   CAFE_ORDER_ITEM ||--o{ CAFE_ORDER_ITEM_ADDON : snapshots
   ADDON ||--o{ CAFE_ORDER_ITEM_ADDON : source
@@ -82,6 +85,24 @@ erDiagram
 | require_table_number | درخواست شماره میز در حالت QR عمومی |
 | qr_color_mode | مشکی، سازمانی یا رنگ دلخواه |
 | qr_custom_color | رنگ سفارشی با قالب HEX |
+| active_publication | آخرین نسخهٔ منتشرشدهٔ فعال (کلید خارجی به DigitalMenuPublication؛ با حذف نسخه NULL می‌شود) |
+
+### DigitalMenuPublication (نسخه‌دار)
+
+نسخهٔ تغییرناپذیر منوی دیجیتال هر کافه که خروجی عمومی از روی آن ساخته می‌شود:
+
+| فیلد | کاربرد |
+|---|---|
+| cafe | کافهٔ صاحب نسخه |
+| version | شمارهٔ نسخه از ۱ و افزایشی؛ یکتایی در `(cafe, version)` |
+| published_at | زمان انتشار |
+| published_by | کاربر منتشرکننده (مدیر کافه؛ با حذف کاربر NULL می‌شود) |
+| note | یادداشت اختیاری انتشار |
+| snapshot | JSON کامل خروجی `PublicCafeMenuSerializer` در لحظهٔ انتشار (کافه، تنظیمات، دسته‌ها و محصولات) |
+| scan_count | شمارندهٔ بازدید/اسکن موفق مسیرهای عمومی همان نسخه |
+| created_at | زمان ساخت رکورد |
+
+نسخه‌ها هیچ‌گاه ویرایش یا حذف نمی‌شوند؛ با حذف کافه هر دو جدول CASCADE می‌شوند. «منتشرشده» یعنی `DigitalMenuSettings.is_published=True` و `active_publication` موجود باشد. انتشار اتمیک است (قفل ردیف تنظیمات) و نسخهٔ `last + 1` را می‌سازد. لغو انتشار فقط `is_published=False` می‌کند و تاریخچه می‌ماند. انتشار دوباره نسخهٔ بعدی را می‌سازد. ویرایش زندهٔ منو تا انتشار بعدی روی نمای عمومی دیده نمی‌شود، اما تنظیمات نمایش (قالب، رنگ، روشن/تاریک و…) از رکورد زندهٔ `DigitalMenuSettings` خوانده می‌شوند.
 
 ### مدل‌های موجود
 
@@ -147,17 +168,27 @@ flowchart TD
 
 | متد | مسیر | کاربرد |
 |---|---|---|
-| GET / PATCH | /cafe/{slug}/digital-menu/settings/ | دریافت و ذخیره تنظیمات منو |
-| GET | /cafe/{slug}/menu/ | دریافت منوی عمومی و تنظیمات نمایشی |\n| GET | /cafe/{slug}/digital-menu/preview/ | پیش‌نمایش احراز هویت‌شده، حتی پیش از انتشار |
-| POST | /cafe/{slug}/public-orders/ | ثبت سفارش از QR عمومی یا اختصاصی |
-| GET | /cafe/{slug}/orders/?status=pending_approval | صف سفارش‌های منتظر تأیید در POS |\n| GET | /cafe/{slug}/invoices/?status=pending_payment | فاکتورهای پرداخت‌نشده POS برای بازیابی پس از refresh |
+| GET / PATCH | /cafe/{slug}/digital-menu/settings/ | دریافت و ذخیره تنظیمات منو (فقط مدیر)؛ تغییر `is_published` از همین مسیر هم به انتشار/لغو نسخه‌دار نگاشت می‌شود |
+| GET | /cafe/{slug}/menu/ | منوی عمومی به شکل قبلی از نسخهٔ منتشرشدهٔ فعال + تنظیمات زنده + `publication: {version, published_at}`؛ در نبود نسخهٔ فعال ۴۰۴ «منوی این کافه منتشر نشده است.» |
+| GET | /public/cafes/{slug}/menu/ | مسیر عمومی قرارداد جدید از نسخهٔ فعال: `{cafe, publication, settings, categories, items}`؛ در نبود نسخهٔ فعال ۴۰۴ |
+| GET | /cafe/{slug}/digital-menu/preview/ | پیش‌نمایش احراز هویت‌شده (فقط مدیر)، حتی پیش از انتشار و بدون ساخت نسخه |
+| POST | /cafe/{slug}/digital-menu/publication/ | انتشار نسخهٔ جدید (فقط مدیر)؛ ۲۰۱ با `is_published`، `published_at`، `publication_version`، `public_url`؛ بدنهٔ اختیاری `{"note": "..."}` |
+| POST | /cafe/{slug}/digital-menu/unpublish/ | لغو انتشار بدون حذف تاریخچه (فقط مدیر)؛ خروجی `{"is_published": false}` |
+| GET | /cafe/{slug}/digital-menu/stats/ | آمار اسکن (فقط مدیر): `total_scans`، `is_published`، `active_version` و فهرست `publications` با `version`، `published_at`، `scan_count`، `is_current` |
+| POST | /cafe/{slug}/public-orders/ | ثبت سفارش از QR عمومی یا اختصاصی؛ فقط وقتی نسخهٔ فعال منو وجود دارد (وگرنه ۴۰۰ «منوی این کافه منتشر نشده است.») |
+| GET | /cafe/{slug}/orders/?status=pending_approval | صف سفارش‌های منتظر تأیید در POS |
+| GET | /cafe/{slug}/invoices/?status=pending_payment | فاکتورهای پرداخت‌نشده POS برای بازیابی پس از refresh |
 | POST | /cafe/{slug}/orders/{id}/accept/ | تأیید سفارش توسط مدیر یا صندوق‌دار |
 | POST | /cafe/{slug}/orders/{id}/reject/ | رد سفارش توسط مدیر یا صندوق‌دار |
 | POST | /cafe/{slug}/orders/{id}/payment/ | ثبت پرداخت سفارش تأییدشده |
 | POST | /cafe/{slug}/orders/{id}/status/ | تغییر وضعیت آماده‌سازی |
 | GET | /cafe/{slug}/tables/{id}/qr/ | دریافت PNG QR میز |
 | POST | /cafe/{slug}/tables/{id}/qr-rotate/ | چرخش توکن QR میز |
-| GET | /cafe/qr/{qr_token}/ | دریافت منوی QR میز |
+| GET | /cafe/qr/{qr_token}/ | دریافت منوی QR میز از نسخهٔ فعال + `table`؛ در نبود نسخهٔ فعال ۴۰۴ |
+| GET | /cafe/{slug}/digital-menu/qr/ | دریافت PNG QR عمومی منو با تنظیمات رنگ ذخیره‌شده (فقط مدیر) |
+| GET | /cafe/{slug}/tables/{id}/qr/ | دریافت QR اختصاصی میز با همان تنظیمات رنگ |
+
+همهٔ مسیرها بدون پیشوند `/api/v1` هستند. هر فراخوانی موفق مسیرهای عمومی منو (`/cafe/{slug}/menu/`، `/cafe/qr/{qr_token}/` و `/public/cafes/{slug}/menu/`) `scan_count` نسخهٔ فعال را یک واحد افزایش می‌دهد. جزئیات کامل‌تر در `docs/marketplace_erd_v2_notes_fa.md` (بخش «منوی دیجیتال و انتشار نسخه‌دار») آمده است.
 
 QR میز به آدرس فرانت‌اند /menu/{slug}?tableToken={uuid} اشاره می‌کند. توکن QR از شناسه ترتیبی میز مستقل است و در صورت چرخش، QR چاپ‌شده قبلی از کار می‌افتد.
 
@@ -191,11 +222,25 @@ QR میز به آدرس فرانت‌اند /menu/{slug}?tableToken={uuid} اش�
 6. در حالت single، اگر require_table_number=true باشد شماره میز باید وجود داشته و اعتبارسنجی شود.
 7. مقدار اولیه payment_status برابر unpaid است.
 8. سفارش با وضعیت pending_approval ذخیره می‌شود.
+9. سفارش عمومی فقط وقتی پذیرفته می‌شود که منو نسخهٔ منتشرشدهٔ فعال داشته باشد؛ در غیر این صورت ۴۰۰ «منوی این کافه منتشر نشده است.».
+10. قیمت و موجودی از منوی زندهٔ سرور خوانده می‌شوند، نه از snapshot نمایش‌داده‌شده به مشتری.
+
+## ۵.۱ قرارداد مسیر عمومی جدید منو
+
+`GET /public/cafes/{slug}/menu/` بدون احراز هویت و فقط برای کافهٔ `active`؛ پاسخ از snapshot نسخهٔ فعال ساخته می‌شود:
+
+- `cafe`: اطلاعات عمومی کافه از snapshot (`id`, `name`, `slug`, `description`, `logo`, `brand_color`, `address_text`, `city`).
+- `publication`: `{version, published_at}` نسخهٔ فعال.
+- `settings`: تنظیمات نمایش زنده (`theme`, `appearance`, `show_images`, `show_prices`, `show_unavailable`, `ordering_enabled`, `qr_mode`, `require_table_number`, `complementary_color`).
+- `categories`: فهرست `{id, name, description, sortOrder}` دسته‌های دارای محصول در snapshot.
+- `items`: فهرست `{id, name, categoryId, description, image, price, available, companions}`؛ محصولات بدون دسته `categoryId=null`؛ `price` رشتهٔ اعشاری؛ `available` فقط برای محصول `published` در snapshot برابر true؛ `companions` از افزودنی‌های فعال همان محصول در snapshot با `{id, name, price}`.
+
+در نبود نسخهٔ فعال (هرگز منتشر نشده یا لغو شده) پاسخ ۴۰۴ با پیام «منوی این کافه منتشر نشده است.» است. مسیرهای عمومی قبلی (`/cafe/{slug}/menu/` و `/cafe/qr/{qr_token}/`) همان snapshot را به شکل قبلی برمی‌گردانند و `publication` (و در QR، `table`) به آن‌ها اضافه می‌شود.
 
 ## ۶. قواعد امنیت و دسترسی
 
-- مسیرهای عمومی منو و ثبت سفارش بدون احراز هویت هستند، اما rate-limit دارند.
-- تنظیمات، صف سفارش و تصمیم‌گیری فقط برای عضو همان کافه قابل دسترسی‌اند.
+- مسیرهای عمومی منو، منوی QR و ثبت سفارش بدون احراز هویت هستند؛ منوی مهمان QR از throttle با سطل جدا برای خواندن و نوشتن استفاده می‌کند. مسیر عمومی جدید `/public/cafes/{slug}/menu/` هم بدون احراز هویت است.
+- تنظیمات، پیش‌نمایش، انتشار، لغو انتشار، آمار اسکن، صف سفارش و تصمیم‌گیری فقط برای عضو همان کافه قابل دسترسی‌اند؛ تنظیمات/پیش‌نمایش/انتشار/لغو/آمار فقط برای مدیر کافه است و صندوق‌دار و حسابدار و کارمند عادی به آن‌ها دسترسی ندارند (۴۰۳).
 - مدیر کافه تنظیمات و مدیریت کامل سفارش را انجام می‌دهد؛ صندوق‌دار فقط می‌تواند سفارش را تأیید/رد و پرداخت را ثبت کند.
 - کارمند عادی حق تأیید یا پرداخت سفارش را ندارد.
 - تمام QuerySetهای سفارش بر اساس کافه عضو احراز هویت‌شده محدود می‌شوند.
@@ -235,11 +280,17 @@ QR میز به آدرس فرانت‌اند /menu/{slug}?tableToken={uuid} اش�
 
 ### APIهای تنظیمات
 
-- `GET /api/v1/cafe/{slug}/digital-menu/settings/` دریافت تنظیمات
-- `PATCH /api/v1/cafe/{slug}/digital-menu/settings/` ذخیره تنظیمات
-- `GET /api/v1/cafe/{slug}/digital-menu/preview/` دریافت همان ساختار منوی عمومی، بدون الزام انتشار
-- `GET /api/v1/cafe/{slug}/digital-menu/qr/` دریافت PNG QR عمومی با تنظیمات رنگ و پس‌زمینه ذخیره‌شده
-- `GET /api/v1/cafe/{slug}/tables/{id}/qr/` دریافت QR اختصاصی میز با همان تنظیمات رنگ
+بدون پیشوند `/api/v1`:
+
+- `GET /cafe/{slug}/digital-menu/settings/` دریافت تنظیمات (فقط مدیر)
+- `PATCH /cafe/{slug}/digital-menu/settings/` ذخیره تنظیمات (فقط مدیر)؛ تغییر `is_published` به انتشار/لغو نسخه‌دار نگاشت می‌شود
+- `GET /cafe/{slug}/digital-menu/preview/` دریافت همان ساختار منوی عمومی زنده، بدون الزام انتشار (فقط مدیر)
+- `POST /cafe/{slug}/digital-menu/publication/` انتشار نسخهٔ جدید (فقط مدیر)
+- `POST /cafe/{slug}/digital-menu/unpublish/` لغو انتشار (فقط مدیر)
+- `GET /cafe/{slug}/digital-menu/stats/` آمار اسکن نسخه‌ها (فقط مدیر)
+- `GET /cafe/{slug}/digital-menu/qr/` دریافت PNG QR عمومی با تنظیمات رنگ و پس‌زمینه ذخیره‌شده (فقط مدیر)
+- `GET /cafe/{slug}/tables/{id}/qr/` دریافت QR اختصاصی میز با همان تنظیمات رنگ
+- `GET /public/cafes/{slug}/menu/` دریافت منوی منتشرشده با شکل قراردادی جدید (عمومی)
 
 نمونه PATCH:
 
@@ -257,4 +308,12 @@ QR میز به آدرس فرانت‌اند /menu/{slug}?tableToken={uuid} اش�
 
 اعتبارسنجی رنگ‌های HEX در Serializer و مدل انجام می‌شود. در تولید PNG، کنتراست رنگ ماژول‌ها و پس‌زمینه کنترل می‌شود؛ پس‌زمینه شفاف با کانال Alpha تولید می‌شود. برای زمینه‌های تیره، رنگ ماژول‌ها روشن انتخاب می‌شود. توجه: QR معکوس (ماژول روشن روی زمینه تیره) ممکن است در برخی دوربین‌ها و اسکنرهای قدیمی پشتیبانی نشود؛ قبل از چاپ انبوه باید با دستگاه‌های هدف آزمایش شود.
 
-پیش‌نمایش و منوی عمومی از کامپوننت مشترک `PublicCafeMenu` و همان Serializer عمومی استفاده می‌کنند؛ تفاوت پیش‌نمایش فقط نوار هشدار و غیرفعال بودن ارسال سفارش واقعی است. در نتیجه رنگ‌ها، قالب، حالت روشن/تاریک، عکس‌ها، قیمت‌ها و دسته‌بندی‌ها از یک قرارداد داده خوانده می‌شوند.
+پیش‌نمایش و منوی عمومی از کامپوننت مشترک `PublicCafeMenu` و همان Serializer عمومی استفاده می‌کنند؛ تفاوت پیش‌نمایش فقط نوار هشدار و غیرفعال بودن ارسال سفارش واقعی است. پیش‌نمایش همیشه منوی زندهٔ فعلی را نشان می‌دهد، در حالی که نمای عمومی از آخرین نسخهٔ منتشرشدهٔ فعال (snapshot) خوانده می‌شود و در نبود آن ۴۰۴ می‌دهد. در نتیجه رنگ‌ها، قالب، حالت روشن/تاریک، عکس‌ها، قیمت‌ها و دسته‌بندی‌ها از یک قرارداد داده خوانده می‌شوند.
+
+## ۱۰. جمع‌بندی رفتار انتشار نسخه‌دار
+
+- نخستین انتشار: نسخه ۱ ساخته می‌شود، `active_publication` به آن اشاره می‌کند و `is_published=True` می‌شود.
+- انتشار دوباره: نسخهٔ بعدی از منوی زندهٔ لحظهٔ انتشار ساخته می‌شود؛ نسخه‌های قبلی دست‌نخورده می‌مانند.
+- لغو انتشار: `is_published=False`؛ مسیرهای عمومی ۴۰۴ می‌دهند، اما نسخه‌ها و شمارنده‌ها باقی می‌مانند و انتشار بعدی نسخه را ادامه می‌دهد.
+- آمار: مجموع `scan_count` همهٔ نسخه‌ها، `is_published` بر اساس وجود نسخهٔ فعال، `active_version` (در حالت لغوشده `null`) و فهرست نزولی نسخه‌ها با `is_current`.
+- هر تغییر در کد انتشار یا قرارداد عمومی باید حداقل تست‌های `DigitalMenuPublicationTests` در `apps/cafes/tests.py` را به‌روز کند.

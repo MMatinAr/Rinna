@@ -42,6 +42,7 @@ from .models import (
     CafeInvoiceItemIngredient,
     CafeInvoiceRefund,
     CafeShift,
+    DigitalMenuPublication,
     DigitalMenuSettings,
     Expense,
     ExpenseCategory,
@@ -63,6 +64,8 @@ from .models import (
     CafeOrder,
     CafeOrderItem,
 )
+
+from .services import publish_digital_menu
 
 User = get_user_model()
 
@@ -1563,6 +1566,9 @@ class PublicMenuTests(CafeApiTestCase):
         )
         CafeProductAddon.objects.create(cafe_product=self.espresso, addon=self.milk)
         CafeProductAddon.objects.create(cafe_product=self.espresso, addon=self.syrup)
+        from .services import publish_digital_menu
+
+        publish_digital_menu(self.cafe, user=self.manager)
 
     def test_anonymous_customer_reads_the_menu(self):
         response = self.client.get(self.url("cafe-public-menu"))
@@ -1653,6 +1659,9 @@ class PublicMenuTests(CafeApiTestCase):
         self.hot.is_active = False
         self.hot.save(update_fields=["is_active"])
 
+        from .services import publish_digital_menu
+
+        publish_digital_menu(self.cafe, user=self.manager)
         response = self.client.get(self.url("cafe-public-menu"))
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -1803,6 +1812,7 @@ class TableQrTests(CafeApiTestCase):
             price=80000,
             status=CafeProduct.Status.PUBLISHED,
         )
+        publish_digital_menu(self.cafe, user=self.manager)
 
         response = self.client.post(
             reverse("cafe-public-order-create", kwargs={"cafe_slug": self.cafe.slug}),
@@ -1831,6 +1841,7 @@ class TableQrTests(CafeApiTestCase):
             cafe=self.cafe, name="اسپرسو", price=80000,
             status=CafeProduct.Status.PUBLISHED,
         )
+        publish_digital_menu(self.cafe, user=self.manager)
         response = self.client.post(
             reverse("cafe-public-order-create", kwargs={"cafe_slug": self.cafe.slug}),
             {"table_token": str(self.table.qr_token), "items": [{"cafe_product": product.pk, "quantity": 1}]},
@@ -1852,6 +1863,7 @@ class TableQrTests(CafeApiTestCase):
             cafe=self.cafe, name="اسپرسو", price=80000,
             status=CafeProduct.Status.PUBLISHED,
         )
+        publish_digital_menu(self.cafe, user=self.manager)
         response = self.client.post(
             reverse("cafe-public-order-create", kwargs={"cafe_slug": self.cafe.slug}),
             {"table_number": "999", "items": [{"cafe_product": product.pk, "quantity": 1}]},
@@ -1888,6 +1900,9 @@ class TableQrTests(CafeApiTestCase):
             status=CafeProduct.Status.PUBLISHED,
         )
 
+        from .services import publish_digital_menu
+
+        publish_digital_menu(self.cafe, user=self.manager)
         response = self.client.get(
             reverse("cafe-table-qr-menu", kwargs={"qr_token": self.table.qr_token})
         )
@@ -1983,6 +1998,7 @@ class CartOrderTests(CafeApiTestCase):
             cafe=self.cafe, name="شیر بادام", price=Decimal("15000")
         )
         CafeProductAddon.objects.create(cafe_product=self.espresso, addon=self.milk)
+        publish_digital_menu(self.cafe, user=self.manager)
 
     def table_url(self, name, **kwargs):
         return reverse(name, kwargs={"qr_token": self.table.qr_token, **kwargs})
@@ -5665,6 +5681,9 @@ class CompanionGroupTests(CafeApiTestCase):
             cafe_product=self.espresso, group=group
         )
 
+        from .services import publish_digital_menu
+
+        publish_digital_menu(self.cafe, user=self.manager)
         menu = self.client.get(self.url("cafe-public-menu"))
         self.assertEqual(menu.status_code, status.HTTP_200_OK)
         products = {
@@ -5723,6 +5742,9 @@ class CompanionGroupTests(CafeApiTestCase):
         session_token = reopened.data["session_token"]
         no_rule = add_item([])
         self.assertEqual(no_rule.status_code, status.HTTP_201_CREATED)
+        from .services import publish_digital_menu
+
+        publish_digital_menu(self.cafe, user=self.manager)
         menu_after = self.client.get(self.url("cafe-public-menu"))
         products_after = {
             row["id"]: row
@@ -5742,6 +5764,9 @@ class CompanionGroupTests(CafeApiTestCase):
             cafe_product=self.espresso, group=group
         )
 
+        from .services import publish_digital_menu
+
+        publish_digital_menu(self.cafe, user=self.manager)
         menu = self.client.get(self.url("cafe-public-menu"))
         products = {
             row["id"]: row
@@ -5780,6 +5805,9 @@ class CompanionGroupTests(CafeApiTestCase):
         self.water.save(update_fields=["status"])
         reopened = self.client.post(self.table_url("cafe-table-cart"))
         session_token = reopened.data["session_token"]
+        from .services import publish_digital_menu
+
+        publish_digital_menu(self.cafe, user=self.manager)
         menu_after = self.client.get(self.url("cafe-public-menu"))
         products_after = {
             row["id"]: row
@@ -6728,3 +6756,453 @@ class CustomerSettingsAndPoliciesTests(CafeApiTestCase):
             ).status_code,
             status.HTTP_404_NOT_FOUND,
         )
+
+
+class DigitalMenuPublicationTests(CafeApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.table = CafeTable.objects.create(cafe=self.cafe, table_number="5")
+        self.coffee = ProductCategory.objects.create(
+            cafe=self.cafe, name="قهوه", description="قهوه‌های دم", sort_order=1
+        )
+        self.espresso = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.coffee,
+            name="اسپرسو",
+            price=Decimal("85000"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.latte = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.coffee,
+            name="لاته",
+            price=Decimal("110000"),
+            status=CafeProduct.Status.UNAVAILABLE,
+        )
+        self.tea = CafeProduct.objects.create(
+            cafe=self.cafe,
+            name="چای",
+            price=Decimal("40000"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.milk = Addon.objects.create(
+            cafe=self.cafe, name="شیر", price=Decimal("15000")
+        )
+        self.inactive_addon = Addon.objects.create(
+            cafe=self.cafe,
+            name="سیروپ",
+            price=Decimal("20000"),
+            status=Addon.Status.INACTIVE,
+        )
+        CafeProductAddon.objects.create(cafe_product=self.espresso, addon=self.milk)
+        CafeProductAddon.objects.create(
+            cafe_product=self.espresso, addon=self.inactive_addon
+        )
+
+    def contract_url(self):
+        return reverse("public-cafe-menu", kwargs={"cafe_slug": self.cafe.slug})
+
+    def table_menu_url(self):
+        return reverse("cafe-table-qr-menu", kwargs={"qr_token": self.table.qr_token})
+
+    def publish(self, **payload):
+        self.authenticate(self.manager)
+        return self.client.post(
+            self.url("cafe-digital-menu-publication"), payload, format="json"
+        )
+
+    def test_manager_publishes_first_version(self):
+        response = self.publish(note="نسخهٔ اول")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(response.data["is_published"])
+        self.assertEqual(response.data["publication_version"], 1)
+        self.assertIn("published_at", response.data)
+        self.assertEqual(
+            response.data["public_url"],
+            f"{settings.FRONTEND_BASE_URL}/menu/{self.cafe.slug}",
+        )
+        publication = DigitalMenuPublication.objects.get(cafe=self.cafe)
+        self.assertEqual(publication.version, 1)
+        self.assertEqual(publication.published_by, self.manager)
+        self.assertEqual(publication.note, "نسخهٔ اول")
+        self.assertEqual(publication.scan_count, 0)
+        self.assertEqual(
+            [category["name"] for category in publication.snapshot["categories"]],
+            ["قهوه"],
+        )
+        menu_settings = DigitalMenuSettings.objects.get(cafe=self.cafe)
+        self.assertTrue(menu_settings.is_published)
+        self.assertEqual(menu_settings.active_publication_id, publication.pk)
+
+    def test_non_string_note_is_stored_as_text(self):
+        response = self.publish(note=123)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(
+            DigitalMenuPublication.objects.get(cafe=self.cafe).note, "123"
+        )
+
+    def test_publishing_again_bumps_version_and_freezes_previous_snapshot(self):
+        self.publish()
+        self.espresso.price = Decimal("95000")
+        self.espresso.save(update_fields=["price"])
+        CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.coffee,
+            name="موکا",
+            price=Decimal("120000"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+
+        response = self.publish()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["publication_version"], 2)
+        old, new = DigitalMenuPublication.objects.filter(cafe=self.cafe).order_by(
+            "version"
+        )
+        self.assertEqual(old.version, 1)
+        self.assertEqual(old.note, "")
+        self.assertEqual(
+            old.snapshot["categories"][0]["products"][0]["price"], "85000.00"
+        )
+        self.assertEqual(
+            [product["name"] for product in new.snapshot["categories"][0]["products"]],
+            ["اسپرسو", "لاته", "موکا"],
+        )
+        self.assertEqual(
+            new.snapshot["categories"][0]["products"][0]["price"], "95000.00"
+        )
+        self.assertEqual(
+            DigitalMenuSettings.objects.get(cafe=self.cafe).active_publication_id,
+            new.pk,
+        )
+
+    def test_public_contract_menu_serves_snapshot_in_contract_shape(self):
+        self.publish()
+        self.espresso.name = "اسپرسو تغییرکرده"
+        self.espresso.price = Decimal("999000")
+        self.espresso.save(update_fields=["name", "price"])
+        CafeProduct.objects.create(
+            cafe=self.cafe,
+            name="محصول جدید",
+            price=Decimal("50000"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.client.force_authenticate(user=None)
+
+        response = self.client.get(self.contract_url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["cafe"]["slug"], self.cafe.slug)
+        self.assertEqual(response.data["publication"]["version"], 1)
+        self.assertIn("published_at", response.data["publication"])
+        self.assertEqual(response.data["settings"]["theme"], "minimal")
+        self.assertEqual(
+            response.data["categories"],
+            [
+                {
+                    "id": self.coffee.id,
+                    "name": "قهوه",
+                    "description": "قهوه‌های دم",
+                    "sortOrder": 1,
+                }
+            ],
+        )
+        items = {item["name"]: item for item in response.data["items"]}
+        self.assertEqual(set(items), {"اسپرسو", "لاته", "چای"})
+        espresso = items["اسپرسو"]
+        self.assertEqual(espresso["categoryId"], self.coffee.id)
+        self.assertEqual(espresso["price"], "85000.00")
+        self.assertTrue(espresso["available"])
+        self.assertEqual(
+            espresso["companions"],
+            [{"id": self.milk.id, "name": "شیر", "price": "15000.00"}],
+        )
+        self.assertFalse(items["لاته"]["available"])
+        self.assertIsNone(items["چای"]["categoryId"])
+
+    def test_live_settings_apply_without_a_new_publication(self):
+        self.publish()
+        self.authenticate(self.manager)
+        patch = self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {"theme": "editorial", "appearance": "dark"},
+            format="json",
+        )
+        self.assertEqual(patch.status_code, status.HTTP_200_OK)
+        self.assertTrue(patch.data["is_published"])
+        self.assertEqual(
+            DigitalMenuPublication.objects.filter(cafe=self.cafe).count(), 1
+        )
+        self.client.force_authenticate(user=None)
+
+        response = self.client.get(self.contract_url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["settings"]["theme"], "editorial")
+        self.assertEqual(response.data["settings"]["appearance"], "dark")
+        self.assertEqual(response.data["publication"]["version"], 1)
+
+    def test_old_public_menu_serves_snapshot_and_publication_meta(self):
+        self.publish()
+        self.espresso.name = "نام تازه"
+        self.espresso.save(update_fields=["name"])
+        self.client.force_authenticate(user=None)
+
+        response = self.client.get(self.url("cafe-public-menu"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["publication"]["version"], 1)
+        self.assertIn("settings", response.data)
+        self.assertEqual(
+            [
+                product["name"]
+                for product in response.data["categories"][0]["products"]
+            ],
+            ["اسپرسو", "لاته"],
+        )
+        self.assertEqual(
+            [product["name"] for product in response.data["uncategorized_products"]],
+            ["چای"],
+        )
+
+    def test_table_qr_menu_serves_snapshot_with_table(self):
+        self.publish()
+        self.client.force_authenticate(user=None)
+
+        response = self.client.get(self.table_menu_url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["table"]["table_number"], "5")
+        self.assertEqual(response.data["publication"]["version"], 1)
+        self.assertEqual(
+            response.data["categories"][0]["products"][0]["name"], "اسپرسو"
+        )
+
+    def test_public_routes_are_hidden_until_first_publication(self):
+        self.client.force_authenticate(user=None)
+
+        responses = (
+            self.client.get(self.url("cafe-public-menu")),
+            self.client.get(self.contract_url()),
+            self.client.get(self.table_menu_url()),
+        )
+
+        for response in responses:
+            self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+            self.assertIn("منتشر نشده", response.data["detail"])
+
+    def test_unpublish_hides_menu_and_keeps_history(self):
+        self.publish()
+        self.authenticate(self.manager)
+
+        response = self.client.post(self.url("cafe-digital-menu-unpublish"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(response.data["is_published"])
+        menu_settings = DigitalMenuSettings.objects.get(cafe=self.cafe)
+        self.assertFalse(menu_settings.is_published)
+        self.assertIsNotNone(menu_settings.active_publication_id)
+        self.assertEqual(
+            DigitalMenuPublication.objects.filter(cafe=self.cafe).count(), 1
+        )
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get(self.contract_url()).status_code, 404)
+        self.assertEqual(
+            self.client.get(self.url("cafe-public-menu")).status_code, 404
+        )
+        self.assertEqual(self.client.get(self.table_menu_url()).status_code, 404)
+        self.authenticate(self.manager)
+
+        stats = self.client.get(self.url("cafe-digital-menu-stats"))
+
+        self.assertEqual(stats.status_code, status.HTTP_200_OK)
+        self.assertFalse(stats.data["is_published"])
+        self.assertIsNone(stats.data["active_version"])
+        self.assertEqual(len(stats.data["publications"]), 1)
+        self.assertFalse(stats.data["publications"][0]["is_current"])
+
+        republish = self.client.post(
+            self.url("cafe-digital-menu-publication"), {}, format="json"
+        )
+
+        self.assertEqual(republish.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(republish.data["publication_version"], 2)
+        self.client.force_authenticate(user=None)
+        self.assertEqual(
+            self.client.get(self.contract_url()).status_code, status.HTTP_200_OK
+        )
+
+    def test_stats_count_scans_per_active_publication(self):
+        self.publish()
+        self.client.force_authenticate(user=None)
+        self.client.get(self.contract_url())
+        self.client.get(self.contract_url())
+        self.client.get(self.url("cafe-public-menu"))
+        self.authenticate(self.manager)
+
+        stats = self.client.get(self.url("cafe-digital-menu-stats"))
+
+        self.assertEqual(stats.status_code, status.HTTP_200_OK)
+        self.assertEqual(stats.data["total_scans"], 3)
+        self.assertTrue(stats.data["is_published"])
+        self.assertEqual(stats.data["active_version"], 1)
+        self.assertEqual(len(stats.data["publications"]), 1)
+        self.assertEqual(stats.data["publications"][0]["version"], 1)
+        self.assertEqual(stats.data["publications"][0]["scan_count"], 3)
+        self.assertTrue(stats.data["publications"][0]["is_current"])
+
+        self.publish()
+        self.client.force_authenticate(user=None)
+        self.client.get(self.contract_url())
+        self.authenticate(self.manager)
+
+        stats = self.client.get(self.url("cafe-digital-menu-stats"))
+
+        self.assertEqual(stats.data["total_scans"], 4)
+        self.assertEqual(stats.data["active_version"], 2)
+        self.assertEqual(
+            [item["version"] for item in stats.data["publications"]], [2, 1]
+        )
+        self.assertEqual(stats.data["publications"][0]["scan_count"], 1)
+        self.assertTrue(stats.data["publications"][0]["is_current"])
+        self.assertEqual(stats.data["publications"][1]["scan_count"], 3)
+        self.assertFalse(stats.data["publications"][1]["is_current"])
+
+    def test_only_manager_can_manage_publication_and_settings(self):
+        self.authenticate(self.staff)
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-digital-menu-publication"), {}, format="json"
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(self.url("cafe-digital-menu-unpublish")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(self.url("cafe-digital-menu-stats")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(self.url("cafe-digital-menu-settings")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(self.url("cafe-digital-menu-preview")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.staff_membership.role = CafeEmployee.Role.CASHIER
+        self.staff_membership.save(update_fields=["role"])
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-digital-menu-publication"), {}, format="json"
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.authenticate(self.outsider)
+        self.assertEqual(
+            self.client.get(self.url("cafe-digital-menu-stats")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.client.force_authenticate(user=None)
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-digital-menu-publication"), {}, format="json"
+            ).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_settings_publish_toggle_uses_versioned_publication(self):
+        self.authenticate(self.manager)
+        initial = self.client.get(self.url("cafe-digital-menu-settings"))
+        self.assertEqual(initial.status_code, status.HTTP_200_OK)
+        self.assertFalse(initial.data["is_published"])
+
+        published = self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {"is_published": True},
+            format="json",
+        )
+
+        self.assertEqual(published.status_code, status.HTTP_200_OK)
+        self.assertTrue(published.data["is_published"])
+        self.assertEqual(
+            DigitalMenuPublication.objects.filter(cafe=self.cafe).count(), 1
+        )
+        self.assertEqual(
+            DigitalMenuSettings.objects.get(cafe=self.cafe).active_publication.version,
+            1,
+        )
+
+        unchanged = self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {"theme": "modern", "is_published": True},
+            format="json",
+        )
+
+        self.assertEqual(unchanged.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            DigitalMenuPublication.objects.filter(cafe=self.cafe).count(), 1
+        )
+
+        hidden = self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {"is_published": False},
+            format="json",
+        )
+
+        self.assertEqual(hidden.status_code, status.HTTP_200_OK)
+        self.assertFalse(hidden.data["is_published"])
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get(self.contract_url()).status_code, 404)
+        self.authenticate(self.manager)
+
+        again = self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {"is_published": True},
+            format="json",
+        )
+
+        self.assertEqual(again.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            DigitalMenuPublication.objects.filter(cafe=self.cafe).count(), 2
+        )
+
+    def test_public_order_requires_active_publication(self):
+        DigitalMenuSettings.objects.create(
+            cafe=self.cafe,
+            is_published=True,
+            ordering_enabled=True,
+            qr_mode=DigitalMenuSettings.QrMode.SINGLE,
+            require_table_number=True,
+        )
+        payload = {
+            "table_number": "5",
+            "items": [{"cafe_product": self.espresso.pk, "quantity": 1}],
+        }
+        self.client.force_authenticate(user=None)
+
+        blocked = self.client.post(
+            reverse("cafe-public-order-create", kwargs={"cafe_slug": self.cafe.slug}),
+            payload,
+            format="json",
+        )
+
+        self.assertEqual(blocked.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("منتشر نشده", str(blocked.data))
+
+        self.publish()
+        self.client.force_authenticate(user=None)
+
+        allowed = self.client.post(
+            reverse("cafe-public-order-create", kwargs={"cafe_slug": self.cafe.slug}),
+            payload,
+            format="json",
+        )
+
+        self.assertEqual(allowed.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(allowed.data["status"], "pending_approval")

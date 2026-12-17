@@ -39,6 +39,8 @@ from .views import (
     ProductCategoryViewSet,
     ProductRecipeItemViewSet,
     PublicCafeMenuViewSet,
+    PublicCafeMenuContractViewSet,
+    CafeDigitalMenuPublicationViewSet,
     PublicCafePartnershipRequestViewSet,
     PublicCafeTableMenuView,
     TableCartItemViewSet,
@@ -196,6 +198,21 @@ urlpatterns = [
         "<str:cafe_slug>/digital-menu/preview/",
         CafeDigitalMenuPreviewViewSet.as_view({"get": "retrieve"}),
         name="cafe-digital-menu-preview",
+    ),
+    path(
+        "<str:cafe_slug>/digital-menu/publication/",
+        CafeDigitalMenuPublicationViewSet.as_view({"post": "create"}),
+        name="cafe-digital-menu-publication",
+    ),
+    path(
+        "<str:cafe_slug>/digital-menu/unpublish/",
+        CafeDigitalMenuPublicationViewSet.as_view({"post": "unpublish"}),
+        name="cafe-digital-menu-unpublish",
+    ),
+    path(
+        "<str:cafe_slug>/digital-menu/stats/",
+        CafeDigitalMenuPublicationViewSet.as_view({"get": "stats"}),
+        name="cafe-digital-menu-stats",
     ),
     path(
         "<str:cafe_slug>/public-orders/",

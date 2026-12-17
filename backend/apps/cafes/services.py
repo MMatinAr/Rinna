@@ -38,6 +38,7 @@ from .models import (
     CompanionGroup,
     CompanionGroupOption,
     DigitalMenuSettings,
+    DigitalMenuPublication,
     Expense,
     ExpenseCategory,
     CafeOperationalSettings,
@@ -594,6 +595,146 @@ def public_menu(cafe: Cafe) -> dict:
     }
 
 
+@transaction.atomic
+def publish_digital_menu(
+    cafe: Cafe, *, user=None, note: str = ""
+) -> DigitalMenuPublication:
+    """Snapshot the current visible menu and publish it as a new version."""
+    settings_obj, _ = DigitalMenuSettings.objects.get_or_create(
+        cafe=cafe, defaults={"is_published": True}
+    )
+    settings_obj = DigitalMenuSettings.objects.select_for_update().get(
+        pk=settings_obj.pk
+    )
+
+    from rest_framework.utils.encoders import JSONEncoder as DRFJSONEncoder
+
+    import json
+
+    from .serializers import PublicCafeMenuSerializer
+
+    snapshot = json.loads(
+        json.dumps(
+            PublicCafeMenuSerializer(public_menu(cafe)).data,
+            cls=DRFJSONEncoder,
+        )
+    )
+
+    last = DigitalMenuPublication.objects.filter(cafe=cafe).order_by("-version").first()
+    version = (last.version if last is not None else 0) + 1
+    publication = DigitalMenuPublication.objects.create(
+        cafe=cafe,
+        version=version,
+        published_by=user,
+        note=note or "",
+        snapshot=snapshot,
+    )
+    settings_obj.active_publication = publication
+    settings_obj.is_published = True
+    settings_obj.save(
+        update_fields=["active_publication", "is_published", "updated_at"]
+    )
+    return publication
+
+
+@transaction.atomic
+def unpublish_digital_menu(cafe: Cafe) -> DigitalMenuSettings:
+    """Close public access without deleting the published history."""
+    settings_obj, _ = DigitalMenuSettings.objects.get_or_create(
+        cafe=cafe, defaults={"is_published": True}
+    )
+    settings_obj = DigitalMenuSettings.objects.select_for_update().get(
+        pk=settings_obj.pk
+    )
+    settings_obj.is_published = False
+    settings_obj.save(update_fields=["is_published", "updated_at"])
+    return settings_obj
+
+
+def active_digital_menu_publication(cafe: Cafe) -> DigitalMenuPublication | None:
+    """Return the publication that is currently public, if any."""
+    settings_obj = DigitalMenuSettings.objects.filter(cafe=cafe).first()
+    if settings_obj is None or not settings_obj.is_published:
+        return None
+    return settings_obj.active_publication
+
+
+def _contract_menu_item(product: dict, category_id) -> dict:
+    companions = [
+        {
+            "id": addon.get("id"),
+            "name": addon.get("name"),
+            "price": addon.get("price"),
+        }
+        for addon in (product.get("addons") or [])
+    ]
+    return {
+        "id": product.get("id"),
+        "name": product.get("name"),
+        "categoryId": category_id,
+        "description": product.get("description") or "",
+        "image": product.get("image"),
+        "price": product.get("price"),
+        "available": product.get("status") == CafeProduct.Status.PUBLISHED,
+        "companions": companions,
+    }
+
+
+def digital_menu_public_payload(cafe: Cafe, *, shape: str = "old") -> dict:
+    """Build the public response from the active immutable publication."""
+    publication = active_digital_menu_publication(cafe)
+    if publication is None:
+        from django.core.exceptions import ObjectDoesNotExist
+
+        raise ObjectDoesNotExist("No active digital menu publication.")
+
+    settings_obj = DigitalMenuSettings.objects.filter(cafe=cafe).first()
+    if settings_obj is None:
+        settings_obj = DigitalMenuSettings(cafe=cafe, is_published=True)
+
+    from .serializers import PublicDigitalMenuSettingsSerializer
+
+    live_settings = PublicDigitalMenuSettingsSerializer(settings_obj).data
+    snapshot = publication.snapshot or {}
+    DigitalMenuPublication.objects.filter(pk=publication.pk).update(
+        scan_count=F("scan_count") + 1
+    )
+    publication_meta = {
+        "version": publication.version,
+        "published_at": publication.published_at,
+    }
+
+    if shape == "new":
+        categories = [
+            {
+                "id": category.get("id"),
+                "name": category.get("name"),
+                "description": category.get("description") or "",
+                "sortOrder": category.get("sort_order"),
+            }
+            for category in (snapshot.get("categories") or [])
+        ]
+        items = []
+        for category in snapshot.get("categories") or []:
+            category_id = category.get("id")
+            for product in category.get("products") or []:
+                items.append(_contract_menu_item(product, category_id))
+        for product in snapshot.get("uncategorized_products") or []:
+            items.append(_contract_menu_item(product, None))
+        return {
+            "cafe": snapshot.get("cafe") or {},
+            "publication": publication_meta,
+            "settings": live_settings,
+            "categories": categories,
+            "items": items,
+        }
+
+    payload = dict(snapshot)
+    payload["settings"] = live_settings
+    payload["publication"] = publication_meta
+    return payload
+
+
 def table_qr_url(table: CafeTable) -> str:
     """The front end address that one table's QR code opens."""
     return f"{settings.FRONTEND_BASE_URL}/menu/{table.cafe.slug}?tableToken={table.qr_token}"
@@ -960,9 +1101,10 @@ def create_public_cafe_order(
     if cafe.status != Cafe.Status.ACTIVE:
         raise ValidationError("این کافه فعال نیست.")
 
-    menu_settings = DigitalMenuSettings.objects.filter(cafe=cafe).first()
-    if menu_settings is None or not menu_settings.is_published:
+    active_publication = active_digital_menu_publication(cafe)
+    if active_publication is None:
         raise ValidationError("منوی این کافه منتشر نشده است.")
+    menu_settings = DigitalMenuSettings.objects.get(cafe=cafe)
     if not menu_settings.ordering_enabled:
         raise ValidationError("سفارش‌گیری آنلاین این کافه فعال نیست.")
 

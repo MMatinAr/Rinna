@@ -91,6 +91,13 @@ class DigitalMenuSettings(models.Model):
     cafe = models.OneToOneField(
         Cafe, on_delete=models.CASCADE, related_name="digital_menu_settings"
     )
+    active_publication = models.ForeignKey(
+        "DigitalMenuPublication",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="active_for_settings",
+    )
     theme = models.CharField(max_length=20, choices=Theme.choices, default=Theme.MINIMAL)
     appearance = models.CharField(max_length=20, choices=Appearance.choices, default=Appearance.LIGHT)
     show_images = models.BooleanField(default=False)
@@ -109,6 +116,40 @@ class DigitalMenuSettings(models.Model):
 
     def __str__(self) -> str:
         return f"تنظیمات منوی دیجیتال {self.cafe}"
+
+
+
+class DigitalMenuPublication(models.Model):
+    """An immutable snapshot of one cafe's published digital menu."""
+
+    cafe = models.ForeignKey(
+        Cafe, on_delete=models.CASCADE, related_name="digital_menu_publications"
+    )
+    version = models.PositiveIntegerField()
+    published_at = models.DateTimeField(default=timezone.now)
+    published_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="published_digital_menus",
+    )
+    note = models.TextField(blank=True)
+    snapshot = models.JSONField(default=dict, blank=True)
+    scan_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-version", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cafe", "version"],
+                name="uq_digital_menu_publication_version",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.cafe} — v{self.version}"
 
 
 class CafeEmployee(models.Model):
