@@ -1,5 +1,29 @@
 from rest_framework import serializers
-from .models import FinanceSettlement, JournalEntry, JournalLine, LedgerAccount
+from .models import FinanceSettlement, FiscalPeriod, JournalEntry, JournalLine, LedgerAccount
+
+
+class LedgerAccountSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = LedgerAccount
+        fields = ["id", "code", "name", "account_type", "is_system", "is_active"]
+
+
+class FiscalPeriodSerializer(serializers.ModelSerializer):
+    closed_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = FiscalPeriod
+        fields = ["id", "name", "start_date", "end_date", "status", "closed_at", "closed_by", "closed_by_name", "created_at"]
+        read_only_fields = ["id", "status", "closed_at", "closed_by", "created_at"]
+
+    def get_closed_by_name(self, obj):
+        return obj.closed_by.get_username() if obj.closed_by_id else None
+
+
+class FiscalPeriodCreateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=120)
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
 
 
 class JournalLineSerializer(serializers.ModelSerializer):

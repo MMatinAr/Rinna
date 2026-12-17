@@ -1271,6 +1271,10 @@ def _deduct_order_inventory(*, order: CafeOrder, user=None) -> None:
     if invoice is not None and invoice.inventory_deducted_at is None:
         invoice.inventory_deducted_at = deducted_at
         invoice.save(update_fields=["inventory_deducted_at", "updated_at"])
+    if invoice is not None and invoice.status == CafeInvoice.Status.PAID:
+        from apps.finance.services import post_invoice_cogs
+
+        post_invoice_cogs(invoice)
 
 
 def _return_order_inventory(*, order: CafeOrder, user=None) -> None:
@@ -1858,6 +1862,10 @@ def _deduct_invoice_inventory(*, invoice: CafeInvoice, user=None) -> None:
             InventoryTransaction.objects.bulk_create(transactions)
     invoice.inventory_deducted_at = timezone.now()
     invoice.save(update_fields=["inventory_deducted_at", "updated_at"])
+    if invoice.status == CafeInvoice.Status.PAID:
+        from apps.finance.services import post_invoice_cogs
+
+        post_invoice_cogs(invoice)
 
 
 @transaction.atomic
@@ -2112,6 +2120,10 @@ def void_cafe_invoice(*, invoice: CafeInvoice, user, reason: str = "") -> CafeIn
             invoice.save(update_fields=["inventory_returned_at", "updated_at"])
     elif was_paid:
         _return_invoice_inventory_remaining(invoice=invoice, user=user)
+    if was_paid:
+        from apps.finance.services import post_void_cogs
+
+        post_void_cogs(invoice=invoice, user=user, reason=reason)
     return invoice
 
 
@@ -2221,6 +2233,9 @@ def refund_cafe_invoice(
     for item, quantity, _amount in line_rows:
         item.refunded_quantity += quantity
         item.save(update_fields=["refunded_quantity", "updated_at"])
+    from apps.finance.services import post_refund_cogs
+
+    post_refund_cogs(refund)
     return refund
 
 

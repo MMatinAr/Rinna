@@ -6,6 +6,33 @@ from django.utils import timezone
 from apps.cafes.models import Cafe
 
 
+class FiscalPeriod(models.Model):
+    class Status(models.TextChoices):
+        OPEN = "open", "باز"
+        CLOSED = "closed", "بسته‌شده"
+
+    cafe = models.ForeignKey(Cafe, on_delete=models.PROTECT, related_name="fiscal_periods")
+    name = models.CharField(max_length=120)
+    start_date = models.DateField()
+    end_date = models.DateField()
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.OPEN)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="closed_fiscal_periods")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="created_fiscal_periods")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-start_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["cafe", "name"], name="uq_fiscal_period_name"),
+            models.CheckConstraint(condition=Q(end_date__gte=models.F("start_date")), name="chk_fiscal_period_range"),
+            models.CheckConstraint(condition=~Q(status="closed") | Q(closed_at__isnull=False, closed_by__isnull=False), name="chk_fiscal_period_close_audit"),
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.start_date}..{self.end_date})"
+
+
 class LedgerAccount(models.Model):
     class Type(models.TextChoices):
         ASSET = "asset", "دارایی"

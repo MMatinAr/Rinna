@@ -392,7 +392,7 @@ QR token محرمانه و غیرقابل حدس باشد. تغییر شماره
 
 ---
 
-## 12. هزینه‌ها و حسابداری — نیازمند پیاده‌سازی
+## 12. هزینه‌ها و حسابداری — بخشی موجود
 
 | متد | مسیر | کاربرد |
 |---|---|---|
@@ -409,6 +409,17 @@ QR token محرمانه و غیرقابل حدس باشد. تغییر شماره
 | POST | `/api/v1/cafes/{slug}/accounting/periods/{periodId}/close/` | بستن دوره؛ فقط مجاز |
 
 سند قطعی باید تراز باشد. سند قطعی حذف یا ویرایش مستقیم نشود. دسترسی حسابدار به منو و رسپی داده نشود مگر مجوز مستقل تعریف شده باشد.
+
+**وضعیت فعلی:** هزینه‌ها، دسته‌ها و تأمین‌کنندگان پیاده شده‌اند. دفترکل دوطرفه و تسویه در `apps/finance` با مسیرهای بدون `/api/v1` پیاده شده‌اند:
+- `GET /cafe/{slug}/finance/summary/` — خلاصهٔ مالی بازه
+- `GET /cafe/{slug}/finance/accounts/` — فهرست خواندنی سرفصل‌ها
+- `GET/POST /cafe/{slug}/finance/periods/`، `GET .../{id}/` و `POST .../{id}/close/` — دوره‌های مالی (ساخت دستی؛ بستن با مدیر یا حسابدار)
+- `GET /cafe/{slug}/finance/reports/income-statement/?from=&to=` — صورت سود و زیان
+- `GET /cafe/{slug}/finance/reports/balance-sheet/?as_of=` — ترازنامه
+- `GET /cafe/{slug}/finance/reports/general-ledger/?account=&from=&to=` — دفتر کل هر حساب
+- `GET /cafe/{slug}/finance/trial-balance/`، `/finance/party-balances/`، `/finance/journal-entries/`، `/finance/settlements/`
+
+بستن دوره فقط دوره را قفل می‌کند و سند اختتامیه ندارد؛ هر سند جدید با تاریخ داخل دوره بسته رد می‌شود. سرفصل‌ها فقط خواندنی‌اند. سند بهای تمام‌شده فروش (`invoice_cogs`) در زمان پرداخت/کسر انبار ثبت و با مرجوعی (`refund_cogs`) و ابطال (`void_cogs`) برمی‌گردد.
 
 ---
 
