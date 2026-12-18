@@ -18,6 +18,8 @@ from .models import (
     RoasteryShippingMethod,
     to_base_unit,
 )
+from apps.commerce.units import units_compatible
+
 from .services import orderable_variants
 
 PERSIAN_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
@@ -105,11 +107,20 @@ class RoasteryEmployeeCreateSerializer(serializers.Serializer):
 
 
 class RoasteryProductVariantSerializer(serializers.ModelSerializer):
+    catalog_item_name = serializers.CharField(
+        source="catalog_item.name", read_only=True, allow_null=True
+    )
+    catalog_item_unit = serializers.CharField(
+        source="catalog_item.base_unit", read_only=True, allow_null=True
+    )
+
     class Meta:
         model = RoasteryProductVariant
         fields = [
             "id",
             "catalog_item",
+            "catalog_item_name",
+            "catalog_item_unit",
             "quantity",
             "unit",
             "price",
@@ -118,7 +129,18 @@ class RoasteryProductVariantSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = [
+            "id",
+            "catalog_item_name",
+            "catalog_item_unit",
+            "created_at",
+            "updated_at",
+        ]
+
+    def validate_catalog_item(self, value):
+        if value is not None and not value.is_active:
+            raise serializers.ValidationError("این آیتم کاتالوگ غیرفعال است.")
+        return value
 
     def validate(self, attrs):
         product = self.context["roastery_product"]
@@ -139,8 +161,17 @@ class RoasteryProductVariantSerializer(serializers.ModelSerializer):
         attrs["quantity"] = quantity
         attrs["unit"] = unit
         catalog_item = attrs.get("catalog_item", getattr(self.instance, "catalog_item", None))
-        if catalog_item is not None and catalog_item.base_unit != unit:
-            raise serializers.ValidationError({"catalog_item": "واحد کاتالوگ باید با واحد پایه بسته رستری یکسان باشد."})
+        if catalog_item is not None and not units_compatible(
+            catalog_item.base_unit, unit
+        ):
+            raise serializers.ValidationError(
+                {
+                    "catalog_item": (
+                        "واحد کاتالوگ باید با واحد پایه بسته رستری هم‌بعد باشد "
+                        "(مثل گرم و کیلوگرم یا میلی‌لیتر و لیتر)."
+                    )
+                }
+            )
         return attrs
 
 

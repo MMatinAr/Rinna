@@ -14,6 +14,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import Customer
+from apps.commerce.models import CatalogItem
 
 from .models import (
     Roastery,
@@ -627,6 +628,157 @@ class ShippingMethodTests(RoasteryApiTestCase):
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertIn("method_type", response.data)
         self.assertFalse(RoasteryShippingMethod.objects.exists())
+
+
+class VariantCatalogLinkTests(RoasteryApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.product = RoasteryProduct.objects.create(
+            roastery=self.roastery, name="بلند کاتالوگ‌دار"
+        )
+        self.kilogram_item = CatalogItem.objects.create(
+            name="دانه قهوه کیلویی",
+            kind=CatalogItem.Kind.INGREDIENT,
+            base_unit=CatalogItem.BaseUnit.KILOGRAM,
+        )
+        self.liter_item = CatalogItem.objects.create(
+            name="شیر لیتری",
+            kind=CatalogItem.Kind.INGREDIENT,
+            base_unit=CatalogItem.BaseUnit.LITER,
+        )
+        self.gram_item = CatalogItem.objects.create(
+            name="دانه قهوه گرمی",
+            kind=CatalogItem.Kind.INGREDIENT,
+            base_unit=CatalogItem.BaseUnit.GRAM,
+        )
+        self.inactive_item = CatalogItem.objects.create(
+            name="کالای غیرفعال",
+            kind=CatalogItem.Kind.INGREDIENT,
+            base_unit=CatalogItem.BaseUnit.GRAM,
+            is_active=False,
+        )
+
+    def test_variant_links_compatible_catalog_item_with_unit_conversion(self):
+        self.authenticate(self.owner)
+        response = self.client.post(
+            reverse("roastery-variant-list", args=[self.product.pk]),
+            {
+                "quantity": 1,
+                "unit": "kilogram",
+                "price": "1200000.00",
+                "stock_quantity": 4,
+                "catalog_item": self.kilogram_item.pk,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["catalog_item"], self.kilogram_item.pk)
+        self.assertEqual(response.data["catalog_item_name"], "دانه قهوه کیلویی")
+        self.assertEqual(response.data["catalog_item_unit"], "kilogram")
+        variant = RoasteryProductVariant.objects.get(pk=response.data["id"])
+        self.assertEqual(variant.quantity, 1000)
+        self.assertEqual(variant.unit, RoasteryProductVariant.Unit.GRAM)
+        self.assertEqual(variant.catalog_item_id, self.kilogram_item.pk)
+
+        liquid_product = RoasteryProduct.objects.create(
+            roastery=self.roastery, name="نوشیدنی کاتالوگ‌دار"
+        )
+        liquid = self.client.post(
+            reverse("roastery-variant-list", args=[liquid_product.pk]),
+            {
+                "quantity": 2,
+                "unit": "liter",
+                "price": "300000.00",
+                "catalog_item": self.liter_item.pk,
+            },
+            format="json",
+        )
+        self.assertEqual(liquid.status_code, status.HTTP_201_CREATED)
+        liquid_variant = RoasteryProductVariant.objects.get(pk=liquid.data["id"])
+        self.assertEqual(liquid_variant.quantity, 2000)
+        self.assertEqual(liquid_variant.unit, RoasteryProductVariant.Unit.MILLILITER)
+        self.assertEqual(liquid_variant.catalog_item_id, self.liter_item.pk)
+
+        updated = self.client.patch(
+            reverse("roastery-variant-detail", args=[self.product.pk, variant.pk]),
+            {"catalog_item": self.gram_item.pk},
+            format="json",
+        )
+        self.assertEqual(updated.status_code, status.HTTP_200_OK)
+        self.assertEqual(updated.data["catalog_item"], self.gram_item.pk)
+        self.assertEqual(updated.data["catalog_item_unit"], "gram")
+
+        cleared = self.client.patch(
+            reverse("roastery-variant-detail", args=[self.product.pk, variant.pk]),
+            {"catalog_item": None},
+            format="json",
+        )
+        self.assertEqual(cleared.status_code, status.HTTP_200_OK)
+        self.assertIsNone(cleared.data["catalog_item"])
+        self.assertIsNone(cleared.data["catalog_item_name"])
+        self.assertIsNone(cleared.data["catalog_item_unit"])
+        variant.refresh_from_db()
+        self.assertIsNone(variant.catalog_item_id)
+
+    def test_variant_rejects_incompatible_inactive_and_changed_unit_catalog_links(self):
+        self.authenticate(self.owner)
+        incompatible = self.client.post(
+            reverse("roastery-variant-list", args=[self.product.pk]),
+            {
+                "quantity": 250,
+                "unit": "milliliter",
+                "price": "320000.00",
+                "catalog_item": self.kilogram_item.pk,
+            },
+            format="json",
+        )
+        self.assertEqual(incompatible.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("catalog_item", incompatible.data)
+
+        inactive = self.client.post(
+            reverse("roastery-variant-list", args=[self.product.pk]),
+            {
+                "quantity": 250,
+                "unit": "gram",
+                "price": "320000.00",
+                "catalog_item": self.inactive_item.pk,
+            },
+            format="json",
+        )
+        self.assertEqual(inactive.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("catalog_item", inactive.data)
+
+        variant_response = self.client.post(
+            reverse("roastery-variant-list", args=[self.product.pk]),
+            {
+                "quantity": 250,
+                "unit": "gram",
+                "price": "320000.00",
+                "catalog_item": self.gram_item.pk,
+            },
+            format="json",
+        )
+        self.assertEqual(variant_response.status_code, status.HTTP_201_CREATED)
+        detail_url = reverse(
+            "roastery-variant-detail",
+            args=[self.product.pk, variant_response.data["id"]],
+        )
+        changed_unit = self.client.patch(
+            detail_url, {"unit": "milliliter"}, format="json"
+        )
+        self.assertEqual(changed_unit.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("catalog_item", changed_unit.data)
+
+        changed_item = self.client.patch(
+            detail_url,
+            {"catalog_item": self.liter_item.pk},
+            format="json",
+        )
+        self.assertEqual(changed_item.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("catalog_item", changed_item.data)
+        variant = RoasteryProductVariant.objects.get(pk=variant_response.data["id"])
+        self.assertEqual(variant.catalog_item_id, self.gram_item.pk)
 
 
 class PublicCatalogTests(RoasteryApiTestCase):
