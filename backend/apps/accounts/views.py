@@ -1,4 +1,6 @@
 from django.conf import settings
+import time
+
 from django.contrib.auth import get_user_model, login
 from django.http import Http404
 from rest_framework import permissions, status, viewsets
@@ -20,9 +22,23 @@ from .serializers import (
 User = get_user_model()
 
 
+def _issuance_timestamp_us(user) -> int:
+    """Microsecond issuance time strictly after the last revocation, if any."""
+    issued_us = time.time_ns() // 1000
+    revoked_at = getattr(user, "tokens_revoked_at", None)
+    if revoked_at is not None:
+        revoked_us = int(revoked_at.timestamp() * 1_000_000)
+        if issued_us <= revoked_us:
+            issued_us = revoked_us + 1
+    return issued_us
+
+
 def build_token_payload(user) -> dict:
     """Access + refresh tokens paired with the profile, so the client needs one call."""
     refresh = RefreshToken.for_user(user)
+    # Copied into the access token by RefreshToken.access_token so a later
+    # revocation can cut off stateless access tokens immediately.
+    refresh["iat_us"] = _issuance_timestamp_us(user)
     return {
         "access": str(refresh.access_token),
         "refresh": str(refresh),

@@ -11,6 +11,7 @@ from apps.cafes.models import (
     Supplier,
 )
 from apps.cafes.services import (
+    _allow_negative_stock,
     _recalculate_ingredient_average_cost,
     create_purchase_receipt,
 )
@@ -271,24 +272,36 @@ def receive_distributor_order(*, order, user, items=None):
         current["line_total"] += line_total
         if entry["note"]:
             current["notes"].append(entry["note"])
-    rejected_lines = [
-        line for line in order_items if received_map[line.pk]["rejected"] > 0
+    # Stock was fully deducted at shipment; every unit the cafe did not receive
+    # (rejected or simply missing/short) goes back into the distributor stock.
+    undelivered_lines = [
+        line
+        for line in order_items
+        if line.quantity - received_map[line.pk]["received"] > 0
     ]
-    for line in sorted(rejected_lines, key=lambda row: row.product_id):
-        rejected = received_map[line.pk]["rejected"]
+    for line in sorted(undelivered_lines, key=lambda row: row.product_id):
+        entry = received_map[line.pk]
+        shortage = line.quantity - entry["received"] - entry["rejected"]
+        undelivered = entry["rejected"] + shortage
         product = DistributorProduct.objects.select_for_update().get(
             pk=line.product_id
         )
-        product.stock_quantity += rejected
+        product.stock_quantity += undelivered
         product.save(update_fields=["stock_quantity", "updated_at"])
+        if entry["rejected"] > 0 and shortage > 0:
+            note = "بازگشت مقدار معیوب و کسری سفارش هنگام تحویل"
+        elif shortage > 0:
+            note = "بازگشت کسری سفارش هنگام تحویل"
+        else:
+            note = "بازگشت مقدار معیوب/ردشده هنگام تحویل سفارش"
         DistributorInventoryMovement.objects.create(
             product=product,
             movement_type=DistributorInventoryMovement.Type.RETURN,
-            stock_delta=rejected,
+            stock_delta=undelivered,
             stock_after=product.stock_quantity,
             reserved_after=product.reserved_quantity,
             reference=locked.order_number,
-            note="بازگشت مقدار معیوب/ردشده هنگام تحویل سفارش",
+            note=note,
             created_by=user,
         )
     receipt = None
@@ -299,10 +312,21 @@ def receive_distributor_order(*, order, user, items=None):
         for entry in (received_map[line.pk],)
     )
     if grouped:
-        supplier, _ = Supplier.objects.get_or_create(
-            cafe=locked.cafe, name=locked.distributor.name,
-            defaults={"phone": locked.distributor.phone, "is_active": True},
-        )
+        supplier = Supplier.objects.filter(
+            cafe=locked.cafe, name=locked.distributor.name
+        ).first()
+        if supplier is None:
+            supplier = Supplier.objects.create(
+                cafe=locked.cafe,
+                name=locked.distributor.name,
+                phone=locked.distributor.phone,
+                is_active=True,
+            )
+        elif not supplier.is_active:
+            supplier.is_active = True
+            if not supplier.phone and locked.distributor.phone:
+                supplier.phone = locked.distributor.phone
+            supplier.save(update_fields=["is_active", "phone", "updated_at"])
         receipt_lines = [
             {
                 "ingredient": row["ingredient"],
@@ -497,10 +521,29 @@ def review_distributor_return(*, return_request, user, action, note=""):
                     f"{order_item.product_name}» از مقدار موجود در رسید خرید بیشتر است."
                 }
             )
+        if not _allow_negative_stock(order.cafe):
+            projected_stock = ingredient.current_stock - (
+                ingredient_quantities.get(ingredient.pk, Decimal("0"))
+                + ingredient_quantity
+            )
+            if projected_stock < 0:
+                raise ValidationError(
+                    {
+                        "quantity": "موجودی «"
+                        f"{ingredient.name}» کافی نیست و سیاست منع موجودی منفی فعال است."
+                    }
+                )
         receipt_item.quantity -= ingredient_quantity
         if receipt_item.quantity == 0:
+            # The final return takes whatever amount is left on the aggregated
+            # receipt line so the receipt and the finance posting reconcile to
+            # zero even when per-return rounding differs by a cent.
             amount_reduction = receipt_item.line_total
             receipt_item.line_total = Decimal("0.00")
+            receipt_item.unit_cost = Decimal("0.0000")
+            if return_item.line_total != amount_reduction:
+                return_item.line_total = amount_reduction
+                return_item.save(update_fields=["line_total"])
         else:
             if receipt_item.line_total < return_item.line_total:
                 raise ValidationError(

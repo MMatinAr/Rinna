@@ -1,7 +1,7 @@
 import csv
 import io
 import json
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
@@ -1097,8 +1097,9 @@ class CafeInvoiceViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             from_date, to_date = run_service(
                 parse_date_range,
                 query_params=self.request.query_params,
+                cafe=self.membership.cafe,
             )
-            start, end = _range_datetimes(from_date, to_date)
+            start, end = _range_datetimes(from_date, to_date, self.membership.cafe)
             queryset = queryset.filter(created_at__gte=start, created_at__lt=end)
         cashier_id = self.request.query_params.get("cashierId")
         if cashier_id:
@@ -1284,8 +1285,9 @@ class CafeShiftViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             from_date, to_date = run_service(
                 parse_date_range,
                 query_params=self.request.query_params,
+                cafe=self.membership.cafe,
             )
-            start, end = _range_datetimes(from_date, to_date)
+            start, end = _range_datetimes(from_date, to_date, self.membership.cafe)
             queryset = queryset.filter(started_at__gte=start, started_at__lt=end)
         cashier_id = self.request.query_params.get("cashierId")
         if cashier_id:
@@ -1392,6 +1394,7 @@ class ExpenseViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             from_date, to_date = run_service(
                 parse_date_range,
                 query_params=self.request.query_params,
+                cafe=self.membership.cafe,
             )
             queryset = queryset.filter(
                 spent_at__gte=from_date, spent_at__lt=to_date
@@ -1427,6 +1430,7 @@ class CafeDashboardViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             parse_date_range,
             query_params=request.query_params,
             default_days=1,
+            cafe=self.membership.cafe,
         )
         data = build_dashboard_data(self.membership.cafe, from_date, to_date)
         data["latest_invoices"] = CafeInvoiceSerializer(
@@ -1451,6 +1455,7 @@ class CafeReportViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             parse_date_range,
             query_params=self.request.query_params,
             default_days=30,
+            cafe=self.membership.cafe,
         )
 
     @action(detail=False, methods=["get"], url_path="sales", url_name="sales")
@@ -1989,6 +1994,7 @@ class PurchaseReceiptViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             from_date, to_date = run_service(
                 parse_date_range,
                 query_params=self.request.query_params,
+                cafe=self.membership.cafe,
             )
             queryset = queryset.filter(
                 purchased_at__gte=from_date, purchased_at__lt=to_date
@@ -2171,15 +2177,39 @@ class CafeSupplyOrderViewSet(CafeAccessMixin, viewsets.ViewSet):
         status_value = self.request.query_params.get("status")
         if status_value:
             queryset = queryset.filter(**{status_field: status_value})
+        cafe = self.membership.cafe
         if from_date:
-            queryset = queryset.filter(created_at__date__gte=from_date)
+            start, _ = _range_datetimes(from_date, from_date, cafe)
+            queryset = queryset.filter(created_at__gte=start)
         if to_date:
-            queryset = queryset.filter(created_at__date__lte=to_date)
+            _, end = _range_datetimes(to_date, to_date + timedelta(days=1), cafe)
+            queryset = queryset.filter(created_at__lt=end)
         return queryset
 
     def list(self, request, *args, **kwargs):
+        from apps.commerce.models import DistributorOrder
+
         cafe = self.membership.cafe
         source_filter = request.query_params.get("source")
+        status_filter = request.query_params.get("status")
+        if status_filter:
+            valid_statuses = list(
+                dict.fromkeys(
+                    [
+                        *RoasteryPurchaseOrder.Status.values,
+                        *DistributorOrder.Status.values,
+                    ]
+                )
+            )
+            if status_filter not in valid_statuses:
+                raise ValidationError(
+                    {
+                        "status": (
+                            "وضعیت نامعتبر است؛ مقادیر مجاز: "
+                            + "، ".join(valid_statuses)
+                        )
+                    }
+                )
         rows = []
         if source_filter in {None, "", "roastery"}:
             roastery_orders = self._filter_queryset(
@@ -2194,8 +2224,6 @@ class CafeSupplyOrderViewSet(CafeAccessMixin, viewsets.ViewSet):
                 for order in roastery_orders
             )
         if source_filter in {None, "", "distributor"}:
-            from apps.commerce.models import DistributorOrder
-
             distributor_orders = self._filter_queryset(
                 DistributorOrder.objects.filter(cafe=cafe)
                 .select_related("distributor", "purchase_receipt")
@@ -2363,7 +2391,12 @@ class MenuPriceProposalViewSet(CafeAccessMixin, viewsets.ReadOnlyModelViewSet):
 
 
 class CafeCustomerLookupViewSet(CafeAccessMixin, viewsets.ViewSet):
-    """Autocomplete of platform customer profiles for POS staff."""
+    """Phone-number lookup of platform customer profiles for POS staff.
+
+    Only an exact-enough phone fragment (at least 4 digits) is accepted so the
+    endpoint cannot be used to enumerate customers by name or username, and the
+    response exposes only the display name and the phone number.
+    """
 
     read_roles = frozenset(
         {
@@ -2372,45 +2405,36 @@ class CafeCustomerLookupViewSet(CafeAccessMixin, viewsets.ViewSet):
             CafeEmployee.Role.ACCOUNTANT,
         }
     )
+    _DIGITS = str.maketrans(
+        "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"
+    )
 
     def list(self, request, *args, **kwargs):
         from apps.accounts.models import Customer
 
-        query = (request.query_params.get("q") or "").strip()
-        if len(query) < 2:
+        query = (request.query_params.get("q") or "").strip().translate(self._DIGITS)
+        if len(query) < 4 or not query.isdigit():
             return Response([])
         customers = (
-            Customer.objects.filter(
-                Q(user__username__icontains=query)
-                | Q(user__phone__icontains=query)
-                | Q(user__first_name__icontains=query)
-                | Q(user__last_name__icontains=query)
-            )
+            Customer.objects.filter(user__phone__icontains=query)
             .select_related("user")
-            .order_by("user__username")[:10]
+            .order_by("user__phone", "id")[:10]
         )
-        return Response(
-            [
+        rows = []
+        for customer in customers:
+            full_name = " ".join(
+                part
+                for part in [customer.user.first_name, customer.user.last_name]
+                if part
+            ).strip()
+            rows.append(
                 {
                     "id": customer.pk,
-                    "user_id": customer.user_id,
-                    "username": customer.user.get_username(),
-                    "full_name": " ".join(
-                        part
-                        for part in [
-                            customer.user.first_name,
-                            customer.user.last_name,
-                        ]
-                        if part
-                    ).strip()
-                    or customer.user.get_username(),
+                    "full_name": full_name or customer.user.phone,
                     "phone": customer.user.phone,
-                    "city": customer.city,
-                    "province": customer.province,
                 }
-                for customer in customers
-            ]
-        )
+            )
+        return Response(rows)
 
 
 class CafePaymentMethodViewSet(CafeAccessMixin, viewsets.ViewSet):

@@ -5,6 +5,9 @@ from django.db import models
 
 class CustomUser(AbstractUser):
     phone = models.CharField(max_length=32, blank=True)
+    # Set when sessions are revoked; JWT authentication rejects any token
+    # issued at or before this instant (access tokens included).
+    tokens_revoked_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

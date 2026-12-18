@@ -58,6 +58,10 @@ class CafeFinanceAccessMixin:
             raise PermissionDenied("دسترسی مالی برای این نقش فعال نیست.")
         self.cafe = self.membership.cafe
 
+    def _require_manager(self):
+        if self.membership.role != CafeEmployee.Role.MANAGER:
+            raise PermissionDenied("این عملیات فقط برای مدیر کافه مجاز است.")
+
 
 def _parse_date_param(request, name):
     raw = request.query_params.get(name)
@@ -263,9 +267,9 @@ def _xlsx_cell(value):
         return ""
     if isinstance(value, bool):
         return value
-    if isinstance(value, Decimal):
-        return float(value)
-    if isinstance(value, (int, float)):
+    # openpyxl writes Decimal values as exact numeric cells; converting to float
+    # would introduce binary rounding on large money amounts.
+    if isinstance(value, (Decimal, int, float)):
         return value
     return _csv_cell(str(value))
 
@@ -366,16 +370,19 @@ class FiscalPeriodViewSet(CafeFinanceAccessMixin, viewsets.GenericViewSet):
         return Response(FiscalPeriodSerializer(period).data)
 
     def create(self, request, *args, **kwargs):
+        self._require_manager()
         serializer = FiscalPeriodCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         period = run_service(create_fiscal_period, cafe=self.cafe, user=request.user, **serializer.validated_data)
         return Response(FiscalPeriodSerializer(period).data, status=status.HTTP_201_CREATED)
 
     def close(self, request, pk=None, **kwargs):
+        self._require_manager()
         period = run_service(close_fiscal_period, cafe=self.cafe, period_id=pk, user=request.user)
         return Response(FiscalPeriodSerializer(period).data)
 
     def reopen(self, request, pk=None, **kwargs):
+        self._require_manager()
         serializer = FiscalPeriodReopenSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         period = run_service(
@@ -438,8 +445,7 @@ class FinanceSettlementViewSet(CafeFinanceAccessMixin, viewsets.ReadOnlyModelVie
         return FinanceSettlement.objects.filter(cafe=self.cafe).select_related("journal_entry").order_by("-settled_at")
 
     def create(self, request, *args, **kwargs):
-        if self.membership.role not in {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}:
-            raise PermissionDenied("مجوز ثبت تسویه را ندارید.")
+        self._require_manager()
         serializer = FinanceSettlementCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         settlement = run_service(create_settlement,

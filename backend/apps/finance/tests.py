@@ -678,6 +678,102 @@ class CafeFinanceApiTests(APITestCase):
             status.HTTP_403_FORBIDDEN,
         )
 
+    def test_accountant_can_write_accounts_and_manual_entries_but_not_periods_or_settlements(self):
+        self.client.force_authenticate(self.accountant)
+        entries_url = reverse(
+            "cafe-finance-journal-entries", kwargs={"cafe_slug": self.cafe.slug}
+        )
+        entry = self.client.post(
+            entries_url,
+            {
+                "memo": "manual entry",
+                "lines": [
+                    {"account": "6000", "debit": "100.00"},
+                    {"account": "1000", "credit": "100.00"},
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(entry.status_code, status.HTTP_201_CREATED)
+        correct = self.client.post(
+            reverse(
+                "cafe-finance-journal-entry-correct",
+                kwargs={"cafe_slug": self.cafe.slug, "pk": entry.data["id"]},
+            ),
+            {
+                "reason": "fix",
+                "memo": "corrected",
+                "lines": [
+                    {"account": "6000", "debit": "100.00"},
+                    {"account": "1000", "credit": "100.00"},
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(correct.status_code, status.HTTP_201_CREATED)
+
+        today = timezone.localdate()
+        create_period = self.client.post(
+            self.periods_url,
+            {
+                "name": "accountant period",
+                "start_date": today.isoformat(),
+                "end_date": today.isoformat(),
+            },
+            format="json",
+        )
+        self.assertEqual(create_period.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(self.manager)
+        period = self.client.post(
+            self.periods_url,
+            {
+                "name": "manager period",
+                "start_date": today.isoformat(),
+                "end_date": today.isoformat(),
+            },
+            format="json",
+        )
+        self.assertEqual(period.status_code, status.HTTP_201_CREATED)
+        close_url = reverse(
+            "cafe-finance-period-close",
+            kwargs={"cafe_slug": self.cafe.slug, "pk": period.data["id"]},
+        )
+        reopen_url = reverse(
+            "cafe-finance-period-reopen",
+            kwargs={"cafe_slug": self.cafe.slug, "pk": period.data["id"]},
+        )
+        self.client.force_authenticate(self.accountant)
+        self.assertEqual(
+            self.client.post(close_url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.client.force_authenticate(self.manager)
+        self.assertEqual(
+            self.client.post(close_url).status_code, status.HTTP_200_OK
+        )
+        self.client.force_authenticate(self.accountant)
+        self.assertEqual(
+            self.client.post(
+                reopen_url, {"reason": "recheck"}, format="json"
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        settlements_url = reverse(
+            "cafe-finance-settlements", kwargs={"cafe_slug": self.cafe.slug}
+        )
+        settlement = self.client.post(
+            settlements_url,
+            {
+                "supplier": "1",
+                "amount": "10.00",
+                "settled_at": today.isoformat(),
+                "method": "cash",
+            },
+            format="json",
+        )
+        self.assertEqual(settlement.status_code, status.HTTP_403_FORBIDDEN)
+
     def test_manual_journal_entry_api_and_validation(self):
         self.client.force_authenticate(self.manager)
         url = reverse("cafe-finance-journal-entries", kwargs={"cafe_slug": self.cafe.slug})
@@ -892,6 +988,25 @@ class CafeFinanceApiTests(APITestCase):
         xlsx = self.client.get(aging_url, {"export": "xlsx"})
         self.assertEqual(xlsx.status_code, status.HTTP_200_OK)
         self.assertIn("spreadsheetml", xlsx["Content-Type"])
+
+    def test_xlsx_cell_keeps_decimal_values_exact(self):
+        from apps.finance.views import _xlsx_cell, _xlsx_response
+
+        amount = Decimal("999999999999.99")
+        self.assertEqual(_xlsx_cell(amount), amount)
+        self.assertIsInstance(_xlsx_cell(amount), Decimal)
+        response = _xlsx_response(
+            filename="exact.xlsx",
+            headers=["amount"],
+            rows=[[amount]],
+        )
+        from io import BytesIO
+        import zipfile
+
+        content = response.content
+        with zipfile.ZipFile(BytesIO(content)) as archive:
+            sheet_xml = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
+        self.assertIn("<v>999999999999.99</v>", sheet_xml)
 
     def test_aging_report_api_and_csv(self):
         today = timezone.localdate()

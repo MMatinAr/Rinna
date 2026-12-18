@@ -8,12 +8,14 @@ from rest_framework.test import APITestCase
 from apps.cafes.models import (
     Cafe,
     CafeEmployee,
+    CafeOperationalSettings,
     Ingredient,
     InventoryTransaction,
     PurchaseReceipt,
     PurchaseReceiptItem,
+    Supplier,
 )
-from apps.finance.models import JournalEntry
+from apps.finance.models import JournalEntry, JournalLine
 from .models import (
     CatalogItem,
     Distributor,
@@ -387,6 +389,35 @@ class CatalogItemManagementApiTests(APITestCase):
         )
         self.assertEqual(empty_name.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_soft_deleted_catalog_item_can_be_reactivated_but_not_duplicated(self):
+        self.client.force_authenticate(self.staff)
+        created = self.client.post(self.list_url, self.payload(), format="json")
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        detail_url = reverse("commerce-catalog-detail", args=[created.data["id"]])
+        deleted = self.client.delete(detail_url)
+        self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
+
+        duplicate = self.client.post(
+            self.list_url, self.payload(barcode=""), format="json"
+        )
+        self.assertEqual(duplicate.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("name", duplicate.data)
+        self.assertIn("is_active", str(duplicate.data))
+
+        duplicate_barcode = self.client.post(
+            self.list_url,
+            self.payload(name="Another Catalog Item"),
+            format="json",
+        )
+        self.assertEqual(duplicate_barcode.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("barcode", duplicate_barcode.data)
+
+        reactivated = self.client.patch(
+            detail_url, {"is_active": True}, format="json"
+        )
+        self.assertEqual(reactivated.status_code, status.HTTP_200_OK)
+        self.assertTrue(reactivated.data["is_active"])
+
     def test_base_unit_cannot_change_once_linked(self):
         from apps.cafes.models import Cafe, CafeEmployee, Ingredient
 
@@ -648,7 +679,15 @@ class DistributorReceivingAndReturnTests(APITestCase):
         ingredient = Ingredient.objects.get(cafe=self.cafe, catalog_item=self.item)
         self.assertEqual(ingredient.current_stock, Decimal("1000.000"))
         self.product.refresh_from_db()
-        self.assertEqual(self.product.stock_quantity, Decimal("16"))
+        # 20 initial - 4 shipped + 2 shortfall returned to distributor stock.
+        self.assertEqual(self.product.stock_quantity, Decimal("18"))
+        movement = DistributorInventoryMovement.objects.get(
+            product=self.product,
+            movement_type=DistributorInventoryMovement.Type.RETURN,
+        )
+        self.assertEqual(movement.stock_delta, Decimal("2"))
+        self.assertEqual(movement.stock_after, Decimal("18"))
+        self.assertIn("کسری", movement.note)
 
     def test_fully_rejected_delivery_closes_order_without_receipt(self):
         order = self._order(Decimal("2"))
@@ -818,6 +857,210 @@ class DistributorReceivingAndReturnTests(APITestCase):
             ).status_code,
             status.HTTP_400_BAD_REQUEST,
         )
+
+    def test_return_approval_respects_negative_stock_policy(self):
+        order = self._order(Decimal("4"))
+        self._receive_full(order)
+        item = order.items.get()
+        ingredient = Ingredient.objects.get(cafe=self.cafe, catalog_item=self.item)
+        self.assertEqual(ingredient.current_stock, Decimal("2000.000"))
+        Ingredient.objects.filter(pk=ingredient.pk).update(
+            current_stock=Decimal("300.000")
+        )
+        CafeOperationalSettings.objects.update_or_create(
+            cafe=self.cafe, defaults={"allow_negative_stock": False}
+        )
+        self.client.force_authenticate(self.cafe_user)
+        url = self._url("cafe-supply-order-return-list", order)
+        created = self.client.post(
+            url,
+            {"items": [{"order_item_id": item.pk, "quantity": "1"}]},
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        return_id = created.data["id"]
+
+        self.client.force_authenticate(self.owner)
+        review_url = reverse("distributor-return-review", args=[return_id])
+        blocked = self.client.post(
+            review_url, {"action": "approved"}, format="json"
+        )
+        self.assertEqual(blocked.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("quantity", blocked.data)
+        ingredient.refresh_from_db()
+        self.assertEqual(ingredient.current_stock, Decimal("300.000"))
+        self.assertEqual(
+            DistributorReturn.objects.get(pk=return_id).status, "pending"
+        )
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock_quantity, Decimal("16"))
+        order.refresh_from_db()
+        receipt = PurchaseReceipt.objects.get(pk=order.purchase_receipt_id)
+        self.assertEqual(receipt.total_amount, Decimal("200000.00"))
+        self.assertFalse(
+            InventoryTransaction.objects.filter(
+                cafe=self.cafe,
+                transaction_type=InventoryTransaction.TransactionType.PURCHASE_RETURN,
+            ).exists()
+        )
+        self.assertFalse(
+            JournalEntry.objects.filter(
+                cafe=self.cafe, source_type="purchase_return"
+            ).exists()
+        )
+
+        CafeOperationalSettings.objects.filter(cafe=self.cafe).update(
+            allow_negative_stock=True
+        )
+        approved = self.client.post(
+            review_url, {"action": "approved"}, format="json"
+        )
+        self.assertEqual(approved.status_code, status.HTTP_200_OK)
+        self.assertEqual(approved.data["status"], "approved")
+        ingredient.refresh_from_db()
+        self.assertEqual(ingredient.current_stock, Decimal("-200.000"))
+
+    def test_final_return_reconciles_rounding_and_clears_unit_cost(self):
+        self.product.price = Decimal("10.05")
+        self.product.base_quantity = Decimal("1")
+        self.product.save(update_fields=["price", "base_quantity", "updated_at"])
+        order = self._order(Decimal("1"))
+        self._receive_full(order)
+        item = order.items.get()
+        ingredient = Ingredient.objects.get(cafe=self.cafe, catalog_item=self.item)
+        self.assertEqual(ingredient.current_stock, Decimal("1.000"))
+        order.refresh_from_db()
+        receipt = PurchaseReceipt.objects.get(pk=order.purchase_receipt_id)
+        self.assertEqual(receipt.total_amount, Decimal("10.05"))
+
+        self.client.force_authenticate(self.cafe_user)
+        url = self._url("cafe-supply-order-return-list", order)
+        return_ids = []
+        for quantity in ("0.333", "0.333", "0.334"):
+            created = self.client.post(
+                url,
+                {"items": [{"order_item_id": item.pk, "quantity": quantity}]},
+                format="json",
+            )
+            self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+            return_ids.append(created.data["id"])
+
+        self.client.force_authenticate(self.owner)
+        credited = []
+        for return_id in return_ids:
+            approved = self.client.post(
+                reverse("distributor-return-review", args=[return_id]),
+                {"action": "approved"},
+                format="json",
+            )
+            self.assertEqual(approved.status_code, status.HTTP_200_OK)
+            credited.append(Decimal(str(approved.data["items"][0]["line_total"])))
+
+        self.assertEqual(credited, [Decimal("3.35"), Decimal("3.35"), Decimal("3.35")])
+        self.assertEqual(sum(credited), Decimal("10.05"))
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.total_amount, Decimal("0.00"))
+        receipt_item = PurchaseReceiptItem.objects.get(receipt=receipt)
+        self.assertEqual(receipt_item.quantity, Decimal("0.000"))
+        self.assertEqual(receipt_item.line_total, Decimal("0.00"))
+        self.assertEqual(receipt_item.unit_cost, Decimal("0.0000"))
+        ingredient.refresh_from_db()
+        self.assertEqual(ingredient.current_stock, Decimal("0.000"))
+        posted = sum(
+            line.debit
+            for line in JournalLine.objects.filter(
+                entry__cafe=self.cafe,
+                entry__source_type="purchase_return",
+                account__code="2000",
+            )
+        )
+        self.assertEqual(posted, Decimal("10.05"))
+
+    def test_return_of_aggregated_order_lines_credits_exact_receipt_total(self):
+        second = DistributorProduct.objects.create(
+            distributor=self.distributor,
+            catalog_item=self.item,
+            sku="RET-MILK-2",
+            price=Decimal("80000"),
+            stock_quantity=Decimal("10"),
+            base_quantity=Decimal("500"),
+            minimum_order_quantity=Decimal("1"),
+        )
+        order = create_distributor_order(
+            cafe=self.cafe,
+            user=self.cafe_user,
+            distributor=self.distributor,
+            items=[
+                {"product_id": self.product.pk, "quantity": Decimal("1")},
+                {"product_id": second.pk, "quantity": Decimal("1")},
+            ],
+        )
+        for state in [
+            DistributorOrder.Status.ACCEPTED,
+            DistributorOrder.Status.PROCESSING,
+            DistributorOrder.Status.SHIPPED,
+            DistributorOrder.Status.DELIVERED,
+        ]:
+            order = transition_distributor_order(
+                order=order, new_status=state, user=self.owner
+            )
+        self._receive_full(order)
+        order.refresh_from_db()
+        receipt = PurchaseReceipt.objects.get(pk=order.purchase_receipt_id)
+        self.assertEqual(receipt.total_amount, Decimal("130000.00"))
+        receipt_item = PurchaseReceiptItem.objects.get(receipt=receipt)
+        self.assertEqual(receipt_item.quantity, Decimal("1000.000"))
+
+        items = list(order.items.order_by("id"))
+        self.client.force_authenticate(self.cafe_user)
+        created = self.client.post(
+            self._url("cafe-supply-order-return-list", order),
+            {
+                "items": [
+                    {"order_item_id": items[0].pk, "quantity": "1"},
+                    {"order_item_id": items[1].pk, "quantity": "1"},
+                ]
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        self.client.force_authenticate(self.owner)
+        approved = self.client.post(
+            reverse("distributor-return-review", args=[created.data["id"]]),
+            {"action": "approved"},
+            format="json",
+        )
+        self.assertEqual(approved.status_code, status.HTTP_200_OK)
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.total_amount, Decimal("0.00"))
+        receipt_item.refresh_from_db()
+        self.assertEqual(receipt_item.quantity, Decimal("0.000"))
+        self.assertEqual(receipt_item.line_total, Decimal("0.00"))
+        self.assertEqual(receipt_item.unit_cost, Decimal("0.0000"))
+        ingredient = Ingredient.objects.get(cafe=self.cafe, catalog_item=self.item)
+        self.assertEqual(ingredient.current_stock, Decimal("0.000"))
+
+    def test_receiving_reactivates_inactive_same_name_supplier(self):
+        self.distributor.phone = "02112345678"
+        self.distributor.save()
+        Supplier.objects.create(
+            cafe=self.cafe,
+            name=self.distributor.name,
+            phone="",
+            is_active=False,
+        )
+        order = self._order(Decimal("2"))
+        response = self._confirm(order)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNotNone(response.data["purchase_receipt_id"])
+        supplier = Supplier.objects.get(cafe=self.cafe, name=self.distributor.name)
+        self.assertTrue(supplier.is_active)
+        self.assertEqual(supplier.phone, "02112345678")
+        receipt = PurchaseReceipt.objects.get(
+            pk=response.data["purchase_receipt_id"]
+        )
+        self.assertEqual(receipt.supplier_id, supplier.pk)
+        self.assertEqual(receipt.total_amount, Decimal("100000.00"))
 
     def test_return_rejected_keeps_stock_and_validation(self):
         pending_order = self._order(Decimal("2"), deliver=False)

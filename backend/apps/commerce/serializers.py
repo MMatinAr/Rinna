@@ -9,6 +9,9 @@ class CatalogItemSerializer(serializers.ModelSerializer):
         model = CatalogItem
         fields = ["id", "name", "sku", "barcode", "kind", "category", "base_unit", "description", "image", "is_active", "created_at"]
         read_only_fields = ["id", "created_at"]
+        # Uniqueness is checked in validate() so soft-deleted duplicates get a
+        # clear "reactivate the inactive item" message instead of DRF's default.
+        validators = []
 
     def validate_name(self, value):
         value = " ".join(value.split())
@@ -34,19 +37,31 @@ class CatalogItemSerializer(serializers.ModelSerializer):
         )
         if instance is not None:
             duplicate_name = duplicate_name.exclude(pk=instance.pk)
-        if duplicate_name.exists():
-            raise serializers.ValidationError(
-                {"name": "کالایی با این نام و واحد پایه از قبل وجود دارد."}
-            )
+        duplicate_name = duplicate_name.first()
+        if duplicate_name is not None:
+            if duplicate_name.is_active:
+                message = "کالایی با این نام و واحد پایه از قبل وجود دارد."
+            else:
+                message = (
+                    "کالای غیرفعالی با این نام و واحد پایه وجود دارد؛ "
+                    "برای استفادهٔ دوباره همان کالا را با PATCH و is_active=true فعال کنید."
+                )
+            raise serializers.ValidationError({"name": message})
         barcode = attrs.get("barcode", instance.barcode if instance else "")
         if barcode:
             duplicate_barcode = CatalogItem.objects.filter(barcode=barcode)
             if instance is not None:
                 duplicate_barcode = duplicate_barcode.exclude(pk=instance.pk)
-            if duplicate_barcode.exists():
-                raise serializers.ValidationError(
-                    {"barcode": "این بارکد برای کالای مرجع دیگری ثبت شده است."}
-                )
+            duplicate_barcode = duplicate_barcode.first()
+            if duplicate_barcode is not None:
+                if duplicate_barcode.is_active:
+                    message = "این بارکد برای کالای مرجع دیگری ثبت شده است."
+                else:
+                    message = (
+                        "این بارکد متعلق به کالای مرجع غیرفعالی است؛ "
+                        "برای استفادهٔ دوباره همان کالا را فعال کنید."
+                    )
+                raise serializers.ValidationError({"barcode": message})
         if (
             instance is not None
             and "base_unit" in attrs

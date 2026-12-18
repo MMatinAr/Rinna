@@ -4,6 +4,7 @@ import secrets
 from datetime import datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import qrcode
 from django.conf import settings
@@ -181,7 +182,7 @@ def _log_employee_activity(*, membership, actor, action, details=None) -> None:
 
 
 def _blacklist_user_sessions(user) -> int:
-    """Invalidate every outstanding refresh token of one user."""
+    """Invalidate every outstanding token of one user, access tokens included."""
     from rest_framework_simplejwt.token_blacklist.models import (
         BlacklistedToken,
         OutstandingToken,
@@ -189,6 +190,10 @@ def _blacklist_user_sessions(user) -> int:
 
     revoked = 0
     now = timezone.now()
+    # Access tokens are stateless; the custom JWT authentication compares the
+    # token's high-resolution issuance time with this marker so they die at once.
+    user.tokens_revoked_at = now
+    user.save(update_fields=["tokens_revoked_at"])
     for token in OutstandingToken.objects.filter(user=user, expires_at__gt=now):
         _blacklisted, created = BlacklistedToken.objects.get_or_create(token=token)
         if created:
@@ -725,13 +730,15 @@ def digital_menu_public_payload(
         from django.core.exceptions import ObjectDoesNotExist
 
         raise ObjectDoesNotExist("No active digital menu publication.")
-    if settings_obj is None:
-        settings_obj = DigitalMenuSettings(cafe=cafe, is_published=True)
-
-    from .serializers import PublicDigitalMenuSettingsSerializer
-
-    live_settings = PublicDigitalMenuSettingsSerializer(settings_obj).data
     snapshot = publication.snapshot or {}
+    settings_payload = snapshot.get("settings")
+    if settings_payload is None:
+        # Legacy snapshots created before settings were part of the snapshot.
+        if settings_obj is None:
+            settings_obj = DigitalMenuSettings(cafe=cafe, is_published=True)
+        from .serializers import PublicDigitalMenuSettingsSerializer
+
+        settings_payload = PublicDigitalMenuSettingsSerializer(settings_obj).data
     DigitalMenuPublication.objects.filter(pk=publication.pk).update(
         scan_count=F("scan_count") + 1
     )
@@ -760,13 +767,13 @@ def digital_menu_public_payload(
         return {
             "cafe": snapshot.get("cafe") or {},
             "publication": publication_meta,
-            "settings": live_settings,
+            "settings": settings_payload,
             "categories": categories,
             "items": items,
         }
 
     payload = dict(snapshot)
-    payload["settings"] = live_settings
+    payload["settings"] = settings_payload
     payload["publication"] = publication_meta
     return payload
 
@@ -3355,9 +3362,26 @@ def void_expense(*, expense: Expense, user) -> Expense:
     return expense
 
 
-def parse_date_range(query_params, *, default_days: int = 30):
+def _cafe_timezone(cafe):
+    """Operational timezone of a cafe, falling back to the project default."""
+    name = None
+    if cafe is not None:
+        name = (
+            CafeOperationalSettings.objects.filter(cafe=cafe)
+            .values_list("timezone", flat=True)
+            .first()
+        )
+    if name:
+        try:
+            return ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
+    return timezone.get_current_timezone()
+
+
+def parse_date_range(query_params, *, default_days: int = 30, cafe=None):
     """Parse half-open [from, to) date range from query parameters."""
-    today = timezone.localdate()
+    today = timezone.localdate(timezone=_cafe_timezone(cafe)) if cafe is not None else timezone.localdate()
     raw_from = query_params.get("from")
     raw_to = query_params.get("to")
     errors = {}
@@ -3387,15 +3411,15 @@ def parse_date_range(query_params, *, default_days: int = 30):
     return from_date, to_date
 
 
-def _range_datetimes(from_date, to_date):
-    tz = timezone.get_current_timezone()
+def _range_datetimes(from_date, to_date, cafe=None):
+    tz = _cafe_timezone(cafe) if cafe is not None else timezone.get_current_timezone()
     start = timezone.make_aware(datetime.combine(from_date, time.min), tz)
     end = timezone.make_aware(datetime.combine(to_date, time.min), tz)
     return start, end
 
 
 def _paid_invoices_queryset(cafe, from_date, to_date):
-    start, end = _range_datetimes(from_date, to_date)
+    start, end = _range_datetimes(from_date, to_date, cafe)
     return CafeInvoice.objects.filter(
         cafe=cafe,
         status=CafeInvoice.Status.PAID,
@@ -3460,7 +3484,7 @@ def _active_expenses_queryset(cafe, from_date, to_date):
 
 
 def build_dashboard_data(cafe, from_date, to_date):
-    start, end = _range_datetimes(from_date, to_date)
+    start, end = _range_datetimes(from_date, to_date, cafe)
     invoices = _paid_invoices_queryset(cafe, from_date, to_date)
     refunds = _refund_breakdown_for_range(cafe, start, end)
     breakdown, sales_total, paid_count = _payment_breakdown_from_invoices(invoices, refunds)
@@ -3498,8 +3522,8 @@ def build_dashboard_data(cafe, from_date, to_date):
     }
 
 
-def _bucket_key(paid_at, group_by: str):
-    local = timezone.localtime(paid_at)
+def _bucket_key(paid_at, group_by: str, tz=None):
+    local = paid_at.astimezone(tz) if tz is not None else timezone.localtime(paid_at)
     if group_by == "week":
         start_of_week = local.date() - timedelta(days=local.weekday())
         return start_of_week.isoformat()
@@ -3511,14 +3535,15 @@ def _bucket_key(paid_at, group_by: str):
 def build_sales_report(cafe, from_date, to_date, group_by: str):
     if group_by not in {"day", "week", "month"}:
         raise ValidationError({"groupBy": "مقدار گروه‌بندی باید day، week یا month باشد."})
-    start, end = _range_datetimes(from_date, to_date)
+    start, end = _range_datetimes(from_date, to_date, cafe)
+    tz = _cafe_timezone(cafe)
     invoices = _paid_invoices_queryset(cafe, from_date, to_date)
     refunds = _refund_breakdown_for_range(cafe, start, end)
     breakdown, sales_total, paid_count = _payment_breakdown_from_invoices(invoices, refunds)
     buckets = {}
     rows = list(invoices.values("id", "invoice_number", "total_price", "paid_at", "payment_method"))
     for row in rows:
-        key = _bucket_key(row["paid_at"], group_by)
+        key = _bucket_key(row["paid_at"], group_by, tz)
         bucket = buckets.setdefault(key, {"period": key, "revenue": Decimal("0.00"), "invoice_count": 0})
         bucket["revenue"] += row["total_price"]
         bucket["invoice_count"] += 1
@@ -3530,7 +3555,7 @@ def build_sales_report(cafe, from_date, to_date, group_by: str):
         ).values("amount", "created_at")
     )
     for row in refund_rows:
-        key = _bucket_key(row["created_at"], group_by)
+        key = _bucket_key(row["created_at"], group_by, tz)
         bucket = buckets.setdefault(key, {"period": key, "revenue": Decimal("0.00"), "invoice_count": 0})
         bucket["revenue"] -= row["amount"]
     expenses_total = _active_expenses_queryset(
@@ -3551,7 +3576,7 @@ def build_sales_report(cafe, from_date, to_date, group_by: str):
 
 
 def _product_sales_rows(cafe, from_date, to_date, sort_by: str):
-    start, end = _range_datetimes(from_date, to_date)
+    start, end = _range_datetimes(from_date, to_date, cafe)
     row_map = {}
 
     def add_row(key, quantity, revenue):
@@ -3700,7 +3725,7 @@ def _item_total_cost(item: CafeInvoiceItem) -> Decimal:
 
 def _product_cost_map(cafe, from_date, to_date) -> dict:
     """Map (cafe_product_id, product_title) -> COGS for the date range."""
-    start, end = _range_datetimes(from_date, to_date)
+    start, end = _range_datetimes(from_date, to_date, cafe)
     invoices = _paid_invoices_queryset(cafe, from_date, to_date)
     cost_map: dict = {}
     item_cost_by_id: dict[int, Decimal] = {}
@@ -3748,7 +3773,7 @@ def build_profitability_report(cafe, from_date, to_date, sort_by: str = "revenue
         raise ValidationError(
             {"sort": "مقدار مرتب‌سازی باید revenue یا gross_profit باشد."}
         )
-    start, end = _range_datetimes(from_date, to_date)
+    start, end = _range_datetimes(from_date, to_date, cafe)
     invoices = _paid_invoices_queryset(cafe, from_date, to_date)
     refunds_qs = CafeInvoiceRefund.objects.filter(
         invoice__cafe=cafe,
@@ -3827,7 +3852,7 @@ def build_profitability_report(cafe, from_date, to_date, sort_by: str = "revenue
 
 
 def build_payment_report(cafe, from_date, to_date):
-    start, end = _range_datetimes(from_date, to_date)
+    start, end = _range_datetimes(from_date, to_date, cafe)
     invoices = _paid_invoices_queryset(cafe, from_date, to_date)
     refunds = _refund_breakdown_for_range(cafe, start, end)
     breakdown, total, count = _payment_breakdown_from_invoices(invoices, refunds)
@@ -3870,7 +3895,7 @@ def build_expense_report(cafe, from_date, to_date, category_id=None):
 
 
 def build_inventory_report(cafe, from_date, to_date):
-    start, end = _range_datetimes(from_date, to_date)
+    start, end = _range_datetimes(from_date, to_date, cafe)
     ingredients = list(
         Ingredient.objects.filter(cafe=cafe).order_by("name")
     )
@@ -3912,7 +3937,7 @@ def build_inventory_report(cafe, from_date, to_date):
 
 
 def build_shifts_report(cafe, from_date, to_date, cashier_id=None):
-    start, end = _range_datetimes(from_date, to_date)
+    start, end = _range_datetimes(from_date, to_date, cafe)
     shifts = CafeShift.objects.filter(
         cafe=cafe, started_at__gte=start, started_at__lt=end
     ).select_related("cashier")
@@ -3960,6 +3985,10 @@ def build_shifts_report(cafe, from_date, to_date, cashier_id=None):
     }
 
 
+RECIPE_IMPORT_MAX_BYTES = 2 * 1024 * 1024
+RECIPE_IMPORT_MAX_ROWS = 2000
+
+
 @transaction.atomic
 def import_product_recipes(*, cafe, excel_file):
     """Import/update recipe lines from an XLSX file atomically (all or nothing)."""
@@ -3967,12 +3996,38 @@ def import_product_recipes(*, cafe, excel_file):
 
     if excel_file is None or not str(excel_file.name).lower().endswith(".xlsx"):
         raise ValidationError({"file": "فقط فایل اکسل با پسوند xlsx پشتیبانی می‌شود."})
+    size = getattr(excel_file, "size", None)
+    if size is not None and size > RECIPE_IMPORT_MAX_BYTES:
+        raise ValidationError(
+            {
+                "file": (
+                    "حجم فایل بیش از حد مجاز است (حداکثر "
+                    f"{RECIPE_IMPORT_MAX_BYTES // (1024 * 1024)} مگابایت)."
+                )
+            }
+        )
     try:
         workbook = load_workbook(excel_file, read_only=True, data_only=True)
     except Exception:
         raise ValidationError({"file": "فایل اکسل معتبر نیست یا خوانده نشد."})
     try:
-        rows = list(workbook.active.iter_rows(values_only=True))
+        row_iterator = workbook.active.iter_rows(values_only=True)
+        try:
+            header_row = next(row_iterator)
+        except StopIteration:
+            header_row = None
+        rows = [] if header_row is None else [header_row]
+        if rows:
+            for row in row_iterator:
+                if len(rows) - 1 >= RECIPE_IMPORT_MAX_ROWS:
+                    raise ValidationError(
+                        {
+                            "file": (
+                                f"حداکثر {RECIPE_IMPORT_MAX_ROWS} ردیف داده در هر فایل مجاز است."
+                            )
+                        }
+                    )
+                rows.append(row)
     finally:
         workbook.close()
     if not rows:
@@ -4045,6 +4100,8 @@ def import_product_recipes(*, cafe, excel_file):
                 row_errors.append(f"محصول «{product_name}» در این کافه پیدا نشد.")
             elif len(matches) > 1:
                 row_errors.append(f"نام محصول «{product_name}» تکراری است.")
+            elif matches[0].status == CafeProduct.Status.ARCHIVED:
+                row_errors.append(f"محصول «{product_name}» بایگانی شده است.")
             else:
                 product = matches[0]
         if ingredient_name:
@@ -4060,7 +4117,13 @@ def import_product_recipes(*, cafe, excel_file):
         quantity = None
         if raw_quantity in (None, ""):
             row_errors.append("مقدار مصرف خالی است.")
+        elif isinstance(raw_quantity, bool):
+            row_errors.append("مقدار مصرف باید عدد باشد.")
         else:
+            # Excel stores numbers as binary floats; trim float noise before
+            # applying the three-decimal rule (e.g. 0.30000000000000004 -> 0.3).
+            if isinstance(raw_quantity, float):
+                raw_quantity = round(raw_quantity, 9)
             try:
                 quantity = Decimal(str(raw_quantity).strip())
             except Exception:
@@ -4140,6 +4203,21 @@ def bulk_update_cafe_products(*, cafe, payload):
     if len(products) != len(ids):
         raise ValidationError(
             {"product_ids": "برخی محصولات انتخاب‌شده در این کافه پیدا نشدند."}
+        )
+    archived = [
+        product.name
+        for product in products
+        if product.status == CafeProduct.Status.ARCHIVED
+    ]
+    if archived:
+        raise ValidationError(
+            {
+                "product_ids": (
+                    "محصولات بایگانی‌شده در تغییر گروهی قابل ویرایش نیستند؛ "
+                    "ابتدا آن‌ها را از بایگانی خارج کنید: "
+                    + "، ".join(archived)
+                )
+            }
         )
 
     new_status = payload.get("status")

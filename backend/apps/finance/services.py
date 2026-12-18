@@ -392,7 +392,11 @@ def create_settlement(*, cafe, user, direction, party_type, party_id, party_labe
     return settlement
 
 
+@transaction.atomic
 def create_fiscal_period(*, cafe, user, name, start_date, end_date):
+    # Lock the cafe row so period creation cannot race with another creation or
+    # with _post_entry checking whether the date falls into a closed period.
+    Cafe.objects.select_for_update().get(pk=cafe.pk)
     name = (name or "").strip()
     if not name:
         raise ValidationError({"name": "نام دوره مالی الزامی است."})
@@ -409,6 +413,9 @@ def create_fiscal_period(*, cafe, user, name, start_date, end_date):
 
 @transaction.atomic
 def close_fiscal_period(*, cafe, period_id, user):
+    # Same lock order as _post_entry (cafe first): postings cannot slip in
+    # between reading the balances and closing the period.
+    Cafe.objects.select_for_update().get(pk=cafe.pk)
     period = FiscalPeriod.objects.select_for_update().filter(pk=period_id, cafe=cafe).first()
     if period is None:
         raise ValidationError("دوره مالی پیدا نشد.")
@@ -501,6 +508,7 @@ def close_fiscal_period(*, cafe, period_id, user):
 
 @transaction.atomic
 def reopen_fiscal_period(*, cafe, period_id, user, reason):
+    Cafe.objects.select_for_update().get(pk=cafe.pk)
     period = FiscalPeriod.objects.select_for_update().filter(pk=period_id, cafe=cafe).first()
     if period is None:
         raise ValidationError("دوره مالی پیدا نشد.")

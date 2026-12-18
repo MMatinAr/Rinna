@@ -147,7 +147,7 @@ CORS_ALLOW_CREDENTIALS = True
 
 # Session auth only backs the development session helper and the browsable API;
 # production stays on JWT alone.
-AUTHENTICATION_CLASSES = ["rest_framework_simplejwt.authentication.JWTAuthentication"]
+AUTHENTICATION_CLASSES = ["apps.accounts.authentication.RevocableJWTAuthentication"]
 if DEV_SESSION_AUTH:
     AUTHENTICATION_CLASSES.append(
         "rest_framework.authentication.SessionAuthentication"

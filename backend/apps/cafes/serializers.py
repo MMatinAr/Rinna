@@ -1837,6 +1837,9 @@ def serialize_supply_order(source, order):
             "purchase_receipt_id": order.purchase_receipt_id,
             "purchase_receipt_number": receipt.receipt_number if receipt else None,
             "received_at": order.received_at,
+            # Roastery receiving has no per-line discrepancy yet; keep the same
+            # keys as the distributor shape so clients can branch uniformly.
+            "has_discrepancy": False,
             "can_confirm_delivery": order.order_status == "delivered"
             and not order.purchase_receipt_id,
             "can_cancel": order.order_status == "registered"
@@ -1847,6 +1850,10 @@ def serialize_supply_order(source, order):
                     "name": item.product_name,
                     "package_label": item.package_size,
                     "quantity": item.quantity,
+                    "received_quantity": None,
+                    "rejected_quantity": 0,
+                    "shortfall_quantity": None,
+                    "discrepancy_note": "",
                     "unit_price": item.unit_price,
                     "line_total": item.total_price,
                 }
