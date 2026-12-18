@@ -7,9 +7,9 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from apps.cafes.models import Cafe, CafeEmployee
 from apps.roasteries.api_errors import run_service
-from .models import CatalogItem, Distributor, DistributorEmployee, DistributorInventoryMovement, DistributorOrder, DistributorProduct
-from .serializers import CatalogItemSerializer, DistributorOrderCreateSerializer, DistributorOrderSerializer, DistributorProductSerializer, DistributorSerializer
-from .services import adjust_distributor_stock, create_distributor_order, receive_distributor_order, transition_distributor_order, update_distributor_product_price
+from .models import CatalogItem, Distributor, DistributorEmployee, DistributorInventoryMovement, DistributorOrder, DistributorProduct, DistributorReturn
+from .serializers import CatalogItemSerializer, DistributorOrderCreateSerializer, DistributorOrderSerializer, DistributorProductSerializer, DistributorReturnReviewSerializer, DistributorReturnSerializer, DistributorSerializer
+from .services import adjust_distributor_stock, create_distributor_order, receive_distributor_order, review_distributor_return, transition_distributor_order, update_distributor_product_price
 
 
 class DistributorAccessMixin:
@@ -29,12 +29,24 @@ class DistributorAccessMixin:
         return self.membership.distributor
 
 
-class CatalogItemViewSet(viewsets.ReadOnlyModelViewSet):
+class CatalogItemViewSet(viewsets.ModelViewSet):
+    """Shared catalog items; platform staff manage them, others read active ones."""
+
     serializer_class = CatalogItemSerializer
-    permission_classes = [permissions.IsAuthenticated]
+
+    def get_permissions(self):
+        if self.request.method in permissions.SAFE_METHODS:
+            return [permissions.IsAuthenticated()]
+        return [permissions.IsAdminUser()]
 
     def get_queryset(self):
-        queryset = CatalogItem.objects.filter(is_active=True)
+        if self.request.user.is_staff:
+            queryset = CatalogItem.objects.all()
+            is_active = self.request.query_params.get("is_active")
+            if is_active in {"true", "false"}:
+                queryset = queryset.filter(is_active=is_active == "true")
+        else:
+            queryset = CatalogItem.objects.filter(is_active=True)
         search = self.request.query_params.get("search")
         if search:
             queryset = queryset.filter(Q(name__icontains=search) | Q(sku__icontains=search) | Q(barcode__icontains=search))
@@ -43,10 +55,9 @@ class CatalogItemViewSet(viewsets.ReadOnlyModelViewSet):
             queryset = queryset.filter(kind=kind)
         return queryset
 
-    def perform_create(self, serializer):
-        if not self.request.user.is_staff:
-            raise PermissionDenied("ثبت آیتم مرجع کاتالوگ فقط برای مدیر پلتفرم مجاز است.")
-        serializer.save()
+    def perform_destroy(self, instance):
+        instance.is_active = False
+        instance.save(update_fields=["is_active", "updated_at"])
 
 
 class DistributorProfileView(DistributorAccessMixin, viewsets.ViewSet):
@@ -156,6 +167,38 @@ class DistributorOrderViewSet(DistributorAccessMixin, viewsets.ReadOnlyModelView
         new_status = request.data.get("status")
         updated = run_service(transition_distributor_order, order=order, new_status=new_status, user=request.user)
         return Response(DistributorOrderSerializer(updated).data)
+
+
+class DistributorReturnViewSet(DistributorAccessMixin, viewsets.ReadOnlyModelViewSet):
+    serializer_class = DistributorReturnSerializer
+
+    def get_queryset(self):
+        return (
+            DistributorReturn.objects.filter(distributor=self.get_distributor())
+            .select_related("order", "cafe", "distributor", "requested_by", "reviewed_by")
+            .prefetch_related("items__order_item")
+            .order_by("-created_at", "-id")
+        )
+
+    @action(detail=True, methods=["post"], url_path="review")
+    def review(self, request, pk=None):
+        if self.membership.role not in {
+            DistributorEmployee.Role.OWNER,
+            DistributorEmployee.Role.SALES,
+            DistributorEmployee.Role.WAREHOUSE,
+        }:
+            raise PermissionDenied("مجوز بررسی مرجوعی را ندارید.")
+        return_request = self.get_object()
+        serializer = DistributorReturnReviewSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        updated = run_service(
+            review_distributor_return,
+            return_request=return_request,
+            user=request.user,
+            action=serializer.validated_data["action"],
+            note=serializer.validated_data.get("note", ""),
+        )
+        return Response(DistributorReturnSerializer(updated).data)
 
 
 class CafeProcurementViewSet(viewsets.ViewSet):

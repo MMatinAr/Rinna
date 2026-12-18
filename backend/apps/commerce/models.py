@@ -192,13 +192,104 @@ class DistributorOrderItem(models.Model):
     unit_price = models.DecimalField(max_digits=14, decimal_places=2)
     quantity = models.DecimalField(max_digits=14, decimal_places=3)
     line_total = models.DecimalField(max_digits=14, decimal_places=2)
+    received_quantity = models.DecimalField(
+        max_digits=14, decimal_places=3, null=True, blank=True
+    )
+    rejected_quantity = models.DecimalField(
+        max_digits=14, decimal_places=3, default=Decimal("0")
+    )
+    discrepancy_note = models.CharField(max_length=240, blank=True)
 
     class Meta:
         ordering = ["id"]
         constraints = [
             models.UniqueConstraint(fields=["order", "product"], name="uq_distributor_order_product"),
             models.CheckConstraint(condition=Q(unit_price__gte=0) & Q(quantity__gt=0) & Q(line_total__gte=0), name="chk_distributor_order_item_amounts"),
+            models.CheckConstraint(
+                condition=(
+                    Q(rejected_quantity__gte=0)
+                    & (
+                        Q(received_quantity__isnull=True)
+                        | (
+                            Q(received_quantity__gte=0)
+                            & Q(received_quantity__lte=F("quantity") - F("rejected_quantity"))
+                        )
+                    )
+                ),
+                name="chk_distributor_order_item_received_within_ordered",
+            ),
         ]
+
+
+class DistributorReturn(models.Model):
+    """A cafe request to return delivered distributor items; distributor reviews it."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "در انتظار بررسی"
+        APPROVED = "approved", "تأییدشده"
+        REJECTED = "rejected", "ردشده"
+
+    order = models.ForeignKey(
+        DistributorOrder, on_delete=models.PROTECT, related_name="returns"
+    )
+    cafe = models.ForeignKey("cafes.Cafe", on_delete=models.PROTECT, related_name="distributor_returns")
+    distributor = models.ForeignKey(Distributor, on_delete=models.PROTECT, related_name="returns")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    reason = models.TextField(blank=True)
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="requested_distributor_returns"
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+        related_name="reviewed_distributor_returns",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_note = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(status="pending")
+                    | Q(reviewed_at__isnull=False, reviewed_by__isnull=False)
+                ),
+                name="chk_distributor_return_review_audit",
+            ),
+        ]
+
+    def __str__(self):
+        return f"مرجوعی #{self.pk} سفارش {self.order.order_number}"
+
+
+class DistributorReturnItem(models.Model):
+    return_request = models.ForeignKey(
+        DistributorReturn, on_delete=models.CASCADE, related_name="items"
+    )
+    order_item = models.ForeignKey(
+        DistributorOrderItem, on_delete=models.PROTECT, related_name="return_items"
+    )
+    quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    unit_price = models.DecimalField(max_digits=14, decimal_places=2)
+    line_total = models.DecimalField(max_digits=14, decimal_places=2)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["return_request", "order_item"],
+                name="uq_distributor_return_item",
+            ),
+            models.CheckConstraint(
+                condition=Q(quantity__gt=0) & Q(unit_price__gte=0) & Q(line_total__gte=0),
+                name="chk_distributor_return_item_amounts",
+            ),
+        ]
+
+    def __str__(self):
+        return f"مرجوعی #{self.return_request_id} - {self.order_item.product_name}"
 
 
 class DistributorOrderEvent(models.Model):
