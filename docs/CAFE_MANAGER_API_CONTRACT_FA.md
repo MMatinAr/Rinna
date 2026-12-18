@@ -420,14 +420,16 @@ QR token محرمانه و غیرقابل حدس باشد. تغییر شماره
 
 **وضعیت فعلی:** هزینه‌ها، دسته‌ها و تأمین‌کنندگان پیاده شده‌اند. دفترکل دوطرفه و تسویه در `apps/finance` با مسیرهای بدون `/api/v1` پیاده شده‌اند:
 - `GET /cafe/{slug}/finance/summary/` — خلاصهٔ مالی بازه
-- `GET /cafe/{slug}/finance/accounts/` — فهرست خواندنی سرفصل‌ها
-- `GET/POST /cafe/{slug}/finance/periods/`، `GET .../{id}/` و `POST .../{id}/close/` — دوره‌های مالی (ساخت دستی؛ بستن با مدیر یا حسابدار)
+- `GET/POST /cafe/{slug}/finance/accounts/` و `GET/PATCH/DELETE .../{id}/` — مدیریت سرفصل‌ها؛ سیستمی‌ها فقط‌خواندنی؛ حذف بدون سند واقعی و دارای سند غیرفعال‌سازی
+- `GET/POST /cafe/{slug}/finance/periods/`، `GET .../{id}/`، `POST .../{id}/close/` و `POST .../{id}/reopen/` — دوره‌های مالی (ساخت دستی؛ بستن و بازگشایی کنترل‌شده با دلیل الزامی؛ بستن سند اختتامیه و انتقال سود/زیان به حساب ۳۱۰۰ را ثبت می‌کند و بازگشایی آن را برمی‌گرداند)
+- `POST /cafe/{slug}/finance/journal-entries/` و `POST .../{id}/correct/` — ثبت سند دستی و سند اصلاحی (برگشت سند دستی اصلی و ثبت سند جایگزین به‌صورت اتمیک)
 - `GET /cafe/{slug}/finance/reports/income-statement/?from=&to=` — صورت سود و زیان
 - `GET /cafe/{slug}/finance/reports/balance-sheet/?as_of=` — ترازنامه
 - `GET /cafe/{slug}/finance/reports/general-ledger/?account=&from=&to=` — دفتر کل هر حساب
+- `GET /cafe/{slug}/finance/reports/aging/?as_of=&export=csv|xlsx` — سن بدهی تأمین‌کنندگان با FIFO و خروجی CSV یا XLSX
 - `GET /cafe/{slug}/finance/trial-balance/`، `/finance/party-balances/`، `/finance/journal-entries/`، `/finance/settlements/`
 
-بستن دوره فقط دوره را قفل می‌کند و سند اختتامیه ندارد؛ هر سند جدید با تاریخ داخل دوره بسته رد می‌شود. سرفصل‌ها فقط خواندنی‌اند. سند بهای تمام‌شده فروش (`invoice_cogs`) در زمان پرداخت/کسر انبار ثبت و با مرجوعی (`refund_cogs`) و ابطال (`void_cogs`) برمی‌گردد.
+بستن دوره، دوره را قفل می‌کند، سند اختتامیه ثبت می‌کند و سود/زیان را به حساب ۳۱۰۰ (سود و زیان انباشته) منتقل می‌کند؛ بازگشایی با دلیل الزامی این سند را برمی‌گرداند. هر سند جدید با تاریخ داخل دوره بسته رد می‌شود. سرفصل‌ها با `GET/POST/PATCH/DELETE` مدیریت می‌شوند؛ حذف فقط برای سرفصل دستی و بدون سند ممکن است وگرنه غیرفعال می‌شود (سرفصل سیستمی حذف‌شدنی نیست). سند بهای تمام‌شده فروش (`invoice_cogs`) در زمان پرداخت/کسر انبار ثبت و با مرجوعی (`refund_cogs`) و ابطال (`void_cogs`) برمی‌گردد.
 
 ---
 
