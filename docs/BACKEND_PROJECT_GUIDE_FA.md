@@ -51,9 +51,9 @@
 13. فاز کافه ۱۱ (جریان کارمند): دعوت با شماره موبایل و توکن فعال‌سازی یک‌بارمصرف (اعتبار ۷ روز) و پذیرش در `/auth/accept-invite/`، ارسال مجدد دعوت، ابطال همهٔ نشست‌های Refresh کارمند، حذف عضو به‌صورت غیرفعال‌سازی، سوابق عملیات کارمند با فهرست فقط مدیر، و سفت‌کردن ماتریس دسترسی (خواندن مالی/گزارش‌ها مدیر و حسابدار، نوشتن منو/رسپی/کارکنان فقط مدیر).
 14. فاز کافه ۱۲ (سفارش‌های تأمین و پیشنهاد قیمت منو): endpoint تجمیعی `supply-orders/` برای سفارش‌های رستری/توزیع‌کننده با تأیید تحویل/لغو متصل به سرویس منبع، ثبت رسید خرید برای سفارش رستری تحویل‌شده با نگاشت کاتالوگ و تبدیل واحد، و پیشنهاد بازبینی قیمت محصول/افزودنی پس از تغییر میانگین بهای ماده در هر رسید خرید با بررسی/رد فقط توسط مدیر و بدون تغییر خودکار قیمت.
 15. فاز کافه ۱۳ (API مشتری و تنظیمات عملیاتی): autocomplete مشتری در پروفایل‌های پلتفرم با حداقل ۲ کاراکتر، مدیریت روش‌های پرداخت ثابت با اعتبارسنجی روش غیرفعال در تسویه، مدل تنظیمات عملیاتی (`timezone`، `allow_negative_stock`، `allow_discounts`) با اعمال واقعی در کسر انبار و تخفیف فاکتورها، endpointهای `settings/` و `operational-policies/`، و فهرست فاکتورهای باز هر میز.
-16. فاز کافه ۱۴ (انتشار نسخه‌دار منوی دیجیتال — تغییرات کامیت‌نشده هنگام نگارش این سند، مایگریشن `cafes/0022`): مدل `DigitalMenuPublication` با snapshot غیرقابل‌تغییر JSON و `scan_count`، فیلد `active_publication` روی تنظیمات، سرویس‌های انتشار/لغو انتشار، مسیرهای مدیر `POST /cafe/<slug>/digital-menu/publication/`، `POST .../unpublish/` و `GET .../stats/`، مسیر عمومی قرارداد `GET /public/cafes/<slug>/menu/` با شکل `{cafe, publication, settings, categories, items}`، سرو منوی عمومی قبلی و منوی QR از snapshot فعال (۴۰۴ در نبود نسخهٔ فعال)، نگاشت `is_published` در PATCH تنظیمات به انتشار/لغو نسخه‌دار، الزام نسخهٔ فعال برای ثبت سفارش عمومی، و تست‌های `DigitalMenuPublicationTests`. جزئیات در `docs/DIGITAL_MENU_ORDERS_ERD_FA.md` و بخش منوی دیجیتال یادداشت‌ها.
+16. فاز کافه ۱۴ (انتشار نسخه‌دار منوی دیجیتال — کامیت `d0449f3`، مایگریشن‌های `cafes/0022` و `0023`): مدل `DigitalMenuPublication` با snapshot غیرقابل‌تغییر JSON و `scan_count`، فیلد `active_publication` روی تنظیمات، سرویس‌های انتشار/لغو انتشار، مسیرهای مدیر `POST /cafe/<slug>/digital-menu/publication/`، `POST .../unpublish/` و `GET .../stats/`، مسیر عمومی قرارداد `GET /public/cafes/<slug>/menu/` با شکل `{cafe, publication, settings, categories, items}`، سرو منوی عمومی قبلی و منوی QR از snapshot فعال (۴۰۴ در نبود نسخهٔ فعال)، نگاشت `is_published` در PATCH تنظیمات به انتشار/لغو نسخه‌دار (اتمیک با قفل ردیف تنظیمات)، الزام نسخهٔ فعال برای ثبت سفارش عمومی، و تست‌های `DigitalMenuPublicationTests`. اصلاحات پس از ریویو: مایگریشن داده‌ای `0023` برای ساخت نسخهٔ ۱ کافه‌هایی که قبلاً `is_published=True` داشتند، throttle (`cafe-qr`) و حذف احراز هویت روی دو مسیر عمومی منو، افزودن `companionGroups` به آیتم‌های قرارداد جدید، و برگشت اتمیک PATCH هنگام خطای انتشار. جزئیات در `docs/DIGITAL_MENU_ORDERS_ERD_FA.md` و بخش منوی دیجیتال یادداشت‌ها.
 
-آمار سلامت در آخرین اجرا (۲۰۲۶-۱۲-۱۷): `manage.py check` بدون خطا، `makemigrations --check --dry-run` بدون تغییر؛ اجرای کامل `manage.py test apps.cafes apps.commerce apps.finance config --noinput` در حدود ۳۶۹ ثانیه با ۲۳۷ تست سبز (کافه ۲۱۷، commerce ۸، finance ۱۱، config ۱). تست‌ها حتماً با `--noinput` اجرا شوند تا پرسش دیتابیس تست پیش نیاید. مایگریشن‌های موجود در کد: `accounts/0001..0004`، `leads` و `marketplace` اولیه، `roasteries/0001..0004` و `0012..0015`، `cafes/0001..0022` (0022 شامل `DigitalMenuPublication` و `active_publication` در تغییرات کامیت‌نشده)، `commerce/0001..0002`، `finance/0001..0002` (و `token_blacklist`).
+آمار سلامت (۲۰۲۶-۱۲-۱۹): `manage.py check` بدون خطا، `makemigrations --check --dry-run` بدون تغییر؛ اجرای کامل `manage.py test --noinput` با ۴۷۲ تست سبز در حدود ۲۲۰۸ ثانیه (بدون هشدار `min_value` در DRF). تست‌ها حتماً با `--noinput` اجرا شوند تا پرسش دیتابیس تست پیش نیاید. مایگریشن‌های موجود در کد: `accounts/0001..0004`، `leads` و `marketplace` اولیه، `roasteries/0001..0004` و `0012..0015`، `cafes/0001..0025` (0022 شامل `DigitalMenuPublication` و `active_publication`؛ 0023 داده‌ای برای backfill منوهای منتشرشدهٔ قبلی؛ 0024 قیدهای کیفیت ردیف رسید خرید؛ 0025 فیلد `due_date` رسید خرید)، `commerce/0001..0003` (0003 مدل‌های مرجوعی توزیع‌کننده)، `finance/0001..0003` (0003 برای بازگشایی دوره و اتصال سند اصلاحی؛ و `token_blacklist`).
 
 فازهای باقی‌مانده در بخش ۱۰ آمده است.
 
@@ -185,7 +185,7 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 - `Roastery`: `owner` چند‌به‌یک (یک حساب می‌تواند مالک چند رستری باشد، `related_name="owned_roasteries"`)، `slug` یونیک یونیکد و فقط‌خواندنی، وضعیت `pending/active/rejected/suspended`، فیلدهای `province`/`address_text`/تماس/معرفی/آواتار؛ `mobile_phone` در API اجباری است. رستری در وضعیت `active` کامل کار می‌کند.
 - `RoasteryEmployee`: `user` چند‌به‌یک (یک کاربر می‌تواند در چند رستری عضو باشد، `related_name="roastery_memberships"`؛ یکتایی فقط روی `(roastery, user)`)، نقش `admin/employee`، `is_active`. نوشتن فقط `admin`. تأیید درخواست همکاری برای کاربری که مغازه یا عضویت دیگری دارد پذیرفته می‌شود.
 - `RoasteryProduct`: وضعیت انتشار `draft/published/archived`؛ انتشار فقط وقتی رستری `active` است («تا تأیید رستری، انتشار محصول مجاز نیست.»)؛ `roast_level` (`light/medium/medium_dark/dark`)، `origin_type` (`single_origin/blend`)، `roasted_at` نباید بعد از امروز باشد؛ `product_code` خالی به NULL تبدیل می‌شود (برای مجاز بودن چند محصول بدون کد با قید یونیک `(roastery, product_code)`)؛ ایندکس `(roastery, publication_status)`.
-- `RoasteryProductVariant`: `quantity`، `unit`، `price`، `stock_quantity`، `is_active`، اتصال اختیاری `catalog_item` به کالای مرجع هم‌بعد با واحد واریانت؛ کیلو/لیتر در `save()` به گرم/میلی‌لیتر تبدیل می‌شوند و قید دیتابیس فقط `gram/milliliter` را می‌پذیرد؛ یونیک `(product, quantity, unit)`؛ قیدهای غیرمنفی قیمت و موجودی.
+- `RoasteryProductVariant`: `quantity`، `unit`، `price`، `stock_quantity`، `is_active`، اتصال اختیاری `catalog_item` به کالای مرجع هم‌بعد (گرم/کیلوگرم و میلی‌لیتر/لیتر؛ جرم↔حجم رد می‌شود) و رد کالای مرجع غیرفعال؛ پاسخ API شامل `catalog_item_name` و `catalog_item_unit` است؛ کیلو/لیتر در `save()` به گرم/میلی‌لیتر تبدیل می‌شوند و قید دیتابیس فقط `gram/milliliter` را می‌پذیرد؛ یونیک `(product, quantity, unit)`؛ قیدهای غیرمنفی قیمت و موجودی.
 - `RoasteryShippingMethod`: `courier/post`، `shipping_cost >= 0`، `is_active`.
 - `RoasteryPartnershipRequest`: `pending/approved/rejected` + قید حالت تصمیم (تأیید = رستری ساخته‌شده + بازبین + زمان؛ رد = بدون رستری + بازبین + زمان).
 - `RoasteryCart`: برای هر (رستری، خریدار) فقط یک سبد `active` (قید یونیک شرطی)؛ وضعیت `active/converted/abandoned`.
@@ -199,7 +199,7 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 ### `cafes` (۴۱ جدول)
 - `Cafe`: بدون مالک؛ مدیریت از طریق عضویت. `slug` یونیک یونیکد و فقط‌خواندنی؛ `brand_color` هگز اعتبارسنجی‌شده؛ `province`، `landline_phone` و `mobile_phone` (اجباری در API)؛ `tax_rate` اعشاری `(5,2)` با پیش‌فرض ۰ و قید `chk_cafe_tax_rate_range` (بین ۰ تا ۱۰۰)؛ `status` چهارحالته `pending/active/rejected/suspended` جای `is_active` (تصمیم پلتفرم، از API خواندنی).
 - `DigitalMenuSettings`: یک‌به‌یک با کافه؛ `theme` (`minimal/classic/modern/editorial`)، `appearance` (`light/dark/system`)، `show_images`، `show_prices`، `show_unavailable`، `is_published` (پیش‌فرض False)، `ordering_enabled`، `qr_mode` (`single/per_table`)، `require_table_number`، `qr_color_mode` (`black/brand/custom`)، `qr_custom_color`، `qr_background_mode` (`transparent/black/white/brand/custom`)، `qr_custom_background`، `complementary_color` و `active_publication` (FK به `DigitalMenuPublication` با `SET_NULL`). رنگ‌ها هگز با `RegexValidator`.
-- `DigitalMenuPublication`: نسخهٔ تغییرناپذیر منوی هر کافه؛ `version` افزایشی از ۱ با یکتایی `(cafe, version)` (`uq_digital_menu_publication_version`)، `published_at`، `published_by` (`SET_NULL`)، `note`، `snapshot` JSON (خروجی کامل `PublicCafeMenuSerializer` در لحظهٔ انتشار)، `scan_count` و `created_at`. مسیرهای عمومی منو (`/cafe/<slug>/menu/`، `/cafe/qr/<qr_token>/` و `/public/cafes/<slug>/menu/`) فقط از نسخهٔ فعال سرو می‌کنند و در نبود آن ۴۰۴ «منوی این کافه منتشر نشده است.» می‌دهند. تنظیمات، پیش‌نمایش، انتشار، لغو انتشار و آمار فقط برای نقش مدیر کافه است. `PATCH settings` با تغییر `is_published` هم به انتشار/لغو نسخه‌دار نگاشت می‌شود و ثبت سفارش عمومی فقط با وجود نسخهٔ فعال ممکن است.
+- `DigitalMenuPublication`: نسخهٔ تغییرناپذیر منوی هر کافه؛ `version` افزایشی از ۱ با یکتایی `(cafe, version)` (`uq_digital_menu_publication_version`)، `published_at`، `published_by` (`SET_NULL`)، `note`، `snapshot` JSON (خروجی کامل `PublicCafeMenuSerializer` در لحظهٔ انتشار)، `scan_count` و `created_at`. مسیرهای عمومی منو (`/cafe/<slug>/menu/`، `/cafe/qr/<qr_token>/` و `/public/cafes/<slug>/menu/`) فقط از نسخهٔ فعال سرو می‌کنند و در نبود آن ۴۰۴ «منوی این کافه منتشر نشده است.» می‌دهند؛ هر سه از throttle `cafe-qr` استفاده می‌کنند و دو مسیر غیر QR احراز هویت را نادیده می‌گیرند. مایگریشن `0023` برای کافه‌هایی که پیش از نسخه‌بندی `is_published=True` داشتند نسخهٔ ۱ می‌سازد. تنظیمات، پیش‌نمایش، انتشار، لغو انتشار و آمار فقط برای نقش مدیر کافه است. `PATCH settings` اتمیک است؛ تغییر `is_published` به انتشار/لغو نسخه‌دار نگاشت می‌شود، خطای انتشار کل تغییر را برمی‌گرداند، و ردیف ناسازگار `is_published=True` بدون نسخهٔ فعال با اولین PATCH نسخهٔ ۱ می‌گیرد. ثبت سفارش عمومی فقط با وجود نسخهٔ فعال ممکن است.
 - `CafeEmployee`: کاربر می‌تواند عضو چند کافه باشد (چند‌به‌یک)؛ نقش `manager/cashier/employee/accountant`؛ یونیک (کافه، کاربر). **نوشتن فقط `manager`**؛ قرائت برای همهٔ اعضای فعال. قاعدهٔ «حداقل یک مدیر» با `ensure_not_last_manager` (آخرین مدیر حذف/غیرمدیر نمی‌شود).
 - `CafeEmployeeInvitation`: دعوت عضویت با `membership`، `token_hash` یکتای ۶۴ کاراکتری، وضعیت `pending/accepted/revoked/expired`، `expires_at` (اعتبار ۷ روز)، `accepted_at` و `created_by`؛ یکتایی شرطی یک دعوت `pending` برای هر عضویت (`uq_pending_invitation_per_membership`).
 - `CafeEmployeeActivity`: سوابق عملیات کارمند با `membership`، `actor`، `action` (`invited/invitation_resent/invitation_accepted/role_changed/deactivated/reactivated/removed/sessions_revoked`)، `details` JSON و `created_at`؛ فهرست فقط برای مدیر.
@@ -228,8 +228,8 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 
 منوی عمومی (`public_menu` در `cafes/services.py`): فقط کافهٔ `active`؛ دسته‌های فعال با ترتیب `sort_order,id`؛ محصولات `published` و `unavailable` (دومی با `is_orderable=false` تا منو ناپدید نشود)؛ محصولات بدون دسته در `uncategorized_products`؛ دستهٔ خالی یا غیرفعال در خروجی نیست؛ فقط افزودنی‌های `active` ارائه می‌شوند. خروجی عمومی از snapshot نسخهٔ فعال ساخته می‌شود و پیش‌نمایش مدیر (`digital-menu/preview/`) منوی زندهٔ فعلی را نشان می‌دهد.
 
-### `commerce` (۹ جدول)
-- `CatalogItem`: کالای مرجع مشترک با `name`، `normalized_name` (در `save()`)، `sku`، `barcode`، `kind` (`ingredient/packaged/equipment/other`)، `category`، `base_unit` (`gram/kilogram/milliliter/liter/piece`)، `description`، `image`، `is_active`؛ یونیک `(normalized_name, base_unit)` و یونیک شرطی `barcode`. خواندن برای کاربران وارد؛ ساخت فقط staff.
+### `commerce` (۱۱ جدول)
+- `CatalogItem`: کالای مرجع مشترک با `name`، `normalized_name` (در `save()`)، `sku`، `barcode`، `kind` (`ingredient/packaged/equipment/other`)، `category`، `base_unit` (`gram/kilogram/milliliter/liter/piece`)، `description`، `image`، `is_active`؛ یونیک `(normalized_name, base_unit)` و یونیک شرطی `barcode`. خواندن برای کاربران وارد؛ ساخت/ویرایش/غیرفعال‌سازی فقط staff پلتفرم؛ `DELETE` فقط `is_active=False` می‌کند و تغییر `base_unit` کالای دارای اتصال ممنوع است؛ نام یا بارکد تکراری ۴۰۰ می‌دهد.
 - `Distributor`: شرکت پخش با `owner_user`، `name`، `slug` یونیک (در `save()` با `slugify(allow_unicode=True)`)، `city/province/address/phone`، `status` (`pending/active/suspended/rejected`).
 - `DistributorEmployee`: عضویت کاربر در شرکت پخش با نقش `owner/sales/warehouse/delivery` و `is_active`؛ یونیک `(distributor, user)`.
 - `DistributorProduct`: کالای قابل عرضهٔ شرکت با `catalog_item`، `sku`، `package_label`، `base_quantity` (پیش‌فرض ۱)، `price`، `stock_quantity`، `reserved_quantity`، `low_stock_threshold`، `minimum_order_quantity` (پیش‌فرض ۱)، `is_active`؛ قیدهای غیرمنفی و `reserved <= stock`؛ یونیک `(distributor, sku)`.
@@ -239,9 +239,9 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 - `DistributorInventoryMovement`: دفتر گردش موجودی/رزرو کالای شرکت با `movement_type` (`opening/adjustment/reservation/release/shipment/return`)، دلتای غیرصفر موجودی/رزرو، مقادیر پس از تغییر، `reference` و `created_by`.
 
 ### `finance` (۵ جدول)
-- `FiscalPeriod`: دورهٔ مالی دستی هر کافه با نام یکتا، بازهٔ `start_date/end_date` معتبر، وضعیت `open/closed`، `closed_at` و `closed_by`؛ ثبت سند جدید با تاریخ داخل دورهٔ بسته رد می‌شود؛ بستن دوره فقط قفل می‌کند و سند اختتامیه ندارد.
-- `LedgerAccount`: سرفصل حساب با `code` یکتا در کافه، `name`، `account_type` (`asset/liability/equity/revenue/expense`)، `is_system` و `is_active`؛ سرفصل‌های سیستمی با `ensure_accounts` ساخته می‌شوند؛ فهرست خواندنی است.
-- `JournalEntry`، `JournalLine`: سند دوطرفهٔ متوازن با `entry_number` یکتا در کافه، `source_type/source_id` با یکتایی شرطی برای منبع‌های غیر `manual`، `entry_date`، `status` (`posted/reversed`) و `reversal_of` یک‌به‌یک؛ هر خط فقط یک طرف بدهکار یا بستانکار مثبت دارد، مبالغ غیرمنفی و اطلاعات طرف اختیاری (`party_type`: `supplier/customer/distributor/other`، `party_id`، `party_label`). منابع سند: `invoice`، `invoice_cogs`، `refund_cogs`، `void_cogs`، `refund`، `expense`، `purchase_receipt`، `settlement`، `reversal`، `manual`.
+- `FiscalPeriod`: دورهٔ مالی دستی هر کافه با نام یکتا، بازهٔ `start_date/end_date` معتبر، وضعیت `open/closed`، `closed_at/closed_by`، `reopened_at/reopened_by/reopen_reason` (بازگشایی کنترل‌شده با دلیل الزامی)؛ ثبت سند جدید با تاریخ داخل دورهٔ بسته رد می‌شود؛ بستن دوره سند اختتامیه خودکار می‌سازد و بازگشایی آن سند اختتامیه را برمی‌گرداند؛ بازگشایی وقتی دورهٔ بستهٔ بعدی وجود دارد مجاز نیست.
+- `LedgerAccount`: سرفصل حساب با `code` یکتا در کافه، `name`، `account_type` (`asset/liability/equity/revenue/expense`)، `is_system` و `is_active`؛ سرفصل‌های سیستمی با `ensure_accounts` ساخته می‌شوند؛ سرفصل‌های سیستمی فقط‌خواندنی‌اند و سرفصل‌های غیرسیستمی از API مدیریت می‌شوند.
+- `JournalEntry`، `JournalLine`: سند دوطرفهٔ متوازن با `entry_number` یکتا در کافه، `source_type/source_id` با یکتایی شرطی برای منبع‌های غیر `manual`، `entry_date`، `status` (`posted/reversed`)، `reversal_of` یک‌به‌یک و `replaces` برای اتصال سند اصلاحی به سند اصلی؛ هر خط فقط یک طرف بدهکار یا بستانکار مثبت دارد، مبالغ غیرمنفی و اطلاعات طرف اختیاری (`party_type`: `supplier/customer/distributor/other`، `party_id`، `party_label`). منابع سند: `invoice`، `invoice_cogs`، `refund_cogs`، `void_cogs`، `refund`، `expense`، `purchase_receipt`، `settlement`، `reversal`، `manual`.
 - `FinanceSettlement`: تسویهٔ کامل/جزئی با `direction` (`payable/receivable`)، طرف حساب، `amount > 0`، `payment_method` (`cash/bank/card/other`)، `reference`، `idempotency_key` شرطی در کافه، اتصال یک‌به‌یک به `journal_entry` و `created_by`.
 - گزارش‌های خلاصهٔ مالی، تراز آزمایشی، سود و زیان، ترازنامه، دفتر کل، ماندهٔ طرف‌ها و سندها/تسویه‌ها از همین جدول‌ها خوانده می‌شوند.
 
@@ -326,7 +326,7 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 | `POST /cafe/<slug>/invoices/<id>/void/` | مدیر یا صندوق‌دار؛ ابطال بدون حذف، لغو سفارش مرتبط و بازگشت یک‌باره انبار؛ `Idempotency-Key` اختیاری |
 | `POST /cafe/<slug>/invoices/<id>/refunds/` | فقط مدیر کافه؛ مرجوعی کامل/جزئی فاکتور پرداخت‌شده با سقف تعداد هر ردیف؛ اگر فاکتور به شیفت وصل باشد آن شیفت باید باز باشد، فاکتور بدون شیفت هم قابل مرجوعی است؛ `Idempotency-Key` اختیاری |
 | `GET /cafe/<slug>/orders/` و `<id>/` | عضو (فیلتر `?status=` با اعتبارسنجی) |
-| `POST /cafe/<slug>/orders/<id>/status/` | مدیر کافه |
+| `POST /cafe/<slug>/orders/<id>/status/` (شامل served → cancelled فقط برای سفارش سرو‌شدهٔ پرداخت‌نشده با ابطال فاکتور و برگشت موجودی؛ پرداخت‌شده باید از مرجوعی فاکتور استفاده کند) | مدیر کافه |
 | `POST /cafe/<slug>/orders/<id>/accept/`، `.../reject/`، `.../payment/` | مدیر یا صندوق‌دار (پرداخت: `paid` و `payment_method` اختیاری با پیش‌فرض نقدی؛ اتصال خودکار به شیفت باز همان کاربر) |
 | `GET /cafe/<slug>/shifts/current/` | عضو (شیفت باز خود کاربر؛ در نبود شیفت ۴۰۴) |
 | `GET/POST /cafe/<slug>/shifts/` و `GET .../<id>/` | خواندن عضو، شروع شیفت: مدیر یا صندوق‌دار (فیلتر `?status=&cashierId=&from=&to=`) |
@@ -336,6 +336,7 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 | `GET/POST /cafe/<slug>/expenses/`، `GET/PATCH .../<id>/`، `POST .../<id>/void/` | خواندن عضو، نوشتن مدیر یا حسابدار (ویرایش فقط پیش از ابطال؛ ابطال بدون حذف؛ فیلتر `?from=&to=&categoryId=`) |
 | `GET /cafe/<slug>/dashboard/` | عضو (پیش‌فرض امروز؛ `?from=&to=`) |
 | `GET /cafe/<slug>/reports/sales/` و `products/` | عضو (`?from=&to=&groupBy=day|week|month` و `?sort=quantity|revenue`) |
+| خروجی CSV گزارش‌ها: افزودن `?export=csv` به همهٔ مسیرهای `reports/` | همان دسترسی گزارش (مدیر یا حسابدار) — فایل CSV با UTF-8 و BOM و `Content-Disposition: attachment`؛ مقدار `export` غیر از `csv` خطای ۴۰۰ می‌دهد |
 | `GET /cafe/<slug>/reports/payments/`، `expenses/` (`?categoryId=`)، `shifts/` (`?cashierId=`)، `inventory/` | عضو (بازهٔ پیش‌فرض ۳۰ روز؛ `[from, to)`) |
 | `GET /cafe/<slug>/reports/profitability/` | عضو — سود ناخالص با بهای تمام‌شدهٔ فروش رفته |
 | `GET /cafe/<slug>/roastery-cart/` | عضو (سبدهای فعال خرید کافه از رستری‌ها) |
@@ -343,7 +344,8 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 | `GET /cafe/<slug>/roastery-orders/` و `<id>/` | عضو |
 | `POST /cafe/<slug>/roastery-orders/` و `.../<id>/cancel/` | مدیر کافه (نشانی پیش‌فرض از پروفایل کافه با امکان بازنویسی) |
 | `GET /cafe/<slug>/supply-orders/` و `<order_id>/` | مدیر یا حسابدار — سفارش‌های تأمین رستری و توزیع‌کننده (`roastery-<id>`/`distributor-<id>`) |
-| `POST /cafe/<slug>/supply-orders/<order_id>/confirm-delivery/` و `.../cancel/` | مدیر یا حسابدار — تأیید تحویل (ساخت رسید خرید، ورود انبار و تبدیل واحد) / لغو سفارش تأمین |
+| `POST /cafe/<slug>/supply-orders/<order_id>/confirm-delivery/` و `.../cancel/` | مدیر یا حسابدار — تأیید تحویل (ساخت رسید خرید، ورود انبار و تبدیل واحد) / لغو سفارش تأمین؛ برای سفارش توزیع‌کننده بدنهٔ اختیاری `items: [{item_id, received_quantity, rejected_quantity, discrepancy_note}]` برای دریافت جزئی/مغایرت می‌پذیرد |
+| `GET/POST /cafe/<slug>/supply-orders/<order_id>/returns/` | مدیر یا حسابدار — فهرست و ثبت درخواست مرجوعی سفارش توزیع‌کنندهٔ دریافت‌شده (`items: [{order_item_id, quantity}]`، `reason`) |
 | `GET /cafe/<slug>/procurement/catalog/` | عضو فعال کافه — کالاهای کاتالوگ شرکت‌های پخش |
 | `GET/POST /cafe/<slug>/procurement/orders/` | خواندن عضو فعال، ثبت مدیر یا حسابدار — سفارش خرید از شرکت پخش (`Idempotency-Key` اختیاری) |
 | `POST /cafe/<slug>/procurement/orders/<id>/cancel/` | عضو فعال کافه — لغو سفارش در وضعیت‌های `pending/accepted/processing` |
@@ -352,9 +354,11 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 | `GET/POST /cafe/<slug>/inventory/ingredients/` و `GET/PATCH/DELETE .../<id>/` | خواندن عضو، نوشتن مدیر (`?low_stock=true` و `?active=true`؛ حذف = غیرفعال‌سازی؛ `average_cost` خواندنی) |
 | `GET/POST /cafe/<slug>/inventory/transactions/` و `GET .../<id>/` | خواندن عضو، ثبت دستی مدیر (`purchase`، `waste`، `adjustment`؛ کسر/بازگشت سفارش خودکار؛ `purchase_return` فقط با ابطال رسید خرید) |
 | `GET/POST /cafe/<slug>/suppliers/` و `GET/PATCH/DELETE .../<id>/` | خواندن عضو، نوشتن مدیر یا حسابدار (`?active=true/false` و `?q=`؛ حذف = غیرفعال‌سازی) |
-| `GET/POST /cafe/<slug>/purchase-receipts/` و `GET .../<id>/` | خواندن عضو، ثبت مدیر یا حسابدار (`?from=&to=&supplierId=&status=&q=`؛ ردیف‌ها و قیمت واحد در سرور؛ `Idempotency-Key` اختیاری) |
+| `GET/POST /cafe/<slug>/purchase-receipts/` و `GET .../<id>/` | خواندن عضو، ثبت مدیر یا حسابدار (`?from=&to=&supplierId=&status=&q=`؛ ردیف‌ها و قیمت واحد در سرور؛ `due_date` اختیاری و نمی‌تواند قبل از `purchased_at` باشد؛ `Idempotency-Key` اختیاری) |
 | `POST /cafe/<slug>/purchase-receipts/<id>/void/` | مدیر یا حسابدار؛ ابطال بدون حذف با بازگشت موجودی و بازمحاسبهٔ بهای میانگین؛ `Idempotency-Key` اختیاری |
 | `GET/POST/PATCH/DELETE /cafe/<slug>/menu/products/<pid>/recipe/` و `addons/<aid>/recipe/` | خواندن عضو، نوشتن مدیر (دستور تهیه برای محصول و افزودنی) |
+| `POST /cafe/<slug>/menu/recipes/import/` | فقط مدیر — ورود فایل XLSX (`file`) با ستون‌های «نام محصول»، «نام ماده اولیه»، «مقدار مصرف»؛ اتمیک و با گزارش خطای ردیف‌ها؛ نسخهٔ رسپی محصولات تغییرکرده افزایش می‌یابد |
+| `POST /cafe/<slug>/menu/products/bulk/` | فقط مدیر — عملیات گروهی روی `product_ids`: تغییر `status`، `category` (یا `null` برای حذف دسته) و `price_change_type` (`percent`/`amount`) با `price_change_value`؛ در صورت خطا هیچ تغییری ثبت نمی‌شود |
 | `GET /cafe/<slug>/menu/products/<pid>/cost-preview/` و `.../addons/<aid>/cost-preview/` | عضو — پیش‌نمایش بهای تمام‌شده از رسپی و میانگین بهای مواد |
 | CRUD `/cafe/<slug>/menu/categories/` | عضو (نوشتن: مدیر) |
 | CRUD `/cafe/<slug>/menu/products/` | عضو (نوشتن: مدیر) — حذف = بایگانی؛ سریالایزر `addons` و `category_name` خواندنی دارد |
@@ -373,33 +377,37 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 ### مسیر عمومی قرارداد منوی دیجیتال — `/public/`
 | متد و مسیر | دسترسی | کار |
 |---|---|---|
-| `GET /public/cafes/<slug>/menu/` | **عمومی بدون ورود** (بدون throttle) | منوی نسخهٔ فعال در شکل قراردادی `{cafe, publication: {version, published_at}, settings, categories: [{id, name, description, sortOrder}], items: [{id, name, categoryId, description, image, price, available, companions: [{id, name, price}]}]}`؛ محصول بدون دسته `categoryId: null`؛ `available` فقط برای محصول با وضعیت `published` در snapshot؛ کافهٔ غیرفعال یا بدون نسخهٔ فعال ۴۰۴ |
+| `GET /public/cafes/<slug>/menu/` | **عمومی بدون ورود** + throttle (`cafe-qr`) | منوی نسخهٔ فعال در شکل قراردادی `{cafe, publication: {version, published_at}, settings, categories: [{id, name, description, sortOrder}], items: [{id, name, categoryId, description, image, price, available, companions: [{id, name, price}], companionGroups: [{id, name, minSelect, maxSelect, companions: [{id, name, price}]}]}]}`؛ محصول بدون دسته `categoryId: null`؛ `available` فقط برای محصول با وضعیت `published` در snapshot؛ کافهٔ غیرفعال یا بدون نسخهٔ فعال ۴۰۴ |
 
 ### بازرگانی — `/commerce/`
 | متد و مسیر | دسترسی | کار |
 |---|---|---|
 | `GET/PATCH /commerce/distributor/me/` | کارمند شرکت پخش (نوشتن: مالک) | پروفایل شرکت پخش |
-| `GET /commerce/catalog/` | ورود | کالاهای مرجع فعال (فقط خواندن؛ ساخت فقط staff) |
+| `GET/POST /commerce/catalog/` و `PATCH/DELETE /commerce/catalog/<id>/` | خواندن: ورود؛ نوشتن: فقط staff پلتفرم | کالاهای مرجع؛ خواندن فقط فعال‌ها (staff همه و فیلتر `is_active`)، ساخت/ویرایش، غیرفعال‌سازی با `DELETE` |
 | CRUD `/commerce/distributor/products/` | کارمند شرکت پخش؛ نوشتن مالک یا انباردار؛ حذف مالک | کالاهای قابل عرضه (`sku`، بسته‌بندی، `base_quantity`، قیمت، موجودی، رزرو) |
 | `POST /commerce/distributor/products/<id>/adjust-stock/` | مالک یا انباردار | اصلاح موجودی با یادداشت اجباری |
 | `GET /commerce/distributor/products/<id>/price-history/` | کارمند شرکت پخش | تاریخچهٔ تغییر قیمت |
 | `GET /commerce/distributor/products/<id>/stock-movements/` | کارمند شرکت پخش | گردش موجودی/رزرو |
 | `GET /commerce/distributor/orders/` و `GET .../<id>/` | کارمند شرکت پخش | سفارش‌های خرید کافه‌ها از این شرکت |
 | `POST /commerce/distributor/orders/<id>/status/` | هر نقش شرکت پخش | تغییر وضعیت سفارش طبق ماشین وضعیت با رزرو/کسر موجودی و ثبت رویداد |
+| `GET /commerce/distributor/returns/` و `POST .../<id>/review/` | مدیر/فروش/انبار شرکت پخش — فهرست مرجوعی‌ها و تأیید یا رد (`action`: `approved`/`rejected`، `note`)؛ با تأیید، موجودی کافه کم و موجودی پخش زیاد، رسید خرید و سند حسابداری متناسب اصلاح می‌شود |
 
 ### حسابداری کافه — `/cafe/<slug>/finance/`
 | متد و مسیر | دسترسی | کار |
 |---|---|---|
 | `GET /cafe/<slug>/finance/summary/` | مدیر یا حسابدار | خلاصهٔ مالی (`?from=&to=`) |
-| `GET /cafe/<slug>/finance/accounts/` | مدیر یا حسابدار | فهرست سرفصل‌ها (سرفصل‌های سیستمی خودکار ساخته می‌شوند) |
+| `GET/POST /cafe/<slug>/finance/accounts/` و `GET/PATCH/DELETE .../<id>/` | مدیر یا حسابدار | فهرست و مدیریت سرفصل‌ها؛ سرفصل‌های سیستمی خودکار ساخته و فقط‌خواندنی‌اند؛ سرفصل جدید غیرسیستمی است؛ حذف سرفصل بدون سند واقعی و دارای سند غیرفعال‌سازی است و در گزارش‌ها می‌ماند |
 | `GET/POST /cafe/<slug>/finance/periods/` و `GET .../<id>/` | مدیر یا حسابدار | دوره‌های مالی |
-| `POST /cafe/<slug>/finance/periods/<id>/close/` | مدیر یا حسابدار | بستن دوره (قفل اسناد آن بازه؛ سند اختتامیه ندارد) |
-| `GET /cafe/<slug>/finance/reports/income-statement/` | مدیر یا حسابدار | صورت سود و زیان (`?from=&to=`) |
-| `GET /cafe/<slug>/finance/reports/balance-sheet/` | مدیر یا حسابدار | ترازنامه (`?as_of=`) |
-| `GET /cafe/<slug>/finance/reports/general-ledger/` | مدیر یا حسابدار | دفتر کل (`?account=<کد حساب>&from=&to=`) |
+| `POST /cafe/<slug>/finance/periods/<id>/close/` | مدیر یا حسابدار | بستن دوره (قفل اسناد آن بازه + سند اختتامیه خودکار در تاریخ پایان دوره؛ صفرکردن درآمد/هزینه و انتقال سود یا زیان خالص به حساب ۳۱۰۰ «سود و زیان انباشته») |
+| `POST /cafe/<slug>/finance/periods/<id>/reopen/` | مدیر یا حسابدار | بازگشایی کنترل‌شده دورهٔ بسته با `reason` الزامی؛ برگشت سند اختتامیه و ثبت بازگشایی؛ اگر دورهٔ بستهٔ بعدی وجود دارد رد می‌شود |
+| `GET /cafe/<slug>/finance/reports/income-statement/` | مدیر یا حسابدار | صورت سود و زیان (`?from=&to=`؛ سند اختتامیه در آن لحاظ نمی‌شود؛ `?export=csv|xlsx`) |
+| `GET /cafe/<slug>/finance/reports/balance-sheet/` | مدیر یا حسابدار | ترازنامه (`?as_of=`؛ `?export=csv|xlsx`) |
+| `GET /cafe/<slug>/finance/reports/general-ledger/` | مدیر یا حسابدار | دفتر کل (`?account=<کد حساب>&from=&to=`؛ `?export=csv|xlsx`) |
+| `GET /cafe/<slug>/finance/reports/aging/` | مدیر یا حسابدار | سن بدهی تأمین‌کنندگان به روش FIFO روی رسیدهای خرید (`?as_of=`؛ سررسید پیش‌فرض ۳۰ روز بعد از خرید؛ دسته‌های سررسیدنشده، ۱–۳۰، ۳۱–۶۰، ۶۱–۹۰، بیش از ۹۰ و بدون سند؛ `?export=csv|xlsx` برای خروجی) |
 | `GET /cafe/<slug>/finance/party-balances/` | مدیر یا حسابدار | ماندهٔ طرف‌ها |
-| `GET /cafe/<slug>/finance/trial-balance/` | مدیر یا حسابدار | تراز آزمایشی (`?from=&to=`) |
-| `GET /cafe/<slug>/finance/journal-entries/` و `GET .../<id>/` | مدیر یا حسابدار | اسناد (`?source=&status=`) |
+| `GET /cafe/<slug>/finance/trial-balance/` | مدیر یا حسابدار | تراز آزمایشی (`?from=&to=`؛ `?export=csv|xlsx`) |
+| `GET/POST /cafe/<slug>/finance/journal-entries/` و `GET .../<id>/` | مدیر یا حسابدار | فهرست اسناد (`?source=&status=`) و ثبت سند دستی (`memo`، `entry_date` اختیاری، `lines` با `account`/`debit`/`credit`؛ سند باید تراز و حساب‌ها فعال باشند و تاریخ در دوره بسته نباشد) |
+| `POST /cafe/<slug>/finance/journal-entries/<id>/correct/` | مدیر یا حسابدار | سند اصلاحی فقط برای سند دستیِ برگشت‌نخورده: برگشت سند اصلی با دلیل الزامی و ثبت سند دستی جایگزین (`memo`، `lines`، `entry_date` اختیاری) به‌صورت اتمیک؛ سند جدید `replaces` سند اصلی را دارد |
 | `GET/POST /cafe/<slug>/finance/settlements/` | مدیر یا حسابدار | تسویهٔ کامل/جزئی طرف‌ها با سند دوطرفه؛ `Idempotency-Key` پشتیبانی می‌شود |
 
 ### مسیرهای قدیمی — ریشه `/`
@@ -435,7 +443,7 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 - نقش حسابدار به عضویت کافه اضافه شده و ثبت/ویرایش/ابطال هزینه‌ها، مدیریت تأمین‌کنندگان/رسیدهای خرید/سفارش‌های تأمین/خرید از شرکت‌های پخش و کل حسابداری (دفتر، دوره‌ها، گزارش‌ها، تسویه) را همراه مدیر انجام می‌دهد؛ نام کاربری و نقش‌ها فعلی: مدیر، حسابدار، صندوق‌دار، کارمند. مجوزهای ریزتر و تفکیک کامل Permissionها هنوز پیاده نشده است.
 - «همراه‌غذا اجباری» فعلاً مدل نشده؛ گروه‌های همراه‌غذا با حداقل انتخاب صفر پیاده شده‌اند و فعال‌کردن اجبار فقط با تغییر داده/قاعده در آینده انجام می‌شود. نوع جداگانه برای افزودنی (مصرفی/کالای همراه) هم هنوز اضافه نشده و هر دو افزودنی فعلی‌اند.
 - دعوت کارمند با پیامک وجود ندارد؛ توکن دعوت در پاسخ API برمی‌گردد و با `POST /auth/accept-invite/` پذیرفته می‌شود؛ تاریخچهٔ عملیات کارکنان ثبت می‌شود.
-- دستور پخت، انبار، بهای میانگین موزون، رسید خرید تأمین‌کننده، نسخه‌بندی رسپی، گزارش سود ناخالص، مالیات فروش، سرفصل/دفتر حسابداری دوطرفه و دورهٔ مالی پیاده شده‌اند. اتصال رسید خرید به سفارش‌های تأمین رینا (توزیع‌کننده و رستری) و پیشنهاد بازبینی قیمت منو پیاده شده‌اند؛ هنوز سرفصل‌های غیرسیستمی قابل‌مدیریت، سند اختتامیه دوره و سن بدهی (نیازمند تاریخ سررسید) ساخته نشده‌اند. فاکتور دستی، تخفیف، ابطال، مرجوعی و `Idempotency-Key` اختیاری پیاده شده‌اند.
+- دستور پخت، انبار، بهای میانگین موزون، رسید خرید تأمین‌کننده، نسخه‌بندی رسپی، گزارش سود ناخالص، مالیات فروش، سرفصل/دفتر حسابداری دوطرفه و دورهٔ مالی پیاده شده‌اند. اتصال رسید خرید به سفارش‌های تأمین رینا (توزیع‌کننده و رستری)، دریافت جزئی/مغایرت تعداد و کیفیت روی ردیف‌های سفارش و رسید خرید (`received_quantity`، `rejected_quantity`، `discrepancy_note`، `shortfall_quantity`)، مدل‌های `DistributorReturn`/`DistributorReturnItem` با درخواست کافه و بررسی شرکت پخش، و سند حسابداری `purchase_return` پیاده شده‌اند؛ اعتبارسنجی عددی API محصول توزیع‌کننده هم اضافه شد؛ سرفصل‌های غیرسیستمی قابل‌مدیریت، سند اختتامیه خودکار دوره مالی (انتقال به حساب ۳۱۰۰ سود و زیان انباشته) و گزارش سن بدهی تأمین‌کنندگان با سررسید رسید خرید ساخته شده‌اند. فاکتور دستی، تخفیف، ابطال، مرجوعی و `Idempotency-Key` اختیاری پیاده شده‌اند.
 - **نسخه‌بندی منوی دیجیتال پیاده شده است** (مایگریشن `cafes/0022`، مدل `DigitalMenuPublication`): هر انتشار یک نسخهٔ تغییرناپذیر با snapshot کامل می‌سازد؛ مسیرهای عمومی (دو مسیر قدیمی منو/QR و مسیر قراردادی جدید `/public/cafes/<slug>/menu/`) فقط از نسخهٔ فعال سرو می‌کنند و بدون آن ۴۰۴ می‌دهند؛ لغو انتشار فقط `is_published` را برمی‌دارد (تاریخچهٔ نسخه‌ها و شمارش بازدید حفظ می‌شود؛ منو مخفی می‌شود و آمار `is_published=false` و `active_version=null` می‌دهد)؛ تنظیمات زندهٔ کافه (مثل `ordering_enabled`) بدون انتشار جدید اعمال می‌شوند؛ `scan_count` با هر بازدید موفق عمومی افزایش می‌یابد؛ `PATCH settings` با `is_published` برای سازگاری با فرانت قدیمی به انتشار/لغو نسخه‌دار نگاشت می‌شود و ثبت سفارش عمومی هم نسخهٔ فعال می‌خواهد.
 
 اگر خواستید چیزی از آن سند را پیاده کنید، اول با کارفرما تأیید بگیرید و تصمیم را در ERD/یادداشت‌ها ثبت کنید.
@@ -446,9 +454,8 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 
 ### کافه
 - ارسال پیامک واقعی دعوت کارمند و جدول مجوزهای بسیار ریزتر در دیتابیس (فعلاً ماتریس نقش ثابت و مستند است).
-- تکمیل‌های باقی‌ماندهٔ حسابداری: سرفصل‌های غیرسیستمی قابل‌مدیریت، سند اختتامیه دوره و سن بدهی (نیاز به فیلد سررسید فاکتور/رسید).
 - تطبیق کامل قرارداد پیشنهادی: پیشوند `/api/v1`، پاکت خطای یکسان، همراه‌غذای اجباری و مجوزهای ریزتر نقش‌ها.
-- منوی دیجیتال نسخه‌دار: اتصال فرانت به مسیرهای `digital-menu/publication|unpublish|stats` و مسیر قراردادی `/public/cafes/<slug>/menu/` (فرانت فعلی فقط `PATCH settings` با `is_published` را صدا می‌زند که با نگاشت سازگار کار می‌کند)؛ افزودن محدودیت نرخ (throttle) به مسیر قراردادی public که فعلاً ندارد؛ توجه به اینکه هر بازدید موفق عمومی `scan_count` نسخهٔ فعال را زیاد می‌کند.
+- منوی دیجیتال نسخه‌دار: اتصال فرانت به مسیرهای `digital-menu/publication|unpublish|stats` و مسیر قراردادی `/public/cafes/<slug>/menu/` (فرانت فعلی فقط `PATCH settings` با `is_published` را صدا می‌زند که با نگاشت سازگار کار می‌کند و می‌تواند `companionGroups` را هم از قرارداد جدید بخواند)؛ توجه به اینکه هر بازدید موفق عمومی `scan_count` نسخهٔ فعال را زیاد می‌کند.
 
 ### رستری
 - تکمیل پرداخت (زرین‌پال) و پیامک OTP وقتی اطلاعات دسترسی برسد.
