@@ -1472,6 +1472,7 @@ class PurchaseReceipt(models.Model):
     )
     receipt_number = models.CharField(max_length=32, unique=True)
     purchased_at = models.DateField(default=timezone.localdate)
+    due_date = models.DateField(null=True, blank=True)
     notes = models.TextField(blank=True)
     total_amount = models.DecimalField(
         max_digits=14, decimal_places=2, default=Decimal("0.00")
@@ -1530,6 +1531,10 @@ class PurchaseReceiptItem(models.Model):
     ingredient_name = models.CharField(max_length=150)
     unit = models.CharField(max_length=20, choices=Ingredient.Unit.choices)
     quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    rejected_quantity = models.DecimalField(
+        max_digits=14, decimal_places=3, default=Decimal("0")
+    )
+    discrepancy_note = models.CharField(max_length=240, blank=True)
     unit_cost = models.DecimalField(
         max_digits=14, decimal_places=4, default=Decimal("0.0000")
     )
@@ -1544,8 +1549,12 @@ class PurchaseReceiptItem(models.Model):
                 name="uq_purchase_receipt_ingredient",
             ),
             models.CheckConstraint(
-                condition=models.Q(quantity__gt=0),
-                name="chk_purchase_receipt_item_quantity_positive",
+                condition=models.Q(quantity__gte=0),
+                name="chk_purchase_receipt_item_quantity_nonneg",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(rejected_quantity__gte=0),
+                name="chk_purchase_receipt_item_rejected_nonneg",
             ),
             models.CheckConstraint(
                 condition=models.Q(unit_cost__gte=0),

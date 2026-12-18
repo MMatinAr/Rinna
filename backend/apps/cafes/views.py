@@ -1,7 +1,10 @@
+import csv
+import io
 import json
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
+from django.db import transaction
 from django.db.models import F, Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -80,6 +83,7 @@ from .serializers import (
     CafeProductAddonSerializer,
     CafeProductCompanionGroupSerializer,
     CafeProductSerializer,
+    BulkProductUpdateSerializer,
     CompanionGroupOptionSerializer,
     CompanionGroupSerializer,
     CafeSerializer,
@@ -148,6 +152,8 @@ from .services import (
     build_profitability_report,
     build_sales_report,
     build_shifts_report,
+    bulk_update_cafe_products,
+    import_product_recipes,
     build_table_qr_png,
     build_cafe_settings_payload,
     close_cafe_shift,
@@ -200,6 +206,38 @@ from .services import (
     void_expense,
     void_purchase_receipt,
 )
+
+
+def _csv_export_requested(request):
+    export = request.query_params.get("export")
+    if not export:
+        return False
+    if export.lower() != "csv":
+        raise ValidationError({"export": "فقط خروجی csv پشتیبانی می‌شود."})
+    return True
+
+
+def _csv_cell(value):
+    if value is None:
+        return ""
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    text = str(value)
+    if isinstance(value, str) and text[:1] in {"=", "+", "-", "@", "\t", "\r"}:
+        return f"'{text}"
+    return text
+
+
+def _csv_response(*, filename, headers, rows):
+    buffer = io.StringIO()
+    buffer.write("\ufeff")
+    writer = csv.writer(buffer)
+    writer.writerow(headers)
+    for row in rows:
+        writer.writerow([_csv_cell(value) for value in row])
+    response = HttpResponse(buffer.getvalue(), content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
 
 
 class CafeAccessMixin:
@@ -310,8 +348,12 @@ class CafeDigitalMenuSettingsViewSet(CafeAccessMixin, viewsets.ViewSet):
     def retrieve(self, request, *args, **kwargs):
         return Response(DigitalMenuSettingsSerializer(self._settings()).data)
 
+    @transaction.atomic
     def partial_update(self, request, *args, **kwargs):
         settings_obj = self._settings()
+        settings_obj = DigitalMenuSettings.objects.select_for_update().get(
+            pk=settings_obj.pk
+        )
         was_published = active_digital_menu_publication(self.membership.cafe) is not None
         serializer = DigitalMenuSettingsSerializer(
             settings_obj, data=request.data, partial=True
@@ -320,8 +362,14 @@ class CafeDigitalMenuSettingsViewSet(CafeAccessMixin, viewsets.ViewSet):
         requested_publish = serializer.validated_data.get("is_published")
         serializer.save()
         # Keep older clients that toggle is_published through the settings screen
-        # on the same versioned path as the explicit publication endpoints.
-        if requested_publish is True and not was_published:
+        # on the same versioned path as the explicit publication endpoints. Also
+        # repair a legacy row marked published without an active publication.
+        should_publish = (requested_publish is True and not was_published) or (
+            requested_publish is None
+            and settings_obj.is_published
+            and not was_published
+        )
+        if should_publish:
             publish_digital_menu(self.membership.cafe, user=request.user)
             settings_obj.refresh_from_db()
             serializer = DigitalMenuSettingsSerializer(settings_obj)
@@ -609,6 +657,19 @@ class CafeProductViewSet(CafeAccessMixin, viewsets.ModelViewSet):
         )
         return Response(data)
 
+    @action(detail=False, methods=["post"], url_path="bulk", url_name="bulk")
+    def bulk(self, request, *args, **kwargs):
+        serializer = BulkProductUpdateSerializer(
+            data=request.data, context={"cafe": self.membership.cafe}
+        )
+        serializer.is_valid(raise_exception=True)
+        data = run_service(
+            bulk_update_cafe_products,
+            cafe=self.membership.cafe,
+            payload=serializer.validated_data,
+        )
+        return Response(data)
+
     def perform_destroy(self, instance):
         archive_product(instance)
 
@@ -743,6 +804,9 @@ class PublicCafeMenuViewSet(viewsets.ModelViewSet):
     """The menu a customer sees; the manager workspace lives in the viewsets above."""
 
     permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "cafe-qr"
     serializer_class = PublicCafeMenuSerializer
     lookup_field = "slug"
     lookup_url_kwarg = "cafe_slug"
@@ -755,7 +819,9 @@ class PublicCafeMenuViewSet(viewsets.ModelViewSet):
         publication = active_digital_menu_publication(cafe)
         if publication is None:
             raise NotFound("منوی این کافه منتشر نشده است.")
-        return Response(digital_menu_public_payload(cafe, shape="old"))
+        return Response(
+            digital_menu_public_payload(cafe, shape="old", publication=publication)
+        )
 
 
 class PublicCafeTableMenuView(viewsets.ModelViewSet):
@@ -776,7 +842,9 @@ class PublicCafeTableMenuView(viewsets.ModelViewSet):
         publication = active_digital_menu_publication(table.cafe)
         if publication is None:
             raise NotFound("منوی این کافه منتشر نشده است.")
-        payload = digital_menu_public_payload(table.cafe, shape="old")
+        payload = digital_menu_public_payload(
+            table.cafe, shape="old", publication=publication
+        )
         payload["table"] = PublicTableSerializer(table).data
         return Response(payload)
 
@@ -786,6 +854,8 @@ class PublicCafeMenuContractViewSet(viewsets.ModelViewSet):
 
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "cafe-qr"
     serializer_class = PublicCafeMenuSerializer
     lookup_field = "slug"
     lookup_url_kwarg = "cafe_slug"
@@ -798,7 +868,9 @@ class PublicCafeMenuContractViewSet(viewsets.ModelViewSet):
         publication = active_digital_menu_publication(cafe)
         if publication is None:
             raise NotFound("منوی این کافه منتشر نشده است.")
-        return Response(digital_menu_public_payload(cafe, shape="new"))
+        return Response(
+            digital_menu_public_payload(cafe, shape="new", publication=publication)
+        )
 
 
 class CafeDigitalMenuPublicationViewSet(CafeAccessMixin, viewsets.ViewSet):
@@ -836,9 +908,11 @@ class CafeDigitalMenuPublicationViewSet(CafeAccessMixin, viewsets.ViewSet):
 
     @action(detail=False, methods=["get"], url_path="stats", url_name="stats")
     def stats(self, request, *args, **kwargs):
-        publications = DigitalMenuPublication.objects.filter(
-            cafe=self.membership.cafe
-        ).order_by("-version")
+        publications = list(
+            DigitalMenuPublication.objects.filter(cafe=self.membership.cafe)
+            .defer("snapshot")
+            .order_by("-version")
+        )
         active_publication = active_digital_menu_publication(self.membership.cafe)
         active_id = active_publication.pk if active_publication is not None else None
         is_published = active_publication is not None
@@ -1390,6 +1464,15 @@ class CafeReportViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             to_date=to_date,
             group_by=group_by,
         )
+        if _csv_export_requested(request):
+            return _csv_response(
+                filename=f"cafe-sales-{data['from']}-{data['to']}.csv",
+                headers=["دوره", "تعداد فاکتور", "فروش"],
+                rows=[
+                    [bucket["period"], bucket["invoice_count"], bucket["revenue"]]
+                    for bucket in data["buckets"]
+                ],
+            )
         return Response(data)
 
     @action(detail=False, methods=["get"], url_path="products", url_name="products")
@@ -1403,6 +1486,20 @@ class CafeReportViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             to_date=to_date,
             sort_by=sort_by,
         )
+        if _csv_export_requested(request):
+            return _csv_response(
+                filename=f"cafe-products-{data['from']}-{data['to']}.csv",
+                headers=["شناسه محصول", "نام محصول", "تعداد فروش", "درآمد"],
+                rows=[
+                    [
+                        item["cafe_product_id"],
+                        item["product_title"],
+                        item["quantity"],
+                        item["revenue"],
+                    ]
+                    for item in data["products"]
+                ],
+            )
         return Response(data)
 
     @action(detail=False, methods=["get"], url_path="profitability", url_name="profitability")
@@ -1416,18 +1513,87 @@ class CafeReportViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             to_date=to_date,
             sort_by=sort_by,
         )
+        if _csv_export_requested(request):
+            return _csv_response(
+                filename=f"cafe-profitability-{data['from']}-{data['to']}.csv",
+                headers=[
+                    "شناسه محصول",
+                    "نام محصول",
+                    "تعداد",
+                    "درآمد",
+                    "هزینه",
+                    "سود ناخالص",
+                    "درصد حاشیه سود",
+                ],
+                rows=[
+                    [
+                        item["cafe_product_id"],
+                        item["product_title"],
+                        item["quantity"],
+                        item["revenue"],
+                        item["cost"],
+                        item["gross_profit"],
+                        item["gross_margin_percent"],
+                    ]
+                    for item in data["products"]
+                ],
+            )
         return Response(data)
 
     @action(detail=False, methods=["get"], url_path="inventory", url_name="inventory")
     def inventory(self, request, *args, **kwargs):
         from_date, to_date = self._range()
         data = build_inventory_report(self.membership.cafe, from_date, to_date)
+        if _csv_export_requested(request):
+            return _csv_response(
+                filename=f"cafe-inventory-{data['from']}-{data['to']}.csv",
+                headers=[
+                    "شناسه ماده اولیه",
+                    "نام",
+                    "واحد",
+                    "موجودی فعلی",
+                    "حد هشدار",
+                    "میانگین هزینه",
+                    "ورودی",
+                    "خروجی",
+                    "تغییر خالص",
+                    "کمبود موجودی",
+                    "فعال",
+                ],
+                rows=[
+                    [
+                        item["ingredient_id"],
+                        item["name"],
+                        item["unit"],
+                        item["current_stock"],
+                        item["low_stock_threshold"],
+                        item["average_cost"],
+                        item["total_in"],
+                        item["total_out"],
+                        item["net_change"],
+                        item["is_low_stock"],
+                        item["is_active"],
+                    ]
+                    for item in data["items"]
+                ],
+            )
         return Response(data)
 
     @action(detail=False, methods=["get"], url_path="payments", url_name="payments")
     def payments(self, request, *args, **kwargs):
         from_date, to_date = self._range()
         data = build_payment_report(self.membership.cafe, from_date, to_date)
+        if _csv_export_requested(request):
+            rows = [
+                [method, entry["count"], entry["total"]]
+                for method, entry in data["payment_breakdown"].items()
+            ]
+            rows.append(["جمع", data["invoice_count"], data["total"]])
+            return _csv_response(
+                filename=f"cafe-payments-{data['from']}-{data['to']}.csv",
+                headers=["روش پرداخت", "تعداد فاکتور", "مبلغ"],
+                rows=rows,
+            )
         return Response(data)
 
     @action(detail=False, methods=["get"], url_path="expenses", url_name="expenses")
@@ -1446,6 +1612,15 @@ class CafeReportViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             to_date=to_date,
             category_id=category_id,
         )
+        if _csv_export_requested(request):
+            return _csv_response(
+                filename=f"cafe-expenses-{data['from']}-{data['to']}.csv",
+                headers=["دسته هزینه", "مبلغ", "تعداد"],
+                rows=[
+                    [item["category_name"], item["total"], item["count"]]
+                    for item in data["categories"]
+                ],
+            )
         return Response(data)
 
     @action(detail=False, methods=["get"], url_path="shifts", url_name="shifts")
@@ -1464,7 +1639,59 @@ class CafeReportViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             to_date=to_date,
             cashier_id=cashier_id,
         )
+        if _csv_export_requested(request):
+            return _csv_response(
+                filename=f"cafe-shifts-{data['from']}-{data['to']}.csv",
+                headers=[
+                    "شناسه شیفت",
+                    "صندوق‌دار",
+                    "وضعیت",
+                    "برچسب صندوق",
+                    "نقد ابتدای شیفت",
+                    "شروع",
+                    "پایان",
+                    "نقد مورد انتظار",
+                    "نقد شمارش‌شده",
+                    "مغایرت نقد",
+                    "فروش کل",
+                    "تعداد فاکتور",
+                ],
+                rows=[
+                    [
+                        item["id"],
+                        item["cashier_name"],
+                        item["status"],
+                        item["register_label"],
+                        item["opening_cash"],
+                        item["started_at"],
+                        item["closed_at"],
+                        item["expected_cash"],
+                        item["counted_cash"],
+                        item["cash_variance"],
+                        item["total_sales"],
+                        item["invoice_count"],
+                    ]
+                    for item in data["shifts"]
+                ],
+            )
         return Response(data)
+
+
+class RecipeImportView(CafeAccessMixin, APIView):
+    """Import recipe lines for cafe products from an XLSX file."""
+
+    action = "import"
+
+    def post(self, request, *args, **kwargs):
+        upload = request.FILES.get("file")
+        if upload is None:
+            raise ValidationError({"file": "فایل اکسل را انتخاب کنید."})
+        data = run_service(
+            import_product_recipes,
+            cafe=self.membership.cafe,
+            excel_file=upload,
+        )
+        return Response(data, status=status.HTTP_200_OK)
 
 
 class CafeOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
@@ -1473,7 +1700,7 @@ class CafeOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     serializer_class = CafeOrderSerializer
     action_write_roles = {
         action: frozenset({CafeEmployee.Role.MANAGER, CafeEmployee.Role.CASHIER})
-        for action in ("accept", "reject", "payment")
+        for action in ("accept", "reject", "payment", "change_status")
     }
 
     def get_queryset(self):
@@ -1802,6 +2029,7 @@ class PurchaseReceiptViewSet(CafeAccessMixin, viewsets.ModelViewSet):
                 cafe=self.membership.cafe,
                 supplier_id=data.get("supplier_id"),
                 purchased_at=data.get("purchased_at"),
+                due_date=data.get("due_date"),
                 notes=data.get("notes", ""),
                 lines=data["lines"],
                 user=request.user,
@@ -2001,10 +2229,19 @@ class CafeSupplyOrderViewSet(CafeAccessMixin, viewsets.ViewSet):
                 user=request.user,
             )
         else:
+            from apps.commerce.serializers import DistributorOrderReceiptSerializer
             from apps.commerce.services import receive_distributor_order
 
+            receipt_items = None
+            if isinstance(request.data, dict) and "items" in request.data:
+                serializer = DistributorOrderReceiptSerializer(data=request.data)
+                serializer.is_valid(raise_exception=True)
+                receipt_items = serializer.validated_data["items"]
             updated = run_service(
-                receive_distributor_order, order=order, user=request.user
+                receive_distributor_order,
+                order=order,
+                user=request.user,
+                items=receipt_items,
             )
         return Response(serialize_supply_order(source, updated))
 
@@ -2032,6 +2269,60 @@ class CafeSupplyOrderViewSet(CafeAccessMixin, viewsets.ViewSet):
                 user=request.user,
             )
         return Response(serialize_supply_order(source, updated))
+
+
+class CafeDistributorReturnViewSet(CafeAccessMixin, viewsets.ViewSet):
+    """Cafe return requests for one received distributor order."""
+
+    read_roles = frozenset(
+        {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
+    )
+    write_roles = read_roles
+
+    def _order(self, order_id):
+        from apps.commerce.models import DistributorOrder
+
+        source, separator, raw_id = str(order_id).partition("-")
+        if source != "distributor" or not separator or not raw_id.isdigit():
+            raise NotFound("سفارش توزیع‌کننده یافت نشد.")
+        return get_object_or_404(
+            DistributorOrder, pk=int(raw_id), cafe=self.membership.cafe
+        )
+
+    def list(self, request, order_id, *args, **kwargs):
+        from apps.commerce.models import DistributorReturn
+        from apps.commerce.serializers import DistributorReturnSerializer
+
+        order = self._order(order_id)
+        returns = (
+            DistributorReturn.objects.filter(order=order, cafe=self.membership.cafe)
+            .select_related("order", "cafe", "distributor", "requested_by", "reviewed_by")
+            .prefetch_related("items__order_item")
+            .order_by("-created_at", "-id")
+        )
+        return Response(DistributorReturnSerializer(returns, many=True).data)
+
+    def create(self, request, order_id, *args, **kwargs):
+        from apps.commerce.serializers import (
+            DistributorReturnCreateSerializer,
+            DistributorReturnSerializer,
+        )
+        from apps.commerce.services import create_distributor_return
+
+        order = self._order(order_id)
+        serializer = DistributorReturnCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return_request = run_service(
+            create_distributor_return,
+            order=order,
+            user=request.user,
+            items=serializer.validated_data["items"],
+            reason=serializer.validated_data.get("reason", ""),
+        )
+        return Response(
+            DistributorReturnSerializer(return_request).data,
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class MenuPriceProposalViewSet(CafeAccessMixin, viewsets.ReadOnlyModelViewSet):

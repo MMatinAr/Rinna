@@ -601,6 +601,54 @@ class CafeProductSerializer(serializers.ModelSerializer):
         return super().update(instance, validated_data)
 
 
+class BulkProductUpdateSerializer(serializers.Serializer):
+    product_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        allow_empty=False,
+        max_length=500,
+        error_messages={"max_length": "حداکثر ۵۰۰ محصول در هر درخواست مجاز است."},
+    )
+    status = serializers.ChoiceField(
+        choices=CafeProduct.Status.choices, required=False
+    )
+    category = serializers.IntegerField(
+        min_value=1, allow_null=True, required=False
+    )
+    price_change_type = serializers.ChoiceField(
+        choices=["percent", "amount"], required=False
+    )
+    price_change_value = serializers.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        required=False,
+        allow_null=True,
+    )
+
+    def validate_product_ids(self, value):
+        return list(dict.fromkeys(value))
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if (
+            "status" not in attrs
+            and "category" not in attrs
+            and "price_change_type" not in attrs
+        ):
+            raise serializers.ValidationError(
+                "حداقل یکی از موارد وضعیت، دسته‌بندی یا تغییر قیمت را انتخاب کنید."
+            )
+        price_type = attrs.get("price_change_type")
+        if price_type is not None and attrs.get("price_change_value") is None:
+            raise serializers.ValidationError(
+                {"price_change_value": "مقدار تغییر قیمت را وارد کنید."}
+            )
+        if price_type is None and attrs.get("price_change_value") is not None:
+            raise serializers.ValidationError(
+                {"price_change_type": "نوع تغییر قیمت (percent یا amount) را انتخاب کنید."}
+            )
+        return attrs
+
+
 class AddonSerializer(serializers.ModelSerializer):
     price = serializers.DecimalField(
         max_digits=14,
@@ -1581,6 +1629,8 @@ class PurchaseReceiptItemSerializer(serializers.ModelSerializer):
             "ingredient_name",
             "unit",
             "quantity",
+            "rejected_quantity",
+            "discrepancy_note",
             "unit_cost",
             "line_total",
             "created_at",
@@ -1605,6 +1655,7 @@ class PurchaseReceiptSerializer(serializers.ModelSerializer):
             "supplier",
             "supplier_name",
             "purchased_at",
+            "due_date",
             "notes",
             "total_amount",
             "items",
@@ -1629,6 +1680,12 @@ class PurchaseReceiptSerializer(serializers.ModelSerializer):
 class PurchaseReceiptLineSerializer(serializers.Serializer):
     ingredient = serializers.IntegerField(min_value=1)
     quantity = serializers.DecimalField(max_digits=14, decimal_places=3)
+    rejected_quantity = serializers.DecimalField(
+        max_digits=14, decimal_places=3, min_value=0, required=False, default=0
+    )
+    discrepancy_note = serializers.CharField(
+        max_length=240, required=False, allow_blank=True, default=""
+    )
     line_total = serializers.DecimalField(max_digits=14, decimal_places=2)
 
     def validate_ingredient(self, value):
@@ -1656,6 +1713,7 @@ class PurchaseReceiptCreateSerializer(serializers.Serializer):
         min_value=1, required=False, allow_null=True
     )
     purchased_at = serializers.DateField(required=False)
+    due_date = serializers.DateField(required=False, allow_null=True)
     notes = serializers.CharField(required=False, allow_blank=True, default="")
     lines = PurchaseReceiptLineSerializer(many=True)
 
@@ -1816,7 +1874,16 @@ def serialize_supply_order(source, order):
         "purchase_receipt_id": order.purchase_receipt_id,
         "purchase_receipt_number": receipt.receipt_number if receipt else None,
         "received_at": order.received_at,
+        "has_discrepancy": any(
+            item.received_quantity is not None
+            and (
+                item.rejected_quantity > 0
+                or item.quantity - item.received_quantity - item.rejected_quantity > 0
+            )
+            for item in items
+        ),
         "can_confirm_delivery": order.status == "delivered"
+        and order.received_at is None
         and not order.purchase_receipt_id,
         "can_cancel": order.status in {"pending", "accepted", "processing"}
         and not order.purchase_receipt_id,
@@ -1826,6 +1893,14 @@ def serialize_supply_order(source, order):
                 "name": item.product_name,
                 "package_label": item.package_label,
                 "quantity": item.quantity,
+                "received_quantity": item.received_quantity,
+                "rejected_quantity": item.rejected_quantity,
+                "shortfall_quantity": (
+                    None
+                    if item.received_quantity is None
+                    else item.quantity - item.received_quantity - item.rejected_quantity
+                ),
+                "discrepancy_note": item.discrepancy_note,
                 "unit_price": item.unit_price,
                 "line_total": item.line_total,
             }

@@ -102,7 +102,7 @@ erDiagram
 | scan_count | شمارندهٔ بازدید/اسکن موفق مسیرهای عمومی همان نسخه |
 | created_at | زمان ساخت رکورد |
 
-نسخه‌ها هیچ‌گاه ویرایش یا حذف نمی‌شوند؛ با حذف کافه هر دو جدول CASCADE می‌شوند. «منتشرشده» یعنی `DigitalMenuSettings.is_published=True` و `active_publication` موجود باشد. انتشار اتمیک است (قفل ردیف تنظیمات) و نسخهٔ `last + 1` را می‌سازد. لغو انتشار فقط `is_published=False` می‌کند و تاریخچه می‌ماند. انتشار دوباره نسخهٔ بعدی را می‌سازد. ویرایش زندهٔ منو تا انتشار بعدی روی نمای عمومی دیده نمی‌شود، اما تنظیمات نمایش (قالب، رنگ، روشن/تاریک و…) از رکورد زندهٔ `DigitalMenuSettings` خوانده می‌شوند.
+نسخه‌ها هیچ‌گاه ویرایش یا حذف نمی‌شوند؛ با حذف کافه هر دو جدول CASCADE می‌شوند. «منتشرشده» یعنی `DigitalMenuSettings.is_published=True` و `active_publication` موجود باشد. انتشار اتمیک است (قفل ردیف تنظیمات) و نسخهٔ `last + 1` را می‌سازد. لغو انتشار فقط `is_published=False` می‌کند و تاریخچه می‌ماند. انتشار دوباره نسخهٔ بعدی را می‌سازد. ویرایش زندهٔ منو تا انتشار بعدی روی نمای عمومی دیده نمی‌شود، اما تنظیمات نمایش (قالب، رنگ، روشن/تاریک و…) از رکورد زندهٔ `DigitalMenuSettings` خوانده می‌شوند. مایگریشن داده‌ای `0023` برای کافه‌هایی که پیش از نسخه‌بندی `is_published=True` داشتند نسخهٔ ۱ می‌سازد؛ کافه‌های بدون تنظیمات یا با `is_published=False` دست‌نخورده می‌مانند. `PATCH settings` اتمیک است و خطای انتشار همهٔ تغییرات را برمی‌گرداند.
 
 ### مدل‌های موجود
 
@@ -233,13 +233,13 @@ QR میز به آدرس فرانت‌اند /menu/{slug}?tableToken={uuid} اش�
 - `publication`: `{version, published_at}` نسخهٔ فعال.
 - `settings`: تنظیمات نمایش زنده (`theme`, `appearance`, `show_images`, `show_prices`, `show_unavailable`, `ordering_enabled`, `qr_mode`, `require_table_number`, `complementary_color`).
 - `categories`: فهرست `{id, name, description, sortOrder}` دسته‌های دارای محصول در snapshot.
-- `items`: فهرست `{id, name, categoryId, description, image, price, available, companions}`؛ محصولات بدون دسته `categoryId=null`؛ `price` رشتهٔ اعشاری؛ `available` فقط برای محصول `published` در snapshot برابر true؛ `companions` از افزودنی‌های فعال همان محصول در snapshot با `{id, name, price}`.
+- `items`: فهرست `{id, name, categoryId, description, image, price, available, companions, companionGroups}`؛ محصولات بدون دسته `categoryId=null`؛ `price` رشتهٔ اعشاری؛ `available` فقط برای محصول `published` در snapshot برابر true؛ `companions` از افزودنی‌های فعال همان محصول در snapshot با `{id, name, price}`؛ `companionGroups` فهرست گروه‌های همراه‌غذای همان محصول با `{id, name, minSelect, maxSelect, companions: [{id, name, price}]}` (در صورت نبود گروه، آرایهٔ خالی).
 
 در نبود نسخهٔ فعال (هرگز منتشر نشده یا لغو شده) پاسخ ۴۰۴ با پیام «منوی این کافه منتشر نشده است.» است. مسیرهای عمومی قبلی (`/cafe/{slug}/menu/` و `/cafe/qr/{qr_token}/`) همان snapshot را به شکل قبلی برمی‌گردانند و `publication` (و در QR، `table`) به آن‌ها اضافه می‌شود.
 
 ## ۶. قواعد امنیت و دسترسی
 
-- مسیرهای عمومی منو، منوی QR و ثبت سفارش بدون احراز هویت هستند؛ منوی مهمان QR از throttle با سطل جدا برای خواندن و نوشتن استفاده می‌کند. مسیر عمومی جدید `/public/cafes/{slug}/menu/` هم بدون احراز هویت است.
+- مسیرهای عمومی منو، منوی QR و ثبت سفارش بدون احراز هویت هستند؛ هر سه مسیر عمومی منو (`/cafe/{slug}/menu/`، `/cafe/qr/{qr_token}/` و `/public/cafes/{slug}/menu/`) از throttle `cafe-qr` استفاده می‌کنند و منوی مهمان QR و ثبت سفارش از سطل نوشتن `cafe-qr-write` هم بهره می‌برند. مسیرهای منوی غیر QR هدر احراز هویت را نادیده می‌گیرند.
 - تنظیمات، پیش‌نمایش، انتشار، لغو انتشار، آمار اسکن، صف سفارش و تصمیم‌گیری فقط برای عضو همان کافه قابل دسترسی‌اند؛ تنظیمات/پیش‌نمایش/انتشار/لغو/آمار فقط برای مدیر کافه است و صندوق‌دار و حسابدار و کارمند عادی به آن‌ها دسترسی ندارند (۴۰۳).
 - مدیر کافه تنظیمات و مدیریت کامل سفارش را انجام می‌دهد؛ صندوق‌دار فقط می‌تواند سفارش را تأیید/رد و پرداخت را ثبت کند.
 - کارمند عادی حق تأیید یا پرداخت سفارش را ندارد.

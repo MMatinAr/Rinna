@@ -2,7 +2,7 @@ import threading
 import time
 from datetime import timedelta
 from decimal import Decimal
-from io import StringIO
+from io import BytesIO, StringIO
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -2196,6 +2196,133 @@ class CartOrderTests(CafeApiTestCase):
         self.assertEqual(second.data["status"], "served")
         self.assertEqual(skipped.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def _advance_to_served(self, order):
+        self.authenticate(self.manager)
+        self.client.post(self.url("cafe-order-accept", pk=order.pk))
+        self.client.post(
+            self.url("cafe-order-status", pk=order.pk),
+            {"status": "preparing"},
+            format="json",
+        )
+        response = self.client.post(
+            self.url("cafe-order-status", pk=order.pk),
+            {"status": "served"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return order
+
+    def test_unpaid_served_order_can_be_cancelled_and_restores_inventory(self):
+        ingredient = Ingredient.objects.create(
+            cafe=self.cafe,
+            name="دانه قهوه",
+            unit="gram",
+            current_stock=Decimal("100"),
+            low_stock_threshold=Decimal("1"),
+        )
+        ProductRecipeItem.objects.create(
+            cafe_product=self.espresso,
+            ingredient=ingredient,
+            quantity=Decimal("10"),
+        )
+        order = self._place_order()
+        self._advance_to_served(order)
+        ingredient.refresh_from_db()
+        self.assertEqual(ingredient.current_stock, Decimal("90.000"))
+
+        cancelled = self.client.post(
+            self.url("cafe-order-status", pk=order.pk),
+            {"status": "cancelled"},
+            format="json",
+        )
+
+        self.assertEqual(cancelled.status_code, status.HTTP_200_OK)
+        self.assertEqual(cancelled.data["status"], "cancelled")
+        self.assertEqual(cancelled.data["payment_status"], "unpaid")
+        order.refresh_from_db()
+        self.assertEqual(order.status, CafeOrder.Status.CANCELLED)
+        self.assertIsNotNone(order.inventory_returned_at)
+        invoice = CafeInvoice.objects.get(order=order)
+        self.assertEqual(invoice.status, CafeInvoice.Status.CANCELLED)
+        ingredient.refresh_from_db()
+        self.assertEqual(ingredient.current_stock, Decimal("100.000"))
+
+    def test_paid_served_order_cannot_be_cancelled(self):
+        order = self._place_order()
+        self._advance_to_served(order)
+        paid = self.client.post(
+            self.url("cafe-order-payment", pk=order.pk),
+            {"paid": True},
+            format="json",
+        )
+        self.assertEqual(paid.status_code, status.HTTP_200_OK)
+
+        blocked = self.client.post(
+            self.url("cafe-order-status", pk=order.pk),
+            {"status": "cancelled"},
+            format="json",
+        )
+
+        self.assertEqual(blocked.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("مرجوعی", str(blocked.data))
+        order.refresh_from_db()
+        self.assertEqual(order.status, CafeOrder.Status.SERVED)
+        self.assertEqual(order.payment_status, CafeOrder.PaymentStatus.PAID)
+
+    def test_cashier_can_cancel_unpaid_served_order(self):
+        cashier = User.objects.create_user(
+            username="served_cashier", password="Cashier-pass-2026"
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe, user=cashier, role=CafeEmployee.Role.CASHIER
+        )
+        order = self._place_order()
+        self._advance_to_served(order)
+        self.authenticate(cashier)
+
+        cancelled = self.client.post(
+            self.url("cafe-order-status", pk=order.pk),
+            {"status": "cancelled"},
+            format="json",
+        )
+
+        self.assertEqual(cancelled.status_code, status.HTTP_200_OK)
+        self.assertEqual(cancelled.data["status"], "cancelled")
+
+    def test_direct_invoice_void_respects_served_payment_rule(self):
+        order = self._place_order()
+        self._advance_to_served(order)
+        invoice = CafeInvoice.objects.get(order=order)
+        voided = self.client.post(
+            self.url("cafe-invoice-void", pk=invoice.pk),
+            {"reason": "لغو مستقیم"},
+            format="json",
+        )
+        self.assertEqual(voided.status_code, status.HTTP_200_OK)
+        self.assertEqual(voided.data["status"], "cancelled")
+        order.refresh_from_db()
+        self.assertEqual(order.status, CafeOrder.Status.CANCELLED)
+
+        paid_order = self._place_order()
+        self._advance_to_served(paid_order)
+        paid_invoice = CafeInvoice.objects.get(order=paid_order)
+        paid = self.client.post(
+            self.url("cafe-order-payment", pk=paid_order.pk),
+            {"paid": True},
+            format="json",
+        )
+        self.assertEqual(paid.status_code, status.HTTP_200_OK)
+        blocked = self.client.post(
+            self.url("cafe-invoice-void", pk=paid_invoice.pk),
+            {"reason": "تلاش برای ابطال"},
+            format="json",
+        )
+        self.assertEqual(blocked.status_code, status.HTTP_400_BAD_REQUEST)
+        paid_invoice.refresh_from_db()
+        self.assertEqual(paid_invoice.status, CafeInvoice.Status.PAID)
+        paid_order.refresh_from_db()
+        self.assertEqual(paid_order.status, CafeOrder.Status.SERVED)
+
     def test_employee_cannot_change_the_order(self):
         order = self._place_order()
         self.authenticate(self.staff)
@@ -3947,6 +4074,192 @@ class IdempotencyConcurrencyTests(TransactionTestCase):
         self.assertEqual([result[0] for result in results], [{"ok": True}, {"ok": True}])
 
 
+class ShiftPaymentConcurrencyTests(TransactionTestCase):
+    def setUp(self):
+        self.cafe = Cafe.objects.create(
+            name="کافه هم‌زمان شیفت", slug="shift-race-cafe"
+        )
+        self.cashier = User.objects.create_user(
+            username="shift_race_cashier", password="Race-pass-2026"
+        )
+        self.membership = CafeEmployee.objects.create(
+            cafe=self.cafe, user=self.cashier, role=CafeEmployee.Role.CASHIER
+        )
+        self.product = CafeProduct.objects.create(
+            cafe=self.cafe,
+            name="اسپرسو مسابقه",
+            price=Decimal("50000.00"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+
+    def tearDown(self):
+        connections.close_all()
+        super().tearDown()
+
+    def _create_shift(self):
+        return CafeShift.objects.create(
+            cafe=self.cafe,
+            cashier=self.cashier,
+            opening_cash=Decimal("100000.00"),
+        )
+
+    def _create_invoice(self, index):
+        invoice = CafeInvoice.objects.create(
+            cafe=self.cafe,
+            invoice_number=f"RACE-{index}-{uuid4().hex[:8]}",
+            subtotal=Decimal("50000.00"),
+            total_price=Decimal("50000.00"),
+            created_by=self.cashier,
+        )
+        CafeInvoiceItem.objects.create(
+            invoice=invoice,
+            cafe_product=self.product,
+            product_title=self.product.name,
+            unit_price=Decimal("50000.00"),
+            quantity=1,
+            total_price=Decimal("50000.00"),
+        )
+        return invoice
+
+    def test_concurrent_shift_close_and_invoice_payment_stay_consistent(self):
+        from .services import (
+            checkout_cafe_invoice,
+            close_cafe_shift,
+            shift_payment_summary,
+        )
+
+        for index in range(4):
+            shift = self._create_shift()
+            invoice = self._create_invoice(index)
+            barrier = threading.Barrier(2)
+            errors = []
+
+            def close_worker():
+                try:
+                    barrier.wait(timeout=5)
+                    close_cafe_shift(
+                        shift=shift,
+                        user=self.cashier,
+                        membership=self.membership,
+                        counted_cash=Decimal("150000.00"),
+                    )
+                except Exception as exc:  # pragma: no cover - asserted below
+                    errors.append(("close", exc))
+                finally:
+                    connections.close_all()
+
+            def pay_worker():
+                try:
+                    barrier.wait(timeout=5)
+                    checkout_cafe_invoice(
+                        invoice=invoice,
+                        user=self.cashier,
+                        payment_method="cash",
+                    )
+                except Exception as exc:  # pragma: no cover - asserted below
+                    errors.append(("pay", exc))
+                finally:
+                    connections.close_all()
+
+            threads = [
+                threading.Thread(target=close_worker),
+                threading.Thread(target=pay_worker),
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=20)
+
+            self.assertEqual(errors, [])
+            shift.refresh_from_db()
+            invoice.refresh_from_db()
+            self.assertEqual(shift.status, CafeShift.Status.CLOSED)
+            self.assertEqual(invoice.status, CafeInvoice.Status.PAID)
+            self.assertIn(invoice.shift_id, (shift.pk, None))
+            summary = shift_payment_summary(shift)
+            expected_sales = (
+                invoice.total_price
+                if invoice.shift_id == shift.pk
+                else Decimal("0.00")
+            )
+            self.assertEqual(
+                Decimal(str(summary["total_sales"])), expected_sales
+            )
+            self.assertEqual(
+                Decimal(str(shift.expected_cash)),
+                Decimal("100000.00") + expected_sales,
+            )
+
+    def test_two_concurrent_shift_closes_only_one_succeeds(self):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from .services import close_cafe_shift
+
+        shift = self._create_shift()
+        barrier = threading.Barrier(2)
+        outcomes = []
+
+        def worker():
+            try:
+                barrier.wait(timeout=5)
+                close_cafe_shift(
+                    shift=shift,
+                    user=self.cashier,
+                    membership=self.membership,
+                    counted_cash=Decimal("100000.00"),
+                )
+                outcomes.append("ok")
+            except DjangoValidationError:
+                outcomes.append("rejected")
+            except Exception as exc:  # pragma: no cover - asserted below
+                outcomes.append(exc)
+            finally:
+                connections.close_all()
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+
+        self.assertEqual(sorted(outcomes), ["ok", "rejected"])
+        shift.refresh_from_db()
+        self.assertEqual(shift.status, CafeShift.Status.CLOSED)
+
+    def test_two_concurrent_payments_only_one_succeeds(self):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from .services import checkout_cafe_invoice
+
+        shift = self._create_shift()
+        invoice = self._create_invoice(99)
+        barrier = threading.Barrier(2)
+        outcomes = []
+
+        def worker():
+            try:
+                barrier.wait(timeout=5)
+                checkout_cafe_invoice(
+                    invoice=invoice, user=self.cashier, payment_method="cash"
+                )
+                outcomes.append("ok")
+            except DjangoValidationError:
+                outcomes.append("rejected")
+            except Exception as exc:  # pragma: no cover - asserted below
+                outcomes.append(exc)
+            finally:
+                connections.close_all()
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+
+        self.assertEqual(sorted(outcomes), ["ok", "rejected"])
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.status, CafeInvoice.Status.PAID)
+        self.assertEqual(invoice.shift_id, shift.pk)
+
+
 class InvoicePosFinanceTests(CafeApiTestCase):
     def setUp(self):
         super().setUp()
@@ -5456,6 +5769,46 @@ class PurchaseReceiptTests(CafeApiTestCase):
         self.assertEqual(Decimal(str(row["average_cost"])), Decimal("0.0000"))
 
 
+    def test_purchase_receipt_due_date_is_optional_and_validated(self):
+        self.authenticate(self.accountant)
+        today = timezone.localdate()
+        due_date = today + timedelta(days=30)
+        created = self.client.post(
+            self.url("cafe-purchase-receipt-list"),
+            {
+                "purchased_at": today.isoformat(),
+                "due_date": due_date.isoformat(),
+                "lines": [
+                    {
+                        "ingredient": self.coffee.pk,
+                        "quantity": "100.000",
+                        "line_total": "100000.00",
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(created.data["due_date"], due_date.isoformat())
+        invalid = self.client.post(
+            self.url("cafe-purchase-receipt-list"),
+            {
+                "purchased_at": today.isoformat(),
+                "due_date": (today - timedelta(days=1)).isoformat(),
+                "lines": [
+                    {
+                        "ingredient": self.milk.pk,
+                        "quantity": "10.000",
+                        "line_total": "10000.00",
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("due_date", invalid.data)
+
+
 class CompanionGroupTests(CafeApiTestCase):
     def setUp(self):
         super().setUp()
@@ -6923,6 +7276,41 @@ class DigitalMenuPublicationTests(CafeApiTestCase):
         self.assertFalse(items["لاته"]["available"])
         self.assertIsNone(items["چای"]["categoryId"])
 
+    def test_public_contract_menu_includes_companion_groups(self):
+        group = CompanionGroup.objects.create(
+            cafe=self.cafe, name="شیرهای همراه", min_select=1, max_select=1
+        )
+        CompanionGroupOption.objects.create(group=group, addon=self.milk)
+        CafeProductCompanionGroup.objects.create(
+            cafe_product=self.espresso, group=group
+        )
+        self.publish()
+        self.client.force_authenticate(user=None)
+
+        response = self.client.get(self.contract_url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        items = {item["name"]: item for item in response.data["items"]}
+        self.assertEqual(
+            items["اسپرسو"]["companionGroups"],
+            [
+                {
+                    "id": group.id,
+                    "name": "شیرهای همراه",
+                    "minSelect": 1,
+                    "maxSelect": 1,
+                    "companions": [
+                        {
+                            "id": self.milk.id,
+                            "name": "شیر",
+                            "price": "15000.00",
+                        }
+                    ],
+                }
+            ],
+        )
+        self.assertEqual(items["چای"]["companionGroups"], [])
+
     def test_live_settings_apply_without_a_new_publication(self):
         self.publish()
         self.authenticate(self.manager)
@@ -7116,6 +7504,87 @@ class DigitalMenuPublicationTests(CafeApiTestCase):
             status.HTTP_401_UNAUTHORIZED,
         )
 
+    def test_public_menu_routes_are_throttled_and_ignore_auth_headers(self):
+        self.publish()
+        self.client.force_authenticate(user=None)
+        cache.clear()
+
+        with patch.dict(
+            ScopedRateThrottle.THROTTLE_RATES, {"cafe-qr": "1/min"}
+        ):
+            first = self.client.get(
+                self.contract_url(), REMOTE_ADDR="203.0.113.10"
+            )
+            second = self.client.get(
+                self.contract_url(), REMOTE_ADDR="203.0.113.10"
+            )
+            legacy = self.client.get(
+                self.url("cafe-public-menu"),
+                REMOTE_ADDR="203.0.113.11",
+                HTTP_AUTHORIZATION="Bearer not-a-valid-token",
+            )
+            legacy_again = self.client.get(
+                self.url("cafe-public-menu"), REMOTE_ADDR="203.0.113.11"
+            )
+
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(second.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertEqual(legacy.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            legacy_again.status_code, status.HTTP_429_TOO_MANY_REQUESTS
+        )
+
+    def test_publication_from_another_cafe_is_ignored(self):
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        other_publication = publish_digital_menu(other_cafe)
+        DigitalMenuSettings.objects.create(
+            cafe=self.cafe,
+            is_published=True,
+            active_publication=other_publication,
+        )
+        self.client.force_authenticate(user=None)
+
+        self.assertEqual(
+            self.client.get(self.contract_url()).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+        self.assertEqual(
+            self.client.get(self.url("cafe-public-menu")).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+    def test_backfill_migration_publishes_previously_published_cafes(self):
+        from importlib import import_module
+
+        menu_settings = DigitalMenuSettings.objects.create(
+            cafe=self.cafe, is_published=True
+        )
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        DigitalMenuSettings.objects.create(cafe=other_cafe, is_published=False)
+        migration = import_module(
+            "apps.cafes.migrations.0023_backfill_digital_menu_publications"
+        )
+        from django.apps import apps as django_apps
+
+        migration.backfill_published_menus(django_apps, None)
+
+        publication = DigitalMenuPublication.objects.get(cafe=self.cafe)
+        self.assertEqual(publication.version, 1)
+        self.assertEqual(
+            [category["name"] for category in publication.snapshot["categories"]],
+            ["قهوه"],
+        )
+        menu_settings.refresh_from_db()
+        self.assertEqual(menu_settings.active_publication_id, publication.pk)
+        self.assertFalse(
+            DigitalMenuPublication.objects.filter(cafe=other_cafe).exists()
+        )
+
+        migration.backfill_published_menus(django_apps, None)
+        self.assertEqual(
+            DigitalMenuPublication.objects.filter(cafe=self.cafe).count(), 1
+        )
+
     def test_settings_publish_toggle_uses_versioned_publication(self):
         self.authenticate(self.manager)
         initial = self.client.get(self.url("cafe-digital-menu-settings"))
@@ -7172,6 +7641,49 @@ class DigitalMenuPublicationTests(CafeApiTestCase):
             DigitalMenuPublication.objects.filter(cafe=self.cafe).count(), 2
         )
 
+    def test_settings_patch_repairs_published_row_without_publication(self):
+        DigitalMenuSettings.objects.create(cafe=self.cafe, is_published=True)
+        self.authenticate(self.manager)
+
+        response = self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {"theme": "modern"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data["is_published"])
+        publication = DigitalMenuPublication.objects.get(cafe=self.cafe)
+        self.assertEqual(publication.version, 1)
+        self.assertEqual(
+            DigitalMenuSettings.objects.get(cafe=self.cafe).active_publication_id,
+            publication.pk,
+        )
+
+    def test_settings_patch_rolls_back_when_publishing_fails(self):
+        DigitalMenuSettings.objects.create(
+            cafe=self.cafe, theme="minimal", is_published=False
+        )
+        self.authenticate(self.manager)
+
+        with patch(
+            "apps.cafes.views.publish_digital_menu",
+            side_effect=RuntimeError("boom"),
+        ):
+            with self.assertRaises(RuntimeError):
+                self.client.patch(
+                    self.url("cafe-digital-menu-settings"),
+                    {"theme": "modern", "is_published": True},
+                    format="json",
+                )
+
+        settings_obj = DigitalMenuSettings.objects.get(cafe=self.cafe)
+        self.assertFalse(settings_obj.is_published)
+        self.assertEqual(settings_obj.theme, "minimal")
+        self.assertFalse(
+            DigitalMenuPublication.objects.filter(cafe=self.cafe).exists()
+        )
+
     def test_public_order_requires_active_publication(self):
         DigitalMenuSettings.objects.create(
             cafe=self.cafe,
@@ -7206,3 +7718,378 @@ class DigitalMenuPublicationTests(CafeApiTestCase):
 
         self.assertEqual(allowed.status_code, status.HTTP_201_CREATED)
         self.assertEqual(allowed.data["status"], "pending_approval")
+
+
+class ExportImportAndBulkProductTests(CafeApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.category = ProductCategory.objects.create(
+            cafe=self.cafe, name="نوشیدنی گرم"
+        )
+        self.other_category = ProductCategory.objects.create(
+            cafe=self.cafe, name="کیک"
+        )
+        self.coffee = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.category,
+            name="اسپرسو",
+            price=Decimal("100000.00"),
+            status=CafeProduct.Status.DRAFT,
+        )
+        self.latte = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.category,
+            name="لاته",
+            price=Decimal("50000.00"),
+            status=CafeProduct.Status.DRAFT,
+        )
+        self.milk = Ingredient.objects.create(
+            cafe=self.cafe, name="شیر", unit=Ingredient.Unit.MILLILITER
+        )
+        self.bean = Ingredient.objects.create(
+            cafe=self.cafe, name="دانه قهوه", unit=Ingredient.Unit.GRAM
+        )
+        self.inactive_syrup = Ingredient.objects.create(
+            cafe=self.cafe,
+            name="شربت غیرفعال",
+            unit=Ingredient.Unit.MILLILITER,
+            is_active=False,
+        )
+
+    def _recipe_file(self, rows):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["نام محصول", "نام ماده اولیه", "مقدار مصرف"])
+        for row in rows:
+            sheet.append(list(row))
+        buffer = BytesIO()
+        workbook.save(buffer)
+        return SimpleUploadedFile(
+            "recipes.xlsx",
+            buffer.getvalue(),
+            content_type=(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            ),
+        )
+
+    def test_recipe_import_creates_updates_and_bumps_versions(self):
+        self.authenticate(self.manager)
+        first = self.client.post(
+            self.url("cafe-recipe-import"),
+            {
+                "file": self._recipe_file(
+                    [
+                        ("اسپرسو", "شیر", 100),
+                        ("اسپرسو", "دانه قهوه", 18.5),
+                        ("لاته", "شیر", 200),
+                    ]
+                )
+            },
+            format="multipart",
+        )
+
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(first.data["rows"], 3)
+        self.assertEqual(first.data["created"], 3)
+        self.assertEqual(first.data["updated"], 0)
+        self.assertEqual(first.data["unchanged"], 0)
+        self.assertEqual(first.data["products"], 2)
+        self.assertEqual(
+            ProductRecipeItem.objects.filter(cafe_product=self.coffee).count(), 2
+        )
+        self.assertEqual(
+            ProductRecipeItem.objects.get(
+                cafe_product=self.coffee, ingredient=self.milk
+            ).quantity,
+            Decimal("100.000"),
+        )
+        self.coffee.refresh_from_db()
+        self.latte.refresh_from_db()
+        self.assertEqual(self.coffee.recipe_version, 2)
+        self.assertEqual(self.latte.recipe_version, 2)
+
+        second = self.client.post(
+            self.url("cafe-recipe-import"),
+            {
+                "file": self._recipe_file(
+                    [
+                        ("اسپرسو", "شیر", 120),
+                        ("اسپرسو", "دانه قهوه", 18.5),
+                    ]
+                )
+            },
+            format="multipart",
+        )
+
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        self.assertEqual(second.data["created"], 0)
+        self.assertEqual(second.data["updated"], 1)
+        self.assertEqual(second.data["unchanged"], 1)
+        self.assertEqual(second.data["products"], 1)
+        self.assertEqual(
+            ProductRecipeItem.objects.get(
+                cafe_product=self.coffee, ingredient=self.milk
+            ).quantity,
+            Decimal("120.000"),
+        )
+        self.coffee.refresh_from_db()
+        self.latte.refresh_from_db()
+        self.assertEqual(self.coffee.recipe_version, 3)
+        self.assertEqual(self.latte.recipe_version, 2)
+
+    def test_recipe_import_is_atomic_and_reports_row_errors(self):
+        self.authenticate(self.manager)
+        response = self.client.post(
+            self.url("cafe-recipe-import"),
+            {
+                "file": self._recipe_file(
+                    [
+                        ("اسپرسو", "شیر", 100),
+                        ("اسپرسو", "ناموجود", 10),
+                        ("اسپرسو", "دانه قهوه", -5),
+                        ("لاته", "شربت غیرفعال", 10),
+                        ("اسپرسو", "شیر", 50),
+                    ]
+                )
+            },
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        errors = response.data["errors"]
+        self.assertEqual(len(errors), 4)
+        self.assertIn("ردیف 3", errors[0])
+        self.assertIn("پیدا نشد", errors[0])
+        self.assertIn("ردیف 4", errors[1])
+        self.assertIn("بزرگ‌تر از صفر", errors[1])
+        self.assertIn("ردیف 5", errors[2])
+        self.assertIn("غیرفعال", errors[2])
+        self.assertIn("ردیف 6", errors[3])
+        self.assertIn("تکراری", errors[3])
+        self.assertFalse(ProductRecipeItem.objects.filter(cafe_product=self.coffee).exists())
+        self.coffee.refresh_from_db()
+        self.assertEqual(self.coffee.recipe_version, 1)
+
+    def test_recipe_import_rejects_invalid_files_and_non_managers(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.authenticate(self.staff)
+        denied = self.client.post(
+            self.url("cafe-recipe-import"),
+            {"file": self._recipe_file([("اسپرسو", "شیر", 10)])},
+            format="multipart",
+        )
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.authenticate(self.manager)
+        missing = self.client.post(
+            self.url("cafe-recipe-import"), {}, format="multipart"
+        )
+        self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
+        bad_extension = self.client.post(
+            self.url("cafe-recipe-import"),
+            {
+                "file": SimpleUploadedFile(
+                    "recipes.csv", b"a,b,c", content_type="text/csv"
+                )
+            },
+            format="multipart",
+        )
+        self.assertEqual(bad_extension.status_code, status.HTTP_400_BAD_REQUEST)
+        broken = self.client.post(
+            self.url("cafe-recipe-import"),
+            {
+                "file": SimpleUploadedFile(
+                    "recipes.xlsx", b"not-an-excel-file"
+                )
+            },
+            format="multipart",
+        )
+        self.assertEqual(broken.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("معتبر نیست", str(broken.data))
+
+    def test_bulk_update_status_category_and_prices(self):
+        self.authenticate(self.manager)
+        response = self.client.post(
+            self.url("cafe-product-bulk"),
+            {
+                "product_ids": [self.coffee.id, self.latte.id],
+                "status": CafeProduct.Status.PUBLISHED,
+                "category": self.other_category.id,
+                "price_change_type": "percent",
+                "price_change_value": "10",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["updated_count"], 2)
+        self.coffee.refresh_from_db()
+        self.latte.refresh_from_db()
+        self.assertEqual(self.coffee.status, CafeProduct.Status.PUBLISHED)
+        self.assertEqual(self.latte.status, CafeProduct.Status.PUBLISHED)
+        self.assertEqual(self.coffee.category_id, self.other_category.id)
+        self.assertEqual(self.latte.category_id, self.other_category.id)
+        self.assertEqual(self.coffee.price, Decimal("110000.00"))
+        self.assertEqual(self.latte.price, Decimal("55000.00"))
+
+        amount = self.client.post(
+            self.url("cafe-product-bulk"),
+            {
+                "product_ids": [self.coffee.id],
+                "category": None,
+                "price_change_type": "amount",
+                "price_change_value": "-10000",
+            },
+            format="json",
+        )
+        self.assertEqual(amount.status_code, status.HTTP_200_OK)
+        self.coffee.refresh_from_db()
+        self.assertEqual(self.coffee.price, Decimal("100000.00"))
+        self.assertIsNone(self.coffee.category_id)
+        self.assertEqual(self.coffee.status, CafeProduct.Status.PUBLISHED)
+
+    def test_recipe_import_rejects_workbook_without_rows(self):
+        self.authenticate(self.manager)
+        response = self.client.post(
+            self.url("cafe-recipe-import"),
+            {"file": self._recipe_file([])},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("هیچ ردیفی", str(response.data))
+
+    def test_csv_export_escapes_formula_like_text(self):
+        Ingredient.objects.create(
+            cafe=self.cafe,
+            name="=SUM(1,1)",
+            unit=Ingredient.Unit.MILLILITER,
+        )
+        self.authenticate(self.manager)
+        response = self.client.get(
+            self.url("cafe-report-inventory"), {"export": "csv"}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn(
+            "'=SUM(1,1)", response.content.decode("utf-8-sig")
+        )
+
+    def test_bulk_update_validates_and_rolls_back_on_error(self):
+        from apps.cafes.models import Cafe as CafeModel
+
+        other_cafe = CafeModel.objects.create(
+            name="کافه دیگر", slug="other-cafe", city="تهران"
+        )
+        foreign_category = ProductCategory.objects.create(
+            cafe=other_cafe, name="دسته بیگانه"
+        )
+        self.authenticate(self.staff)
+        forbidden = self.client.post(
+            self.url("cafe-product-bulk"),
+            {"product_ids": [self.coffee.id], "status": "published"},
+            format="json",
+        )
+        self.assertEqual(forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.authenticate(self.manager)
+        invalid_payloads = [
+            {"product_ids": [self.coffee.id]},
+            {"product_ids": [], "status": "published"},
+            {"product_ids": [999999], "status": "published"},
+            {
+                "product_ids": [self.coffee.id],
+                "status": "published",
+                "category": foreign_category.id,
+            },
+            {
+                "product_ids": [self.coffee.id, self.latte.id],
+                "status": "published",
+                "price_change_type": "amount",
+                "price_change_value": "-60000",
+            },
+            {
+                "product_ids": [self.coffee.id],
+                "price_change_type": "percent",
+                "price_change_value": "-100",
+            },
+            {
+                "product_ids": [self.coffee.id],
+                "price_change_type": "percent",
+                "price_change_value": "0",
+            },
+            {
+                "product_ids": [self.coffee.id],
+                "price_change_type": "percent",
+                "price_change_value": "999999999999.99",
+            },
+            {
+                "product_ids": [self.coffee.id],
+                "price_change_type": "percent",
+            },
+            {
+                "product_ids": [self.coffee.id],
+                "price_change_value": "10",
+            },
+        ]
+        for payload in invalid_payloads:
+            response = self.client.post(
+                self.url("cafe-product-bulk"), payload, format="json"
+            )
+            self.assertEqual(
+                response.status_code, status.HTTP_400_BAD_REQUEST, payload
+            )
+        self.coffee.refresh_from_db()
+        self.latte.refresh_from_db()
+        self.assertEqual(self.coffee.status, CafeProduct.Status.DRAFT)
+        self.assertEqual(self.coffee.price, Decimal("100000.00"))
+        self.assertEqual(self.latte.price, Decimal("50000.00"))
+        self.assertEqual(self.coffee.category_id, self.category.id)
+
+    def test_report_csv_exports(self):
+        self.authenticate(self.manager)
+        report_headers = {
+            "cafe-report-sales": "دوره,تعداد فاکتور,فروش",
+            "cafe-report-products": "شناسه محصول,نام محصول,تعداد فروش,درآمد",
+            "cafe-report-profitability": (
+                "شناسه محصول,نام محصول,تعداد,درآمد,هزینه,سود ناخالص,درصد حاشیه سود"
+            ),
+            "cafe-report-inventory": (
+                "شناسه ماده اولیه,نام,واحد,موجودی فعلی,حد هشدار,میانگین هزینه,ورودی,خروجی,تغییر خالص,کمبود موجودی,فعال"
+            ),
+            "cafe-report-shifts": (
+                "شناسه شیفت,صندوق‌دار,وضعیت,برچسب صندوق,نقد ابتدای شیفت,شروع,پایان,نقد مورد انتظار,نقد شمارش‌شده,مغایرت نقد,فروش کل,تعداد فاکتور"
+            ),
+            "cafe-report-payments": "روش پرداخت,تعداد فاکتور,مبلغ",
+            "cafe-report-expenses": "دسته هزینه,مبلغ,تعداد",
+        }
+        for url_name, expected_header in report_headers.items():
+            response = self.client.get(
+                self.url(url_name), {"export": "csv"}
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK, url_name)
+            self.assertTrue(
+                response["Content-Type"].startswith("text/csv"), url_name
+            )
+            self.assertIn("attachment;", response["Content-Disposition"])
+            self.assertIn(".csv", response["Content-Disposition"])
+            content = response.content.decode("utf-8-sig")
+            self.assertEqual(
+                content.splitlines()[0], expected_header, url_name
+            )
+        payments = self.client.get(
+            self.url("cafe-report-payments"), {"export": "csv"}
+        )
+        self.assertIn("\nجمع,", payments.content.decode("utf-8-sig"))
+        invalid = self.client.get(
+            self.url("cafe-report-sales"), {"export": "xml"}
+        )
+        self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
+
+        self.authenticate(self.staff)
+        denied = self.client.get(
+            self.url("cafe-report-sales"), {"export": "csv"}
+        )
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)

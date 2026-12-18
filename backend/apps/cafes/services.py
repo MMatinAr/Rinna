@@ -653,10 +653,17 @@ def unpublish_digital_menu(cafe: Cafe) -> DigitalMenuSettings:
 
 def active_digital_menu_publication(cafe: Cafe) -> DigitalMenuPublication | None:
     """Return the publication that is currently public, if any."""
-    settings_obj = DigitalMenuSettings.objects.filter(cafe=cafe).first()
+    settings_obj = (
+        DigitalMenuSettings.objects.select_related("active_publication")
+        .filter(cafe=cafe)
+        .first()
+    )
     if settings_obj is None or not settings_obj.is_published:
         return None
-    return settings_obj.active_publication
+    publication = settings_obj.active_publication
+    if publication is None or publication.cafe_id != cafe.pk:
+        return None
+    return publication
 
 
 def _contract_menu_item(product: dict, category_id) -> dict:
@@ -668,6 +675,23 @@ def _contract_menu_item(product: dict, category_id) -> dict:
         }
         for addon in (product.get("addons") or [])
     ]
+    companion_groups = [
+        {
+            "id": group.get("id"),
+            "name": group.get("name"),
+            "minSelect": group.get("min_select"),
+            "maxSelect": group.get("max_select"),
+            "companions": [
+                {
+                    "id": addon.get("id"),
+                    "name": addon.get("name"),
+                    "price": addon.get("price"),
+                }
+                for addon in (group.get("addons") or [])
+            ],
+        }
+        for group in (product.get("companion_groups") or [])
+    ]
     return {
         "id": product.get("id"),
         "name": product.get("name"),
@@ -677,18 +701,30 @@ def _contract_menu_item(product: dict, category_id) -> dict:
         "price": product.get("price"),
         "available": product.get("status") == CafeProduct.Status.PUBLISHED,
         "companions": companions,
+        "companionGroups": companion_groups,
     }
 
 
-def digital_menu_public_payload(cafe: Cafe, *, shape: str = "old") -> dict:
+def digital_menu_public_payload(
+    cafe: Cafe,
+    *,
+    shape: str = "old",
+    publication: DigitalMenuPublication | None = None,
+) -> dict:
     """Build the public response from the active immutable publication."""
-    publication = active_digital_menu_publication(cafe)
+    settings_obj = (
+        DigitalMenuSettings.objects.select_related("active_publication")
+        .filter(cafe=cafe)
+        .first()
+    )
+    if publication is None and settings_obj is not None and settings_obj.is_published:
+        candidate = settings_obj.active_publication
+        if candidate is not None and candidate.cafe_id == cafe.pk:
+            publication = candidate
     if publication is None:
         from django.core.exceptions import ObjectDoesNotExist
 
         raise ObjectDoesNotExist("No active digital menu publication.")
-
-    settings_obj = DigitalMenuSettings.objects.filter(cafe=cafe).first()
     if settings_obj is None:
         settings_obj = DigitalMenuSettings(cafe=cafe, is_published=True)
 
@@ -1203,7 +1239,9 @@ CAFE_ORDER_STATUS_TRANSITIONS = {
         CafeOrder.Status.SERVED,
         CafeOrder.Status.CANCELLED,
     },
-    CafeOrder.Status.SERVED: set(),
+    CafeOrder.Status.SERVED: {
+        CafeOrder.Status.CANCELLED,
+    },
     CafeOrder.Status.CANCELLED: set(),
     CafeOrder.Status.REJECTED: set(),
 }
@@ -1457,10 +1495,16 @@ def create_purchase_receipt(
     lines,
     supplier_id=None,
     purchased_at=None,
+    due_date=None,
     notes: str = "",
     user=None,
 ) -> PurchaseReceipt:
     """Record a manual purchase receipt, increase stock and refresh average cost."""
+    purchased_at = purchased_at or timezone.localdate()
+    if due_date is not None and due_date < purchased_at:
+        raise ValidationError(
+            {"due_date": "تاریخ سررسید نمی‌تواند قبل از تاریخ خرید باشد."}
+        )
     supplier = None
     if supplier_id is not None:
         supplier = Supplier.objects.filter(pk=supplier_id, cafe=cafe).first()
@@ -1489,11 +1533,19 @@ def create_purchase_receipt(
         seen_ids.add(ingredient_id)
         quantity = Decimal(line["quantity"])
         line_total = _money(line["line_total"])
+        rejected_quantity = Decimal(str(line.get("rejected_quantity", 0)))
+        discrepancy_note = str(line.get("discrepancy_note") or "")[:240]
         if quantity <= 0:
             raise ValidationError({"quantity": "مقدار خرید باید بیشتر از صفر باشد."})
+        if rejected_quantity < 0:
+            raise ValidationError(
+                {"rejected_quantity": "مقدار معیوب نمی‌تواند منفی باشد."}
+            )
         if line_total < 0:
             raise ValidationError({"line_total": "مبلغ ردیف نمی‌تواند منفی باشد."})
-        parsed_lines.append((ingredient_id, quantity, line_total))
+        parsed_lines.append(
+            (ingredient_id, quantity, line_total, rejected_quantity, discrepancy_note)
+        )
 
     locked_ingredients = {
         ingredient.pk: ingredient
@@ -1511,14 +1563,15 @@ def create_purchase_receipt(
         cafe=cafe,
         supplier=supplier,
         receipt_number=f"TEMP-{uuid4().hex[:24]}",
-        purchased_at=purchased_at or timezone.localdate(),
+        purchased_at=purchased_at,
+        due_date=due_date,
         notes=notes or "",
         created_by=user,
     )
 
     total_amount = Decimal("0.00")
     quantities: dict[int, Decimal] = {}
-    for ingredient_id, quantity, line_total in parsed_lines:
+    for ingredient_id, quantity, line_total, rejected_quantity, discrepancy_note in parsed_lines:
         ingredient = locked_ingredients[ingredient_id]
         unit_cost = (
             line_total / quantity
@@ -1529,6 +1582,8 @@ def create_purchase_receipt(
             ingredient_name=ingredient.name,
             unit=ingredient.unit,
             quantity=quantity,
+            rejected_quantity=rejected_quantity,
+            discrepancy_note=discrepancy_note,
             unit_cost=unit_cost,
             line_total=line_total,
         )
@@ -2198,6 +2253,13 @@ def advance_cafe_order_status(
         invoice = (
             CafeInvoice.objects.select_for_update().filter(order=order).first()
         )
+        if order.status == CafeOrder.Status.SERVED and (
+            order.payment_status == CafeOrder.PaymentStatus.PAID
+            or (invoice is not None and invoice.status == CafeInvoice.Status.PAID)
+        ):
+            raise ValidationError(
+                "سفارش سروشده پرداخت‌شده قابل ابطال نیست؛ از مرجوعی فاکتور استفاده کنید."
+            )
         if invoice is not None and invoice.status != CafeInvoice.Status.CANCELLED:
             void_cafe_invoice(invoice=invoice, user=user, reason="لغو سفارش")
             order.refresh_from_db(
@@ -2931,8 +2993,13 @@ def void_cafe_invoice(*, invoice: CafeInvoice, user, reason: str = "") -> CafeIn
         raise ValidationError("فاکتور دارای مرجوعی قابل ابطال نیست.")
 
     if order is not None:
-        if order.status == CafeOrder.Status.SERVED:
-            raise ValidationError("سفارش سروشده قابل ابطال نیست؛ از مرجوعی استفاده کنید.")
+        if order.status == CafeOrder.Status.SERVED and (
+            order.payment_status == CafeOrder.PaymentStatus.PAID
+            or invoice.status == CafeInvoice.Status.PAID
+        ):
+            raise ValidationError(
+                "سفارش سروشده پرداخت‌شده قابل ابطال نیست؛ از مرجوعی فاکتور استفاده کنید."
+            )
         if order.status == CafeOrder.Status.REJECTED:
             raise ValidationError("این سفارش قبلاً رد شده است.")
 
@@ -3890,4 +3957,255 @@ def build_shifts_report(cafe, from_date, to_date, cashier_id=None):
         "to": to_date.isoformat(),
         "totals": totals,
         "shifts": rows,
+    }
+
+
+@transaction.atomic
+def import_product_recipes(*, cafe, excel_file):
+    """Import/update recipe lines from an XLSX file atomically (all or nothing)."""
+    from openpyxl import load_workbook
+
+    if excel_file is None or not str(excel_file.name).lower().endswith(".xlsx"):
+        raise ValidationError({"file": "فقط فایل اکسل با پسوند xlsx پشتیبانی می‌شود."})
+    try:
+        workbook = load_workbook(excel_file, read_only=True, data_only=True)
+    except Exception:
+        raise ValidationError({"file": "فایل اکسل معتبر نیست یا خوانده نشد."})
+    try:
+        rows = list(workbook.active.iter_rows(values_only=True))
+    finally:
+        workbook.close()
+    if not rows:
+        raise ValidationError({"file": "فایل اکسل خالی است."})
+
+    header_aliases = {
+        "product": {"نام محصول", "product", "product_name"},
+        "ingredient": {
+            "نام ماده اولیه",
+            "ingredient",
+            "ingredient_name",
+        },
+        "quantity": {"مقدار مصرف", "quantity"},
+    }
+    header = [str(cell).strip() if cell is not None else "" for cell in rows[0]]
+    lower_header = [cell.lower() for cell in header]
+    columns = {}
+    for key, aliases in header_aliases.items():
+        for index, label in enumerate(header):
+            if label in aliases or lower_header[index] in {
+                alias.lower() for alias in aliases
+            }:
+                columns[key] = index
+                break
+        if key not in columns:
+            raise ValidationError(
+                {
+                    "file": (
+                        "ستون‌های الزامی فایل: «نام محصول»، «نام ماده اولیه» و «مقدار مصرف»."
+                    )
+                }
+            )
+
+    products_by_name = {}
+    for product in CafeProduct.objects.filter(cafe=cafe):
+        products_by_name.setdefault(product.name.strip(), []).append(product)
+    ingredients_by_name = {
+        ingredient.name.strip(): ingredient
+        for ingredient in Ingredient.objects.filter(cafe=cafe)
+    }
+
+    errors = []
+    parsed = []
+    seen = set()
+    for row_number, row in enumerate(rows[1:], start=2):
+        values = list(row) + [None] * (len(header) - len(row))
+        product_name = (
+            str(values[columns["product"]]).strip()
+            if values[columns["product"]] is not None
+            else ""
+        )
+        ingredient_name = (
+            str(values[columns["ingredient"]]).strip()
+            if values[columns["ingredient"]] is not None
+            else ""
+        )
+        raw_quantity = values[columns["quantity"]]
+        if not product_name and not ingredient_name and raw_quantity in (None, ""):
+            continue
+        row_errors = []
+        if not product_name:
+            row_errors.append("نام محصول خالی است.")
+        if not ingredient_name:
+            row_errors.append("نام ماده اولیه خالی است.")
+        product = None
+        ingredient = None
+        if product_name:
+            matches = products_by_name.get(product_name, [])
+            if not matches:
+                row_errors.append(f"محصول «{product_name}» در این کافه پیدا نشد.")
+            elif len(matches) > 1:
+                row_errors.append(f"نام محصول «{product_name}» تکراری است.")
+            else:
+                product = matches[0]
+        if ingredient_name:
+            ingredient = ingredients_by_name.get(ingredient_name)
+            if ingredient is None:
+                row_errors.append(
+                    f"ماده اولیه «{ingredient_name}» در این کافه پیدا نشد."
+                )
+            elif not ingredient.is_active:
+                row_errors.append(
+                    f"ماده اولیه «{ingredient_name}» غیرفعال است."
+                )
+        quantity = None
+        if raw_quantity in (None, ""):
+            row_errors.append("مقدار مصرف خالی است.")
+        else:
+            try:
+                quantity = Decimal(str(raw_quantity).strip())
+            except Exception:
+                row_errors.append("مقدار مصرف باید عدد باشد.")
+            else:
+                if quantity <= 0:
+                    row_errors.append("مقدار مصرف باید بزرگ‌تر از صفر باشد.")
+                elif quantity > Decimal("999999999.999"):
+                    row_errors.append("مقدار مصرف بیش از حد بزرگ است.")
+                elif quantity != quantity.quantize(Decimal("0.001")):
+                    row_errors.append("مقدار مصرف حداکثر سه رقم اعشار دارد.")
+        if product is not None and ingredient is not None:
+            key = (product.pk, ingredient.pk)
+            if key in seen:
+                row_errors.append("این ترکیب محصول و ماده اولیه در فایل تکراری است.")
+            seen.add(key)
+        if row_errors:
+            errors.append({"row": row_number, "message": " ".join(row_errors)})
+        else:
+            parsed.append((product, ingredient, quantity))
+
+    if errors:
+        raise ValidationError(
+            {
+                "message": "ورود فایل انجام نشد؛ خطاهای زیر را اصلاح کنید.",
+                "errors": [
+                    f"ردیف {item['row']}: {item['message']}" for item in errors
+                ],
+            }
+        )
+    if not parsed:
+        raise ValidationError({"file": "فایل هیچ ردیفی برای ورود ندارد."})
+
+    created = 0
+    updated = 0
+    unchanged = 0
+    touched_products = set()
+    for product, ingredient, quantity in parsed:
+        existing = ProductRecipeItem.objects.filter(
+            cafe_product=product, ingredient=ingredient
+        ).first()
+        if existing is None:
+            ProductRecipeItem.objects.create(
+                cafe_product=product, ingredient=ingredient, quantity=quantity
+            )
+            created += 1
+            touched_products.add(product.pk)
+        elif existing.quantity != quantity:
+            existing.quantity = quantity
+            existing.save(update_fields=["quantity", "updated_at"])
+            updated += 1
+            touched_products.add(product.pk)
+        else:
+            unchanged += 1
+    for product_id in sorted(touched_products):
+        CafeProduct.objects.filter(pk=product_id).update(
+            recipe_version=F("recipe_version") + 1
+        )
+    return {
+        "rows": len(parsed),
+        "created": created,
+        "updated": updated,
+        "unchanged": unchanged,
+        "products": len(touched_products),
+    }
+
+
+@transaction.atomic
+def bulk_update_cafe_products(*, cafe, payload):
+    """Apply status/category/price changes to a selection of cafe products."""
+    ids = list(dict.fromkeys(payload["product_ids"]))
+    products = list(
+        CafeProduct.objects.select_for_update()
+        .filter(cafe=cafe, pk__in=ids)
+        .order_by("id")
+    )
+    if len(products) != len(ids):
+        raise ValidationError(
+            {"product_ids": "برخی محصولات انتخاب‌شده در این کافه پیدا نشدند."}
+        )
+
+    new_status = payload.get("status")
+    category_changed = "category" in payload
+    new_category = None
+    if category_changed and payload["category"] is not None:
+        new_category = ProductCategory.objects.filter(
+            pk=payload["category"], cafe=cafe
+        ).first()
+        if new_category is None:
+            raise ValidationError(
+                {"category": "دسته‌بندی انتخاب‌شده متعلق به این کافه نیست."}
+            )
+
+    price_type = payload.get("price_change_type")
+    price_value = payload.get("price_change_value")
+    new_prices = {}
+    if price_type is not None:
+        if price_value is None or price_value == 0:
+            raise ValidationError(
+                {"price_change_value": "مقدار تغییر قیمت نمی‌تواند صفر یا خالی باشد."}
+            )
+        if price_type == "percent" and price_value <= Decimal("-100"):
+            raise ValidationError(
+                {"price_change_value": "درصد کاهش قیمت نمی‌تواند ۱۰۰ یا بیشتر باشد."}
+            )
+        for product in products:
+            if price_type == "percent":
+                new_price = _money(
+                    product.price * (Decimal("1") + price_value / Decimal("100"))
+                )
+            else:
+                new_price = _money(product.price + price_value)
+            if new_price < 0:
+                raise ValidationError(
+                    {
+                        "price_change_value": (
+                            f"قیمت محصول «{product.name}» منفی می‌شود."
+                        )
+                    }
+                )
+            if new_price > Decimal("999999999999.99"):
+                raise ValidationError(
+                    {
+                        "price_change_value": (
+                            f"قیمت محصول «{product.name}» از حد مجاز بیشتر می‌شود."
+                        )
+                    }
+                )
+            new_prices[product.pk] = new_price
+
+    for product in products:
+        update_fields = []
+        if new_status is not None:
+            product.status = new_status
+            update_fields.append("status")
+        if category_changed:
+            product.category = new_category
+            update_fields.append("category")
+        if product.pk in new_prices:
+            product.price = new_prices[product.pk]
+            update_fields.append("price")
+        if update_fields:
+            update_fields.append("updated_at")
+            product.save(update_fields=update_fields)
+    return {
+        "updated_count": len(products),
+        "product_ids": [product.pk for product in products],
     }

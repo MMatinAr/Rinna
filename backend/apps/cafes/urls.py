@@ -16,6 +16,7 @@ from .views import (
     CafeProductAddonViewSet,
     CafeProductCompanionGroupViewSet,
     CafeProductViewSet,
+    RecipeImportView,
     CompanionGroupOptionViewSet,
     CompanionGroupViewSet,
     CafeReportViewSet,
@@ -23,6 +24,7 @@ from .views import (
     CafeRoasteryCartViewSet,
     CafeRoasteryOrderViewSet,
     CafeSupplyOrderViewSet,
+    CafeDistributorReturnViewSet,
     CafeShiftViewSet,
     CafeTableViewSet,
     CafeViewSet,
@@ -444,6 +446,11 @@ urlpatterns = [
         name="cafe-supply-order-cancel",
     ),
     path(
+        "<str:cafe_slug>/supply-orders/<str:order_id>/returns/",
+        CafeDistributorReturnViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-supply-order-return-list",
+    ),
+    path(
         "<str:cafe_slug>/menu-price-proposals/",
         MenuPriceProposalViewSet.as_view({"get": "list"}),
         name="cafe-menu-price-proposal-list",
@@ -483,6 +490,11 @@ urlpatterns = [
         "<str:cafe_slug>/menu/products/",
         CafeProductViewSet.as_view({"get": "list", "post": "create"}),
         name="cafe-product-list",
+    ),
+    path(
+        "<str:cafe_slug>/menu/products/bulk/",
+        CafeProductViewSet.as_view({"post": "bulk"}),
+        name="cafe-product-bulk",
     ),
     path(
         "<str:cafe_slug>/menu/products/<int:pk>/",
@@ -566,6 +578,11 @@ urlpatterns = [
         "<str:cafe_slug>/menu/addons/<int:pk>/cost-preview/",
         AddonViewSet.as_view({"get": "cost_preview"}),
         name="cafe-addon-cost-preview",
+    ),
+    path(
+        "<str:cafe_slug>/menu/recipes/import/",
+        RecipeImportView.as_view(),
+        name="cafe-recipe-import",
     ),
     path(
         "<str:cafe_slug>/menu/products/<int:product_pk>/recipe/",
