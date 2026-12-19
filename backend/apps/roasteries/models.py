@@ -603,3 +603,52 @@ class RoasteryProductReview(models.Model):
 
     def __str__(self) -> str:
         return f"{self.roastery_product} — {self.rating} از ۵"
+
+
+class RoasteryInventoryMovement(models.Model):
+    """Immutable ledger of every stock change on a roastery package variant."""
+
+    class Type(models.TextChoices):
+        OPENING = "opening", "موجودی اولیه"
+        ADJUSTMENT = "adjustment", "اصلاح موجودی"
+        SALE = "sale", "فروش سفارش"
+        CANCEL_RETURN = "cancel_return", "برگشت لغو سفارش"
+
+    roastery = models.ForeignKey(
+        Roastery, on_delete=models.PROTECT, related_name="inventory_movements"
+    )
+    variant = models.ForeignKey(
+        RoasteryProductVariant, on_delete=models.PROTECT, related_name="movements"
+    )
+    movement_type = models.CharField(max_length=20, choices=Type.choices)
+    quantity_delta = models.IntegerField()
+    stock_after = models.PositiveIntegerField()
+    order = models.ForeignKey(
+        RoasteryPurchaseOrder,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="inventory_movements",
+    )
+    reference = models.CharField(max_length=80, blank=True)
+    note = models.CharField(max_length=240, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="roastery_inventory_movements",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(quantity_delta=0),
+                name="chk_roastery_movement_nonzero",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.variant} — {self.get_movement_type_display()} ({self.quantity_delta})"

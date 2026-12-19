@@ -17,6 +17,9 @@ from .views import (
     CafeProductCompanionGroupViewSet,
     CafeProductViewSet,
     RecipeImportView,
+    RecipeImportJobViewSet,
+    RecipeImportRowViewSet,
+    RecipeLibraryView,
     CompanionGroupOptionViewSet,
     CompanionGroupViewSet,
     CafeReportViewSet,
@@ -583,6 +586,41 @@ urlpatterns = [
         "<str:cafe_slug>/menu/recipes/import/",
         RecipeImportView.as_view(),
         name="cafe-recipe-import",
+    ),
+    path(
+        "<str:cafe_slug>/menu/recipes/library/",
+        RecipeLibraryView.as_view(),
+        name="cafe-recipe-library",
+    ),
+    path(
+        "<str:cafe_slug>/menu/recipes/imports/",
+        RecipeImportJobViewSet.as_view({"post": "create"}),
+        name="cafe-recipe-import-job-list",
+    ),
+    path(
+        "<str:cafe_slug>/menu/recipes/imports/<int:pk>/",
+        RecipeImportJobViewSet.as_view({"get": "retrieve"}),
+        name="cafe-recipe-import-job-detail",
+    ),
+    path(
+        "<str:cafe_slug>/menu/recipes/imports/<int:pk>/validate/",
+        RecipeImportJobViewSet.as_view({"post": "validate"}),
+        name="cafe-recipe-import-job-validate",
+    ),
+    path(
+        "<str:cafe_slug>/menu/recipes/imports/<int:pk>/commit/",
+        RecipeImportJobViewSet.as_view({"post": "commit"}),
+        name="cafe-recipe-import-job-commit",
+    ),
+    path(
+        "<str:cafe_slug>/menu/recipes/imports/<int:job_pk>/rows/",
+        RecipeImportRowViewSet.as_view({"get": "list"}),
+        name="cafe-recipe-import-row-list",
+    ),
+    path(
+        "<str:cafe_slug>/menu/recipes/imports/<int:job_pk>/rows/<int:pk>/",
+        RecipeImportRowViewSet.as_view({"patch": "partial_update"}),
+        name="cafe-recipe-import-row-detail",
     ),
     path(
         "<str:cafe_slug>/menu/products/<int:product_pk>/recipe/",

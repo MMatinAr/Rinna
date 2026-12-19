@@ -1,8 +1,10 @@
+from datetime import timedelta
 from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 from apps.cafes.models import (
@@ -21,6 +23,7 @@ from .models import (
     Distributor,
     DistributorEmployee,
     DistributorInventoryMovement,
+    DistributorInvoice,
     DistributorOrder,
     DistributorProduct,
     DistributorReturn,
@@ -1177,3 +1180,616 @@ class DistributorReceivingAndReturnTests(APITestCase):
         self.assertEqual(line["discrepancy_note"], "دو عدد شکسته")
         self.assertEqual(Decimal(str(line["quantity"])), Decimal("10"))
         self.assertEqual(response.data["total_amount"], "100000.00")
+
+
+class DistributorInvoiceSettlementAndReportTests(APITestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.owner = User.objects.create_user(
+            username="billing-owner", password="StrongPass123!"
+        )
+        self.sales_user = User.objects.create_user(
+            username="billing-sales", password="StrongPass123!"
+        )
+        self.delivery_user = User.objects.create_user(
+            username="billing-delivery", password="StrongPass123!"
+        )
+        self.cafe_user = User.objects.create_user(
+            username="billing-cafe", password="StrongPass123!"
+        )
+        self.outsider = User.objects.create_user(
+            username="billing-outsider", password="StrongPass123!"
+        )
+        self.cafe = Cafe.objects.create(
+            name="کافه صورت‌حساب", slug="billing-cafe", mobile_phone="09120000002"
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe, user=self.cafe_user, role=CafeEmployee.Role.MANAGER
+        )
+        self.distributor = Distributor.objects.create(
+            owner=self.owner,
+            name="پخش صورت‌حساب",
+            slug="billing-distributor",
+            status=Distributor.Status.ACTIVE,
+        )
+        DistributorEmployee.objects.create(
+            distributor=self.distributor,
+            user=self.owner,
+            role=DistributorEmployee.Role.OWNER,
+        )
+        DistributorEmployee.objects.create(
+            distributor=self.distributor,
+            user=self.sales_user,
+            role=DistributorEmployee.Role.SALES,
+        )
+        DistributorEmployee.objects.create(
+            distributor=self.distributor,
+            user=self.delivery_user,
+            role=DistributorEmployee.Role.DELIVERY,
+        )
+        self.item = CatalogItem.objects.create(
+            name="شیر", base_unit="milliliter", kind=CatalogItem.Kind.INGREDIENT
+        )
+        Ingredient.objects.create(
+            cafe=self.cafe,
+            name="شیر",
+            catalog_item=self.item,
+            unit="milliliter",
+            current_stock=Decimal("0"),
+            low_stock_threshold=Decimal("1"),
+        )
+        self.product = DistributorProduct.objects.create(
+            distributor=self.distributor,
+            catalog_item=self.item,
+            sku="INV-MILK",
+            price=Decimal("50000"),
+            stock_quantity=Decimal("20"),
+            base_quantity=Decimal("500"),
+            minimum_order_quantity=Decimal("1"),
+            low_stock_threshold=Decimal("5"),
+        )
+        self.cafe_user = self.cafe_user
+
+    def _order(self, quantity=Decimal("4"), deliver=True, cafe=None):
+        order = create_distributor_order(
+            cafe=cafe or self.cafe,
+            user=self.cafe_user,
+            distributor=self.distributor,
+            items=[{"product_id": self.product.pk, "quantity": quantity}],
+        )
+        if deliver:
+            for state in [
+                DistributorOrder.Status.ACCEPTED,
+                DistributorOrder.Status.PROCESSING,
+                DistributorOrder.Status.SHIPPED,
+                DistributorOrder.Status.DELIVERED,
+            ]:
+                order = transition_distributor_order(
+                    order=order, new_status=state, user=self.owner
+                )
+        return order
+
+    def _rows(self, data):
+        return data["results"] if isinstance(data, dict) else data
+
+    def test_invoice_issue_is_idempotent_and_scoped(self):
+        order = self._order(Decimal("4"))
+        url = reverse("distributor-order-invoice", args=[order.pk])
+        self.client.force_authenticate(self.delivery_user)
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(
+            self.client.post(url, {}, format="json").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(self.sales_user)
+        created = self.client.post(url, {"note": "صورت‌حساب اول"}, format="json")
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
+        self.assertEqual(created.data["invoice_number"], f"INV-{order.pk:07d}")
+        self.assertEqual(created.data["order_number"], order.order_number)
+        self.assertEqual(Decimal(str(created.data["total"])), Decimal("200000.00"))
+        self.assertEqual(Decimal(str(created.data["net_total"])), Decimal("200000.00"))
+        self.assertEqual(Decimal(str(created.data["paid_amount"])), Decimal("0.00"))
+        self.assertEqual(Decimal(str(created.data["balance"])), Decimal("200000.00"))
+        self.assertEqual(created.data["note"], "صورت‌حساب اول")
+        self.assertEqual(created.data["issued_by_name"], "billing-sales")
+        self.assertEqual(len(created.data["items"]), 1)
+        self.assertEqual(created.data["items"][0]["product_name"], "شیر")
+
+        repeat = self.client.post(url, {}, format="json")
+        self.assertEqual(repeat.status_code, status.HTTP_200_OK)
+        self.assertEqual(repeat.data["id"], created.data["id"])
+        self.assertEqual(
+            DistributorInvoice.objects.filter(distributor=self.distributor).count(), 1
+        )
+        fetched = self.client.get(url)
+        self.assertEqual(fetched.status_code, status.HTTP_200_OK)
+        self.assertEqual(fetched.data["invoice_number"], created.data["invoice_number"])
+
+        listing = self.client.get(reverse("distributor-invoice-list"))
+        self.assertEqual(listing.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(self._rows(listing.data)), 1)
+        searched = self.client.get(
+            reverse("distributor-invoice-list"), {"search": created.data["invoice_number"]}
+        )
+        self.assertEqual(len(self._rows(searched.data)), 1)
+        missing = self.client.get(
+            reverse("distributor-invoice-list"), {"search": "وجود ندارد"}
+        )
+        self.assertEqual(len(self._rows(missing.data)), 0)
+        self.assertEqual(
+            self.client.get(
+                reverse("distributor-invoice-list"), {"payment_status": "unknown"}
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        detail = self.client.get(
+            reverse("distributor-invoice-detail", args=[created.data["id"]])
+        )
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail.data["invoice_number"], created.data["invoice_number"])
+
+        self.client.force_authenticate(self.cafe_user)
+        cafe_list = self.client.get(
+            reverse(
+                "cafe-procurement-invoice-list",
+                kwargs={"cafe_slug": self.cafe.slug},
+            )
+        )
+        self.assertEqual(cafe_list.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [row["invoice_number"] for row in cafe_list.data],
+            [created.data["invoice_number"]],
+        )
+
+        self.client.force_authenticate(self.outsider)
+        self.assertEqual(
+            self.client.get(reverse("distributor-invoice-list")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        cancelled_order = self._order(Decimal("1"), deliver=False)
+        self.client.force_authenticate(self.owner)
+        cancelled = self.client.post(
+            reverse("distributor-order-set-status", args=[cancelled_order.pk]),
+            {"status": DistributorOrder.Status.CANCELLED},
+            format="json",
+        )
+        self.assertEqual(cancelled.status_code, status.HTTP_200_OK)
+        blocked = self.client.post(
+            reverse("distributor-order-invoice", args=[cancelled_order.pk]),
+            {},
+            format="json",
+        )
+        self.assertEqual(blocked.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("status", blocked.data)
+
+    def test_record_payment_partial_full_and_validation(self):
+        order = self._order(Decimal("4"))
+        url = reverse("distributor-order-payments", args=[order.pk])
+
+        self.client.force_authenticate(self.delivery_user)
+        denied = self.client.post(
+            url,
+            {"amount": "50000", "method": "transfer", "reference": "TRX-1"},
+            format="json",
+        )
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(self.sales_user)
+        partial = self.client.post(
+            url,
+            {
+                "amount": "50000",
+                "method": "transfer",
+                "reference": "TRX-1",
+                "note": "علی‌الحساب",
+            },
+            format="json",
+        )
+        self.assertEqual(partial.status_code, status.HTTP_201_CREATED, partial.data)
+        self.assertEqual(Decimal(str(partial.data["amount"])), Decimal("50000.00"))
+        self.assertEqual(partial.data["method_display"], "حواله/کارت‌به‌کارت")
+        self.assertEqual(partial.data["order_number"], order.order_number)
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, DistributorOrder.PaymentStatus.PARTIAL)
+
+        for payload, field in (
+            ({"amount": "200000", "method": "cash"}, "amount"),
+            ({"amount": "0", "method": "cash"}, "amount"),
+            ({"amount": "-10", "method": "cash"}, "amount"),
+            ({"amount": "abc", "method": "cash"}, "amount"),
+            ({"amount": "1000", "method": "crypto"}, "method"),
+        ):
+            response = self.client.post(url, payload, format="json")
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, payload)
+            self.assertIn(field, response.data)
+        self.assertEqual(order.payments.count(), 1)
+
+        listed = self.client.get(url)
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(listed.data), 1)
+        all_payments = self.client.get(reverse("distributor-payment-list"))
+        self.assertEqual(all_payments.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(self._rows(all_payments.data)), 1)
+        filtered = self.client.get(
+            reverse("distributor-payment-list"), {"method": "transfer"}
+        )
+        self.assertEqual(len(self._rows(filtered.data)), 1)
+        self.assertEqual(
+            self.client.get(
+                reverse("distributor-payment-list"), {"method": "crypto"}
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("distributor-payment-list"), {"order": "abc"}
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        invoice = self.client.post(
+            reverse("distributor-order-invoice", args=[order.pk]), {}, format="json"
+        )
+        self.assertEqual(invoice.status_code, status.HTTP_201_CREATED, invoice.data)
+        self.assertEqual(Decimal(str(invoice.data["paid_amount"])), Decimal("50000.00"))
+        self.assertEqual(Decimal(str(invoice.data["balance"])), Decimal("150000.00"))
+        self.assertEqual(len(invoice.data["payments"]), 1)
+
+        rest = self.client.post(
+            url, {"amount": "150000", "method": "cash"}, format="json"
+        )
+        self.assertEqual(rest.status_code, status.HTTP_201_CREATED, rest.data)
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, DistributorOrder.PaymentStatus.PAID)
+        extra = self.client.post(
+            url, {"amount": "1", "method": "cash"}, format="json"
+        )
+        self.assertEqual(extra.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("amount", extra.data)
+
+        pending = self._order(Decimal("2"), deliver=False)
+        pending_url = reverse("distributor-order-payments", args=[pending.pk])
+        paid_pending = self.client.post(
+            pending_url, {"amount": "10000", "method": "cash"}, format="json"
+        )
+        self.assertEqual(paid_pending.status_code, status.HTTP_201_CREATED)
+        blocked_cancel = self.client.post(
+            reverse("distributor-order-set-status", args=[pending.pk]),
+            {"status": DistributorOrder.Status.CANCELLED},
+            format="json",
+        )
+        self.assertEqual(blocked_cancel.status_code, status.HTTP_400_BAD_REQUEST)
+        pending.refresh_from_db()
+        self.assertEqual(pending.status, DistributorOrder.Status.PENDING)
+        self.assertEqual(pending.payment_status, DistributorOrder.PaymentStatus.PARTIAL)
+
+    def test_payment_and_return_credit_settles_balance(self):
+        order = self._order(Decimal("4"))
+        self.client.force_authenticate(self.cafe_user)
+        received = self.client.post(
+            reverse(
+                "cafe-supply-order-confirm-delivery",
+                kwargs={
+                    "cafe_slug": self.cafe.slug,
+                    "order_id": f"distributor-{order.pk}",
+                },
+            ),
+            format="json",
+        )
+        self.assertEqual(received.status_code, status.HTTP_200_OK, received.data)
+        item = order.items.get()
+        created_return = self.client.post(
+            reverse(
+                "cafe-supply-order-return-list",
+                kwargs={
+                    "cafe_slug": self.cafe.slug,
+                    "order_id": f"distributor-{order.pk}",
+                },
+            ),
+            {
+                "reason": "کیفیت نامناسب",
+                "items": [{"order_item_id": item.pk, "quantity": "1"}],
+            },
+            format="json",
+        )
+        self.assertEqual(created_return.status_code, status.HTTP_201_CREATED)
+        self.client.force_authenticate(self.owner)
+        reviewed = self.client.post(
+            reverse("distributor-return-review", args=[created_return.data["id"]]),
+            {"action": "approved", "note": "تأیید مرجوعی"},
+            format="json",
+        )
+        self.assertEqual(reviewed.status_code, status.HTTP_200_OK, reviewed.data)
+
+        invoice_url = reverse("distributor-order-invoice", args=[order.pk])
+        issued = self.client.post(invoice_url, {}, format="json")
+        self.assertEqual(issued.status_code, status.HTTP_201_CREATED, issued.data)
+        self.assertEqual(Decimal(str(issued.data["total"])), Decimal("200000.00"))
+        self.assertEqual(
+            Decimal(str(issued.data["return_credit"])), Decimal("50000.00")
+        )
+        self.assertEqual(Decimal(str(issued.data["net_total"])), Decimal("150000.00"))
+        self.assertEqual(Decimal(str(issued.data["balance"])), Decimal("150000.00"))
+
+        payments_url = reverse("distributor-order-payments", args=[order.pk])
+        over = self.client.post(
+            payments_url, {"amount": "150001", "method": "cash"}, format="json"
+        )
+        self.assertEqual(over.status_code, status.HTTP_400_BAD_REQUEST)
+        settled = self.client.post(
+            payments_url, {"amount": "150000", "method": "card"}, format="json"
+        )
+        self.assertEqual(settled.status_code, status.HTTP_201_CREATED, settled.data)
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, DistributorOrder.PaymentStatus.PAID)
+        fetched = self.client.get(invoice_url)
+        self.assertEqual(Decimal(str(fetched.data["balance"])), Decimal("0.00"))
+        self.assertEqual(Decimal(str(fetched.data["paid_amount"])), Decimal("150000.00"))
+
+    def test_sales_report_groups_products_and_cafes(self):
+        first = self._order(Decimal("4"))
+        cancelled_order = self._order(Decimal("2"), deliver=False)
+        self.client.force_authenticate(self.owner)
+        cancelled = self.client.post(
+            reverse("distributor-order-set-status", args=[cancelled_order.pk]),
+            {"status": DistributorOrder.Status.CANCELLED},
+            format="json",
+        )
+        self.assertEqual(cancelled.status_code, status.HTTP_200_OK)
+
+        today = timezone.localdate()
+        url = reverse("distributor-report-sales")
+        report = self.client.get(
+            url, {"from": today.isoformat(), "to": today.isoformat()}
+        )
+        self.assertEqual(report.status_code, status.HTTP_200_OK)
+        self.assertEqual(report.data["summary"]["order_count"], 1)
+        self.assertEqual(report.data["summary"]["cancelled_count"], 1)
+        self.assertEqual(report.data["summary"]["item_quantity"], Decimal("4"))
+        self.assertEqual(
+            Decimal(str(report.data["summary"]["subtotal"])), Decimal("200000.00")
+        )
+        self.assertEqual(
+            Decimal(str(report.data["summary"]["total"])), Decimal("200000.00")
+        )
+        product_row = report.data["products"][0]
+        self.assertEqual(product_row["product_name"], "شیر")
+        self.assertEqual(product_row["sku"], "INV-MILK")
+        self.assertEqual(product_row["quantity"], Decimal("4"))
+        self.assertEqual(
+            Decimal(str(product_row["revenue"])), Decimal("200000.00")
+        )
+        self.assertEqual(product_row["order_count"], 1)
+        cafe_row = report.data["cafes"][0]
+        self.assertEqual(cafe_row["cafe_name"], self.cafe.name)
+        self.assertEqual(cafe_row["order_count"], 1)
+        self.assertEqual(Decimal(str(cafe_row["total"])), Decimal("200000.00"))
+
+        old = self.client.get(
+            url, {"from": "2020-01-01", "to": "2020-01-31"}
+        )
+        self.assertEqual(old.data["summary"]["order_count"], 0)
+        self.assertEqual(old.data["products"], [])
+        self.assertEqual(
+            self.client.get(
+                url, {"from": today.isoformat(), "to": "2020-01-01"}
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.get(url, {"from": "not-a-date"}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        csv_response = self.client.get(
+            url, {"from": today.isoformat(), "to": today.isoformat(), "export": "csv"}
+        )
+        self.assertEqual(csv_response.status_code, status.HTTP_200_OK)
+        self.assertTrue(csv_response["Content-Type"].startswith("text/csv"))
+        content = csv_response.content.decode("utf-8-sig")
+        self.assertIn("نام محصول,کد کالا,بسته,تعداد سفارش,مقدار فروش,درآمد", content)
+        self.assertIn("شیر,INV-MILK,,1,4.000,200000.00", content)
+
+        xlsx_response = self.client.get(
+            url, {"from": today.isoformat(), "to": today.isoformat(), "export": "xlsx"}
+        )
+        self.assertEqual(xlsx_response.status_code, status.HTTP_200_OK)
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        sheet = load_workbook(BytesIO(xlsx_response.content)).active
+        self.assertEqual(sheet.cell(row=1, column=1).value, "نام محصول")
+        self.assertEqual(sheet.cell(row=2, column=1).value, "شیر")
+        self.assertEqual(float(sheet.cell(row=2, column=6).value), 200000.0)
+        self.assertEqual(
+            self.client.get(url, {"export": "pdf"}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        self.client.force_authenticate(self.cafe_user)
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(first.pk)
+
+    def test_inventory_report_filters_and_exports(self):
+        sugar = CatalogItem.objects.create(
+            name="شکر", base_unit="gram", kind=CatalogItem.Kind.INGREDIENT
+        )
+        DistributorProduct.objects.create(
+            distributor=self.distributor,
+            catalog_item=sugar,
+            sku="INV-SUGAR",
+            price=Decimal("20000"),
+            stock_quantity=Decimal("3"),
+            reserved_quantity=Decimal("1"),
+            low_stock_threshold=Decimal("2"),
+            base_quantity=Decimal("1000"),
+            minimum_order_quantity=Decimal("1"),
+        )
+        self.client.force_authenticate(self.owner)
+        url = reverse("distributor-report-inventory")
+        report = self.client.get(url)
+        self.assertEqual(report.status_code, status.HTTP_200_OK)
+        self.assertEqual(report.data["summary"]["product_count"], 2)
+        self.assertEqual(report.data["summary"]["low_stock_count"], 1)
+        self.assertEqual(report.data["summary"]["out_of_stock_count"], 0)
+        self.assertEqual(
+            Decimal(str(report.data["summary"]["stock_value"])), Decimal("1060000.00")
+        )
+        by_name = {row["product_name"]: row for row in report.data["products"]}
+        self.assertFalse(by_name["شیر"]["is_low_stock"])
+        self.assertTrue(by_name["شکر"]["is_low_stock"])
+        self.assertEqual(by_name["شکر"]["available_quantity"], Decimal("2.000"))
+
+        low = self.client.get(url, {"low_stock": "true"})
+        self.assertEqual(
+            [row["product_name"] for row in low.data["products"]], ["شکر"]
+        )
+        enough = self.client.get(url, {"low_stock": "false"})
+        self.assertEqual(
+            [row["product_name"] for row in enough.data["products"]], ["شیر"]
+        )
+        self.assertEqual(
+            self.client.get(url, {"low_stock": "maybe"}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        searched = self.client.get(url, {"search": "شکر"})
+        self.assertEqual(searched.data["summary"]["product_count"], 1)
+        searched_sku = self.client.get(url, {"search": "INV-MILK"})
+        self.assertEqual(
+            [row["product_name"] for row in searched_sku.data["products"]], ["شیر"]
+        )
+
+        csv_response = self.client.get(url, {"export": "csv"})
+        self.assertEqual(csv_response.status_code, status.HTTP_200_OK)
+        content = csv_response.content.decode("utf-8-sig")
+        self.assertTrue(content.startswith("شناسه کالا,نام کالا,کد کالا,بسته,موجودی,"))
+        self.assertIn("شکر,INV-SUGAR", content)
+        xlsx_response = self.client.get(url, {"export": "xlsx"})
+        self.assertEqual(xlsx_response.status_code, status.HTTP_200_OK)
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        sheet = load_workbook(BytesIO(xlsx_response.content)).active
+        self.assertEqual(sheet.cell(row=1, column=2).value, "نام کالا")
+        self.assertEqual(
+            {sheet.cell(row=2, column=2).value, sheet.cell(row=3, column=2).value},
+            {"شیر", "شکر"},
+        )
+
+    def test_outstanding_report_tracks_balance_overdue_and_payments(self):
+        order = self._order(Decimal("4"))
+        pending = self._order(Decimal("2"), deliver=False)
+        self.client.force_authenticate(self.owner)
+        invoice_url = reverse("distributor-order-invoice", args=[order.pk])
+        invoice = self.client.post(invoice_url, {}, format="json")
+        self.assertEqual(invoice.status_code, status.HTTP_201_CREATED)
+
+        old_delivery = timezone.now() - timedelta(days=40)
+        DistributorOrder.objects.filter(pk=order.pk).update(delivered_at=old_delivery)
+        url = reverse("distributor-report-outstanding")
+        report = self.client.get(url)
+        self.assertEqual(report.status_code, status.HTTP_200_OK)
+        self.assertEqual(report.data["summary"]["order_count"], 2)
+        self.assertEqual(report.data["summary"]["cafe_count"], 1)
+        self.assertEqual(report.data["summary"]["overdue_count"], 1)
+        self.assertEqual(
+            Decimal(str(report.data["summary"]["outstanding"])), Decimal("300000.00")
+        )
+        self.assertEqual(
+            Decimal(str(report.data["summary"]["overdue_amount"])), Decimal("200000.00")
+        )
+        rows = {row["order_number"]: row for row in report.data["orders"]}
+        delivered_row = rows[order.order_number]
+        self.assertTrue(delivered_row["is_overdue"])
+        self.assertEqual(delivered_row["days_overdue"], 10)
+        self.assertEqual(delivered_row["invoice_number"], invoice.data["invoice_number"])
+        self.assertEqual(
+            Decimal(str(delivered_row["balance"])), Decimal("200000.00")
+        )
+        self.assertFalse(rows[pending.order_number]["is_overdue"])
+        self.assertEqual(rows[pending.order_number]["invoice_number"], "")
+        cafe_row = report.data["cafes"][0]
+        self.assertEqual(cafe_row["cafe_name"], self.cafe.name)
+        self.assertEqual(cafe_row["order_count"], 2)
+        self.assertEqual(Decimal(str(cafe_row["balance"])), Decimal("300000.00"))
+        self.assertEqual(Decimal(str(cafe_row["overdue_amount"])), Decimal("200000.00"))
+
+        relaxed = self.client.get(url, {"term_days": "60"})
+        self.assertEqual(relaxed.data["summary"]["overdue_count"], 0)
+        self.assertEqual(
+            Decimal(str(relaxed.data["summary"]["overdue_amount"])), Decimal("0.00")
+        )
+        self.assertEqual(
+            self.client.get(url, {"term_days": "abc"}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        paid = self.client.post(
+            reverse("distributor-order-payments", args=[order.pk]),
+            {"amount": "50000", "method": "cash"},
+            format="json",
+        )
+        self.assertEqual(paid.status_code, status.HTTP_201_CREATED)
+        after = self.client.get(url)
+        self.assertEqual(
+            Decimal(str(after.data["summary"]["outstanding"])), Decimal("250000.00")
+        )
+        self.assertEqual(
+            Decimal(str(after.data["summary"]["paid_amount"])), Decimal("50000.00")
+        )
+        self.assertEqual(
+            Decimal(str(after.data["summary"]["overdue_amount"])), Decimal("150000.00")
+        )
+
+        csv_response = self.client.get(url, {"export": "csv"})
+        self.assertEqual(csv_response.status_code, status.HTTP_200_OK)
+        content = csv_response.content.decode("utf-8-sig")
+        self.assertTrue(content.startswith("شماره سفارش,کافه,وضعیت,وضعیت پرداخت,"))
+        self.assertIn(invoice.data["invoice_number"], content)
+        xlsx_response = self.client.get(url, {"export": "xlsx"})
+        self.assertEqual(xlsx_response.status_code, status.HTTP_200_OK)
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        sheet = load_workbook(BytesIO(xlsx_response.content)).active
+        self.assertEqual(sheet.cell(row=1, column=1).value, "شماره سفارش")
+
+    def test_cafe_procurement_endpoints_accept_slug_and_cancel_order(self):
+        self.client.force_authenticate(self.cafe_user)
+        catalog = self.client.get(
+            reverse(
+                "cafe-procurement-catalog", kwargs={"cafe_slug": self.cafe.slug}
+            )
+        )
+        self.assertEqual(catalog.status_code, status.HTTP_200_OK)
+        self.assertEqual(catalog.data[0]["sku"], "INV-MILK")
+
+        orders_url = reverse(
+            "cafe-procurement-order-list", kwargs={"cafe_slug": self.cafe.slug}
+        )
+        created = self.client.post(
+            orders_url,
+            {
+                "distributor_id": self.distributor.pk,
+                "items": [{"product_id": self.product.pk, "quantity": "2"}],
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
+        listed = self.client.get(orders_url)
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual([row["order_number"] for row in listed.data], [created.data["order_number"]])
+
+        cancelled = self.client.post(
+            reverse(
+                "cafe-procurement-order-cancel",
+                kwargs={"cafe_slug": self.cafe.slug, "pk": created.data["id"]},
+            )
+        )
+        self.assertEqual(cancelled.status_code, status.HTTP_200_OK, cancelled.data)
+        self.assertEqual(cancelled.data["status"], DistributorOrder.Status.CANCELLED)

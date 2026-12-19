@@ -63,6 +63,8 @@ from .models import (
     ProductRecipeItem,
     PurchaseReceipt,
     PurchaseReceiptItem,
+    RecipeImportJob,
+    RecipeImportRow,
     Supplier,
     CafeOrder,
     CafeOrderItem,
@@ -8533,3 +8535,475 @@ class ExportImportAndBulkProductTests(CafeApiTestCase):
             self.url("cafe-report-sales"), {"export": "csv"}
         )
         self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+
+class StagedRecipeImportTests(CafeApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.accountant = User.objects.create_user(
+            username="recipe_accountant", password="Accountant-pass-2026"
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe, user=self.accountant, role=CafeEmployee.Role.ACCOUNTANT
+        )
+        self.category = ProductCategory.objects.create(
+            cafe=self.cafe, name="نوشیدنی گرم"
+        )
+        self.espresso = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.category,
+            name="اسپرسو",
+            price=Decimal("100000.00"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.latte = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.category,
+            name="لاته",
+            price=Decimal("120000.00"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        self.archived = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.category,
+            name="قهوه بایگانی",
+            price=Decimal("90000.00"),
+            status=CafeProduct.Status.ARCHIVED,
+        )
+        self.milk = Ingredient.objects.create(
+            cafe=self.cafe,
+            name="شیر",
+            unit=Ingredient.Unit.MILLILITER,
+            average_cost=Decimal("2.5000"),
+        )
+        self.bean = Ingredient.objects.create(
+            cafe=self.cafe,
+            name="دانه قهوه",
+            unit=Ingredient.Unit.GRAM,
+            average_cost=Decimal("300.0000"),
+        )
+        self.inactive = Ingredient.objects.create(
+            cafe=self.cafe,
+            name="شربت غیرفعال",
+            unit=Ingredient.Unit.MILLILITER,
+            is_active=False,
+        )
+
+    def _file(self, rows, headers=None, filename="recipes.xlsx"):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        sheet = workbook.active
+        if headers is not None:
+            sheet.append(list(headers))
+        else:
+            sheet.append(["نام محصول", "نام ماده اولیه", "مقدار مصرف"])
+        for row in rows:
+            sheet.append(list(row))
+        buffer = BytesIO()
+        workbook.save(buffer)
+        content_type = (
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            if filename.endswith(".xlsx")
+            else "application/octet-stream"
+        )
+        return SimpleUploadedFile(filename, buffer.getvalue(), content_type=content_type)
+
+    def _upload(self, rows, headers=None):
+        return self.client.post(
+            self.url("cafe-recipe-import-job-list"),
+            {"file": self._file(rows, headers=headers)},
+            format="multipart",
+        )
+
+    def test_upload_stages_rows_with_statuses_and_input_errors(self):
+        self.authenticate(self.manager)
+        headers = [
+            "نام محصول",
+            "نام ماده اولیه",
+            "مقدار مصرف",
+            "خروجی",
+            "واحد خروجی",
+        ]
+        response = self._upload(
+            [
+                ("اسپرسو", "شیر", 100, 1, "لیوان"),
+                ("اسپرسو", "دانه قهوه", 18.5, None, None),
+                ("اسپرسو", "شیر", 100, None, None),
+                ("اسپرسو", "شیر", 120, None, None),
+                ("ناموجود", "شیر", 10, None, None),
+                ("لاته", "شیر", "abc", None, None),
+                ("لاته", "دانه قهوه", 5, None, None),
+                ("اسپرسو", "شربت غیرفعال", -1, None, None),
+            ],
+            headers=headers,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        job = RecipeImportJob.objects.get(pk=response.data["id"])
+        self.assertEqual(job.status, RecipeImportJob.Status.NEEDS_REVIEW)
+        self.assertEqual(job.original_filename, "recipes.xlsx")
+        self.assertEqual(job.total_rows, 8)
+        self.assertEqual(job.valid_rows, 3)
+        self.assertEqual(job.review_rows, 4)
+        self.assertEqual(job.skipped_rows, 1)
+        self.assertEqual(ProductRecipeItem.objects.count(), 0)
+
+        rows = {row["row_number"]: row for row in response.data["rows"]}
+        self.assertEqual(rows[2]["status"], "valid")
+        self.assertEqual(rows[2]["yield_quantity"], "1.000")
+        self.assertEqual(rows[2]["yield_unit"], "لیوان")
+        self.assertEqual(rows[3]["status"], "valid")
+        self.assertEqual(Decimal(rows[3]["quantity"]), Decimal("18.500"))
+        self.assertEqual(rows[4]["status"], "duplicate")
+        self.assertEqual(rows[4]["errors"], [])
+        self.assertEqual(rows[5]["status"], "needs_review")
+        self.assertIn("مقدار متفاوت", " ".join(rows[5]["errors"]))
+        self.assertEqual(rows[6]["status"], "needs_review")
+        self.assertIn("پیدا نشد", " ".join(rows[6]["errors"]))
+        self.assertEqual(rows[7]["status"], "needs_review")
+        self.assertIn("باید عدد باشد", " ".join(rows[7]["errors"]))
+        self.assertEqual(rows[8]["status"], "valid")
+        self.assertEqual(rows[9]["status"], "needs_review")
+        self.assertIn("بزرگ‌تر از صفر", " ".join(rows[9]["errors"]))
+        self.assertIn("غیرفعال", " ".join(rows[9]["errors"]))
+
+        status_filtered = self.client.get(
+            self.url("cafe-recipe-import-row-list", job_pk=job.pk),
+            {"status": "needs_review"},
+        )
+        self.assertEqual(status_filtered.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(status_filtered.data), 4)
+
+    def test_patch_row_resolves_review_and_validate_clears_job(self):
+        self.authenticate(self.manager)
+        created = self._upload(
+            [
+                ("اسپرسو", "شیر", 100),
+                ("ناموجود", "شیر", 10),
+                ("اسپرسو", "دانه قهوه", 1.2345),
+            ]
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        job = RecipeImportJob.objects.get(pk=created.data["id"])
+        rows = {row.row_number: row for row in job.rows.all()}
+        self.assertEqual(job.review_rows, 2)
+
+        fixed_product = self.client.patch(
+            self.url(
+                "cafe-recipe-import-row-detail",
+                job_pk=job.pk,
+                pk=rows[3].pk,
+            ),
+            {"product_name": "لاته"},
+            format="json",
+        )
+        self.assertEqual(fixed_product.status_code, status.HTTP_200_OK)
+        self.assertEqual(fixed_product.data["status"], "valid")
+        job.refresh_from_db()
+        self.assertEqual(job.review_rows, 1)
+        self.assertEqual(job.valid_rows, 2)
+
+        fixed_quantity = self.client.patch(
+            self.url(
+                "cafe-recipe-import-row-detail",
+                job_pk=job.pk,
+                pk=rows[4].pk,
+            ),
+            {"quantity": "2.5"},
+            format="json",
+        )
+        self.assertEqual(fixed_quantity.status_code, status.HTTP_200_OK)
+        self.assertEqual(fixed_quantity.data["status"], "valid")
+        self.assertEqual(Decimal(fixed_quantity.data["quantity"]), Decimal("2.500"))
+
+        ignored = self.client.patch(
+            self.url(
+                "cafe-recipe-import-row-detail",
+                job_pk=job.pk,
+                pk=rows[3].pk,
+            ),
+            {"is_ignored": True},
+            format="json",
+        )
+        self.assertEqual(ignored.status_code, status.HTTP_200_OK)
+        self.assertEqual(ignored.data["status"], "ignored")
+        self.assertEqual(ignored.data["errors"], [])
+
+        validated = self.client.post(
+            self.url("cafe-recipe-import-job-validate", pk=job.pk)
+        )
+        self.assertEqual(validated.status_code, status.HTTP_200_OK)
+        self.assertEqual(validated.data["status"], "validated")
+        self.assertEqual(validated.data["review_rows"], 0)
+        self.assertEqual(validated.data["skipped_rows"], 1)
+        self.assertIsNotNone(validated.data["validated_at"])
+
+        negative = self.client.patch(
+            self.url(
+                "cafe-recipe-import-row-detail",
+                job_pk=job.pk,
+                pk=rows[4].pk,
+            ),
+            {"quantity": "0"},
+            format="json",
+        )
+        self.assertEqual(negative.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_commit_is_blocked_by_review_rows_and_applies_valid_rows(self):
+        self.authenticate(self.manager)
+        existing = ProductRecipeItem.objects.create(
+            cafe_product=self.espresso, ingredient=self.milk, quantity=Decimal("100")
+        )
+        created = self._upload(
+            [
+                ("اسپرسو", "شیر", 100),
+                ("اسپرسو", "دانه قهوه", 18),
+                ("لاته", "شیر", 200),
+                ("لاته", "ناموجود", 5),
+            ]
+        )
+        job = RecipeImportJob.objects.get(pk=created.data["id"])
+        unknown_row = job.rows.get(row_number=5)
+
+        blocked = self.client.post(
+            self.url("cafe-recipe-import-job-commit", pk=job.pk)
+        )
+        self.assertEqual(blocked.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("ردیف 5", " ".join(blocked.data["message"]))
+        self.assertEqual(ProductRecipeItem.objects.count(), 1)
+        self.espresso.refresh_from_db()
+        self.assertEqual(self.espresso.recipe_version, 1)
+
+        ignored = self.client.patch(
+            self.url(
+                "cafe-recipe-import-row-detail",
+                job_pk=job.pk,
+                pk=unknown_row.pk,
+            ),
+            {"is_ignored": True},
+            format="json",
+        )
+        self.assertEqual(ignored.status_code, status.HTTP_200_OK)
+        job.refresh_from_db()
+        self.assertEqual(job.review_rows, 0)
+
+        committed = self.client.post(
+            self.url("cafe-recipe-import-job-commit", pk=job.pk)
+        )
+        self.assertEqual(committed.status_code, status.HTTP_200_OK, committed.data)
+        self.assertEqual(committed.data["status"], "committed")
+        self.assertIsNotNone(committed.data["committed_at"])
+        self.assertEqual(committed.data["result"]["created"], 2)
+        self.assertEqual(committed.data["result"]["updated"], 0)
+        self.assertEqual(committed.data["result"]["unchanged"], 1)
+        self.assertEqual(committed.data["result"]["ignored_rows"], 1)
+        self.assertEqual(committed.data["result"]["products"], 2)
+
+        existing.refresh_from_db()
+        self.assertEqual(existing.quantity, Decimal("100.000"))
+        self.assertEqual(
+            ProductRecipeItem.objects.get(
+                cafe_product=self.espresso, ingredient=self.bean
+            ).quantity,
+            Decimal("18.000"),
+        )
+        self.assertEqual(
+            ProductRecipeItem.objects.get(
+                cafe_product=self.latte, ingredient=self.milk
+            ).quantity,
+            Decimal("200.000"),
+        )
+        self.espresso.refresh_from_db()
+        self.latte.refresh_from_db()
+        self.assertEqual(self.espresso.recipe_version, 2)
+        self.assertEqual(self.latte.recipe_version, 2)
+
+        again = self.client.post(
+            self.url("cafe-recipe-import-job-commit", pk=job.pk)
+        )
+        self.assertEqual(again.status_code, status.HTTP_400_BAD_REQUEST)
+        locked = self.client.patch(
+            self.url(
+                "cafe-recipe-import-row-detail",
+                job_pk=job.pk,
+                pk=unknown_row.pk,
+            ),
+            {"is_ignored": False},
+            format="json",
+        )
+        self.assertEqual(locked.status_code, status.HTTP_400_BAD_REQUEST)
+        locked_validate = self.client.post(
+            self.url("cafe-recipe-import-job-validate", pk=job.pk)
+        )
+        self.assertEqual(locked_validate.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_second_import_updates_changed_quantities_and_counts_unchanged(self):
+        self.authenticate(self.manager)
+        ProductRecipeItem.objects.create(
+            cafe_product=self.espresso, ingredient=self.milk, quantity=Decimal("100")
+        )
+        first = self._upload([("اسپرسو", "شیر", 150)])
+        job = RecipeImportJob.objects.get(pk=first.data["id"])
+        committed = self.client.post(
+            self.url("cafe-recipe-import-job-commit", pk=job.pk)
+        )
+        self.assertEqual(committed.status_code, status.HTTP_200_OK)
+        self.assertEqual(committed.data["result"]["updated"], 1)
+        self.assertEqual(committed.data["result"]["created"], 0)
+        self.assertEqual(committed.data["result"]["unchanged"], 0)
+        self.espresso.refresh_from_db()
+        self.assertEqual(self.espresso.recipe_version, 2)
+
+        second = self._upload([("اسپرسو", "شیر", 150)])
+        job2 = RecipeImportJob.objects.get(pk=second.data["id"])
+        committed2 = self.client.post(
+            self.url("cafe-recipe-import-job-commit", pk=job2.pk)
+        )
+        self.assertEqual(committed2.status_code, status.HTTP_200_OK)
+        self.assertEqual(committed2.data["result"]["unchanged"], 1)
+        self.assertEqual(committed2.data["result"]["products"], 0)
+        self.espresso.refresh_from_db()
+        self.assertEqual(self.espresso.recipe_version, 2)
+
+    def test_library_lists_non_archived_products_with_costs_and_filters(self):
+        ProductRecipeItem.objects.create(
+            cafe_product=self.espresso, ingredient=self.milk, quantity=Decimal("100")
+        )
+        ProductRecipeItem.objects.create(
+            cafe_product=self.espresso, ingredient=self.bean, quantity=Decimal("18")
+        )
+        ProductRecipeItem.objects.create(
+            cafe_product=self.archived, ingredient=self.milk, quantity=Decimal("50")
+        )
+        self.authenticate(self.accountant)
+
+        response = self.client.get(self.url("cafe-recipe-library"))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 2)
+        by_name = {item["product_name"]: item for item in response.data["products"]}
+        self.assertEqual(set(by_name), {"اسپرسو", "لاته"})
+        espresso = by_name["اسپرسو"]
+        self.assertTrue(espresso["is_complete"])
+        self.assertEqual(espresso["total_cost"], Decimal("5650.00"))
+        milk_line = next(
+            item for item in espresso["ingredients"] if item["ingredient_name"] == "شیر"
+        )
+        self.assertEqual(milk_line["unit_cost"], Decimal("2.5000"))
+        self.assertEqual(milk_line["line_cost"], Decimal("250.00"))
+        self.assertFalse(by_name["لاته"]["is_complete"])
+        self.assertEqual(by_name["لاته"]["total_cost"], Decimal("0.00"))
+
+        only_incomplete = self.client.get(
+            self.url("cafe-recipe-library"), {"incomplete": "true"}
+        )
+        self.assertEqual(
+            [item["product_name"] for item in only_incomplete.data["products"]],
+            ["لاته"],
+        )
+        only_complete = self.client.get(
+            self.url("cafe-recipe-library"), {"incomplete": "false"}
+        )
+        self.assertEqual(
+            [item["product_name"] for item in only_complete.data["products"]],
+            ["اسپرسو"],
+        )
+        searched = self.client.get(self.url("cafe-recipe-library"), {"q": "لاته"})
+        self.assertEqual(searched.data["count"], 1)
+        self.assertEqual(searched.data["products"][0]["product_name"], "لاته")
+
+    def test_access_and_invalid_files(self):
+        self.authenticate(self.staff)
+        denied_read = self.client.get(self.url("cafe-recipe-library"))
+        self.assertEqual(denied_read.status_code, status.HTTP_403_FORBIDDEN)
+        denied_upload = self._upload([("اسپرسو", "شیر", 100)])
+        self.assertEqual(denied_upload.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.authenticate(self.accountant)
+        self.assertEqual(
+            self.client.get(self.url("cafe-recipe-library")).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self._upload([("اسپرسو", "شیر", 100)]).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.authenticate(self.manager)
+        missing_column = self._upload(
+            [("اسپرسو", "شیر")], headers=["نام محصول", "نام ماده اولیه"]
+        )
+        self.assertEqual(missing_column.status_code, status.HTTP_400_BAD_REQUEST)
+        header_only = self._upload([])
+        self.assertEqual(header_only.status_code, status.HTTP_400_BAD_REQUEST)
+        bad_extension = self.client.post(
+            self.url("cafe-recipe-import-job-list"),
+            {"file": self._file([("اسپرسو", "شیر", 100)], filename="recipes.csv")},
+            format="multipart",
+        )
+        self.assertEqual(bad_extension.status_code, status.HTTP_400_BAD_REQUEST)
+        good = self._upload([("اسپرسو", "شیر", 100)])
+        self.assertEqual(good.status_code, status.HTTP_201_CREATED)
+        missing_file = self.client.post(
+            self.url("cafe-recipe-import-job-list"), {}, format="multipart"
+        )
+        self.assertEqual(missing_file.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(RecipeImportJob.objects.count(), 1)
+        self.assertEqual(RecipeImportRow.objects.count(), 1)
+
+    def test_other_cafe_cannot_read_job_or_rows(self):
+        self.authenticate(self.manager)
+        created = self._upload([("اسپرسو", "شیر", 100)])
+        job_id = created.data["id"]
+        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
+        other_manager = User.objects.create_user(
+            username="second_manager", password="Second-pass-2026"
+        )
+        CafeEmployee.objects.create(
+            cafe=other_cafe,
+            user=other_manager,
+            role=CafeEmployee.Role.MANAGER,
+        )
+        self.authenticate(other_manager)
+        self.assertEqual(
+            self.client.get(
+                reverse(
+                    "cafe-recipe-import-job-detail",
+                    kwargs={"cafe_slug": "second-cafe", "pk": job_id},
+                )
+            ).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+        row_id = RecipeImportRow.objects.get(job_id=job_id).pk
+        self.assertEqual(
+            self.client.patch(
+                reverse(
+                    "cafe-recipe-import-row-detail",
+                    kwargs={"cafe_slug": "second-cafe", "job_pk": job_id, "pk": row_id},
+                ),
+                {"is_ignored": True},
+                format="json",
+            ).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+    def test_yield_input_errors_are_cleared_after_patch(self):
+        self.authenticate(self.manager)
+        headers = ["نام محصول", "نام ماده اولیه", "مقدار مصرف", "بازده"]
+        created = self._upload([("اسپرسو", "شیر", 100, "صفر")], headers=headers)
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
+        job = RecipeImportJob.objects.get(pk=created.data["id"])
+        row = job.rows.get()
+        self.assertEqual(row.status, RecipeImportRow.Status.NEEDS_REVIEW)
+        self.assertIn("باید عدد باشد", " ".join(row.errors))
+
+        fixed = self.client.patch(
+            self.url("cafe-recipe-import-row-detail", job_pk=job.pk, pk=row.pk),
+            {"yield_quantity": "2.5"},
+            format="json",
+        )
+        self.assertEqual(fixed.status_code, status.HTTP_200_OK)
+        self.assertEqual(fixed.data["status"], "valid")
+        self.assertEqual(fixed.data["errors"], [])
+        self.assertEqual(Decimal(fixed.data["yield_quantity"]), Decimal("2.500"))

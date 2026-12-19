@@ -21,6 +21,7 @@ from .models import (
     RoasteryCart,
     RoasteryCartItem,
     RoasteryEmployee,
+    RoasteryInventoryMovement,
     RoasteryPartnershipRequest,
     RoasteryProduct,
     RoasteryProductReview,
@@ -2644,3 +2645,380 @@ class RoasteryProductReviewTests(RoasteryCommerceTestCase):
                 RoasteryProductReview.objects.create(
                     roastery_product=self.product, user=self.buyer, rating=rating
                 )
+
+
+class RoasteryInventoryAndReportTests(RoasteryCommerceTestCase):
+    def test_variant_create_and_edit_record_stock_movements(self):
+        self.client.force_authenticate(self.owner)
+        created = self.client.post(
+            reverse("roastery-variant-list", args=[self.product.pk]),
+            {
+                "quantity": 500,
+                "unit": RoasteryProductVariant.Unit.GRAM,
+                "price": "700000.00",
+                "stock_quantity": 7,
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
+        variant = RoasteryProductVariant.objects.get(pk=created.data["id"])
+        opening = variant.movements.get()
+        self.assertEqual(opening.movement_type, RoasteryInventoryMovement.Type.OPENING)
+        self.assertEqual(opening.quantity_delta, 7)
+        self.assertEqual(opening.stock_after, 7)
+        self.assertEqual(opening.created_by, self.owner)
+        self.assertEqual(opening.roastery, self.roastery)
+
+        empty = self.client.post(
+            reverse("roastery-variant-list", args=[self.product.pk]),
+            {
+                "quantity": 1000,
+                "unit": RoasteryProductVariant.Unit.GRAM,
+                "price": "900000.00",
+                "stock_quantity": 0,
+            },
+            format="json",
+        )
+        self.assertEqual(empty.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(
+            RoasteryProductVariant.objects.get(pk=empty.data["id"]).movements.count(), 0
+        )
+
+        unchanged = self.client.patch(
+            reverse("roastery-variant-detail", args=[self.product.pk, variant.pk]),
+            {"price": "710000.00"},
+            format="json",
+        )
+        self.assertEqual(unchanged.status_code, status.HTTP_200_OK)
+        self.assertEqual(variant.movements.count(), 1)
+
+        changed = self.client.patch(
+            reverse("roastery-variant-detail", args=[self.product.pk, variant.pk]),
+            {"stock_quantity": 9},
+            format="json",
+        )
+        self.assertEqual(changed.status_code, status.HTTP_200_OK)
+        edit = variant.movements.order_by("-id").first()
+        self.assertEqual(edit.movement_type, RoasteryInventoryMovement.Type.ADJUSTMENT)
+        self.assertEqual(edit.quantity_delta, 2)
+        self.assertEqual(edit.stock_after, 9)
+
+    def test_checkout_and_cancel_record_sale_and_return_movements(self):
+        checkout = self.checkout()
+        self.assertEqual(checkout.status_code, status.HTTP_201_CREATED)
+        order = RoasteryPurchaseOrder.objects.get()
+        sale = self.variant.movements.get()
+        self.assertEqual(sale.movement_type, RoasteryInventoryMovement.Type.SALE)
+        self.assertEqual(sale.quantity_delta, -2)
+        self.assertEqual(sale.stock_after, 8)
+        self.assertEqual(sale.order, order)
+        self.assertEqual(sale.reference, order.order_number)
+        self.assertEqual(sale.created_by, self.buyer)
+
+        self.client.force_authenticate(self.buyer)
+        cancelled = self.client.post(reverse("market-order-cancel", args=[order.pk]))
+        self.assertEqual(cancelled.status_code, status.HTTP_200_OK)
+        movements = list(
+            self.variant.movements.order_by("id").values_list(
+                "movement_type", "quantity_delta", "stock_after"
+            )
+        )
+        self.assertEqual(
+            movements,
+            [
+                ("sale", -2, 8),
+                ("cancel_return", 2, 10),
+            ],
+        )
+
+    def test_adjust_stock_validates_input_and_is_admin_only(self):
+        url = reverse("roastery-inventory-adjust", args=[self.variant.pk])
+        self.client.force_authenticate(self.staff)
+        denied = self.client.post(
+            url, {"delta": 3, "note": "شمارش انبار"}, format="json"
+        )
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+        outsider = User.objects.create_user(username="inventory_outsider")
+        self.client.force_authenticate(outsider)
+        self.assertEqual(
+            self.client.get(reverse("roastery-inventory")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(self.owner)
+        adjusted = self.client.post(
+            url, {"delta": 5, "note": "شمارش انبار"}, format="json"
+        )
+        self.assertEqual(adjusted.status_code, status.HTTP_200_OK, adjusted.data)
+        self.assertEqual(adjusted.data["stock_quantity"], 15)
+        self.variant.refresh_from_db()
+        self.assertEqual(self.variant.stock_quantity, 15)
+        movement = self.variant.movements.get()
+        self.assertEqual(
+            movement.movement_type, RoasteryInventoryMovement.Type.ADJUSTMENT
+        )
+        self.assertEqual(movement.quantity_delta, 5)
+        self.assertEqual(movement.stock_after, 15)
+        self.assertEqual(movement.note, "شمارش انبار")
+        self.assertEqual(movement.created_by, self.owner)
+
+        for payload, field in (
+            ({"delta": 0, "note": "صفر"}, "delta"),
+            ({"delta": -16, "note": "بیش از موجودی"}, "delta"),
+            ({"delta": "abc", "note": "نامعتبر"}, "delta"),
+            ({"delta": 2.5, "note": "اعشار"}, "delta"),
+            ({"delta": 2, "note": "  "}, "note"),
+        ):
+            response = self.client.post(url, payload, format="json")
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, payload)
+            self.assertIn(field, response.data)
+        self.assertEqual(self.variant.movements.count(), 1)
+
+        _, other_variant, _ = self.create_other_roastery()
+        missing = self.client.post(
+            reverse("roastery-inventory-adjust", args=[other_variant.pk]),
+            {"delta": 1, "note": "دیگری"},
+            format="json",
+        )
+        self.assertEqual(missing.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_stock_movements_endpoint_and_ledger_filters(self):
+        self.checkout()
+        order = RoasteryPurchaseOrder.objects.get()
+        self.client.force_authenticate(self.buyer)
+        self.client.post(reverse("market-order-cancel", args=[order.pk]))
+
+        self.client.force_authenticate(self.staff)
+        per_variant = self.client.get(
+            reverse(
+                "roastery-variant-stock-movements",
+                args=[self.product.pk, self.variant.pk],
+            )
+        )
+        self.assertEqual(per_variant.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [row["movement_type"] for row in per_variant.data],
+            ["cancel_return", "sale"],
+        )
+        self.assertEqual(per_variant.data[0]["created_by_name"], self.buyer.username)
+
+        ledger = self.client.get(reverse("roastery-inventory-movements"))
+        self.assertEqual(ledger.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(ledger.data), 2)
+        filtered = self.client.get(
+            reverse("roastery-inventory-movements"), {"type": "sale"}
+        )
+        self.assertEqual(len(filtered.data), 1)
+        self.assertEqual(filtered.data[0]["movement_type"], "sale")
+        invalid_type = self.client.get(
+            reverse("roastery-inventory-movements"), {"type": "unknown"}
+        )
+        self.assertEqual(invalid_type.status_code, status.HTTP_400_BAD_REQUEST)
+        invalid_variant = self.client.get(
+            reverse("roastery-inventory-movements"), {"variant": "abc"}
+        )
+        self.assertEqual(invalid_variant.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_inventory_report_filters_and_exports(self):
+        self.client.force_authenticate(self.owner)
+        report = self.client.get(reverse("roastery-inventory"))
+        self.assertEqual(report.status_code, status.HTTP_200_OK)
+        self.assertEqual(report.data["low_stock_threshold"], 5)
+        self.assertEqual(report.data["summary"]["variant_count"], 1)
+        self.assertEqual(report.data["summary"]["total_units"], 10)
+        self.assertEqual(report.data["summary"]["low_stock_count"], 0)
+        self.assertEqual(
+            report.data["summary"]["stock_value"], Decimal("6400000.00")
+        )
+        row = report.data["variants"][0]
+        self.assertEqual(row["package_size"], "250 گرم")
+        self.assertFalse(row["is_low_stock"])
+
+        low = self.client.get(
+            reverse("roastery-inventory"), {"low_stock": "true", "threshold": 10}
+        )
+        self.assertEqual(low.data["summary"]["variant_count"], 1)
+        self.assertTrue(low.data["variants"][0]["is_low_stock"])
+        high = self.client.get(
+            reverse("roastery-inventory"), {"low_stock": "false", "threshold": 10}
+        )
+        self.assertEqual(high.data["summary"]["variant_count"], 0)
+        self.assertEqual(
+            self.client.get(
+                reverse("roastery-inventory"), {"low_stock": "maybe"}
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("roastery-inventory"), {"threshold": "-1"}
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        searched = self.client.get(reverse("roastery-inventory"), {"search": "بلند"})
+        self.assertEqual(searched.data["summary"]["variant_count"], 1)
+        missing = self.client.get(reverse("roastery-inventory"), {"search": "چیزی"})
+        self.assertEqual(missing.data["summary"]["variant_count"], 0)
+
+        csv_response = self.client.get(reverse("roastery-inventory"), {"export": "csv"})
+        self.assertEqual(csv_response.status_code, status.HTTP_200_OK)
+        self.assertTrue(csv_response["Content-Type"].startswith("text/csv"))
+        content = csv_response.content.decode("utf-8-sig")
+        self.assertTrue(content.startswith("شناسه بسته,نام محصول,کد محصول,بسته,"))
+
+        xlsx_response = self.client.get(
+            reverse("roastery-inventory"), {"export": "xlsx"}
+        )
+        self.assertEqual(xlsx_response.status_code, status.HTTP_200_OK)
+        from openpyxl import load_workbook
+
+        workbook = load_workbook(BytesIO(xlsx_response.content))
+        sheet = workbook.active
+        self.assertEqual(sheet.cell(row=1, column=2).value, "نام محصول")
+        self.assertEqual(sheet.cell(row=2, column=2).value, "بلند خانه")
+        self.assertEqual(sheet.cell(row=2, column=5).value, 10)
+        self.assertEqual(
+            self.client.get(reverse("roastery-inventory"), {"export": "pdf"}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_sales_report_uses_range_excludes_cancelled_and_exports(self):
+        self.checkout()
+        order = RoasteryPurchaseOrder.objects.get()
+        self.client.force_authenticate(self.owner)
+        self.client.post(
+            reverse("roastery-order-status", args=[order.pk]),
+            {"status": RoasteryPurchaseOrder.Status.PROCESSING},
+            format="json",
+        )
+        self.client.post(
+            reverse("roastery-order-status", args=[order.pk]),
+            {"status": RoasteryPurchaseOrder.Status.SHIPPED},
+            format="json",
+        )
+        self.client.post(
+            reverse("roastery-order-status", args=[order.pk]),
+            {"status": RoasteryPurchaseOrder.Status.DELIVERED},
+            format="json",
+        )
+
+        add_to_cart(
+            user=self.buyer, roastery_product_variant=self.variant, quantity=1
+        )
+        second_cart = RoasteryCart.objects.get(
+            customer__user=self.buyer, status=RoasteryCart.Status.ACTIVE
+        )
+        self.client.force_authenticate(self.buyer)
+        second = self.checkout(cart=second_cart.id)
+        self.assertEqual(second.status_code, status.HTTP_201_CREATED)
+        second_order = RoasteryPurchaseOrder.objects.exclude(pk=order.pk).get()
+        self.client.force_authenticate(self.owner)
+        cancel_response = self.client.post(
+            reverse("roastery-order-status", args=[second_order.pk]),
+            {"status": RoasteryPurchaseOrder.Status.CANCELLED},
+            format="json",
+        )
+        self.assertEqual(cancel_response.status_code, status.HTTP_200_OK)
+
+        today = timezone.localdate()
+        report = self.client.get(
+            reverse("roastery-report-sales"),
+            {"from": today.isoformat(), "to": today.isoformat()},
+        )
+        self.assertEqual(report.status_code, status.HTTP_200_OK)
+        self.assertEqual(report.data["summary"]["order_count"], 1)
+        self.assertEqual(report.data["summary"]["cancelled_count"], 1)
+        self.assertEqual(report.data["summary"]["revenue"], Decimal("1280000.00"))
+        self.assertEqual(report.data["summary"]["shipping"], Decimal("45000.00"))
+        self.assertEqual(report.data["summary"]["total"], Decimal("1325000.00"))
+        self.assertEqual(report.data["summary"]["item_quantity"], 2)
+        line = report.data["products"][0]
+        self.assertEqual(line["product_name"], "بلند خانه")
+        self.assertEqual(line["package_size"], "250 گرم")
+        self.assertEqual(line["quantity"], 2)
+        self.assertEqual(line["revenue"], Decimal("1280000.00"))
+        self.assertEqual(line["order_count"], 1)
+
+        old = self.client.get(
+            reverse("roastery-report-sales"),
+            {"from": "2020-01-01", "to": "2020-01-31"},
+        )
+        self.assertEqual(old.data["summary"]["order_count"], 0)
+        self.assertEqual(old.data["products"], [])
+
+        invalid_range = self.client.get(
+            reverse("roastery-report-sales"),
+            {"from": today.isoformat(), "to": "2020-01-01"},
+        )
+        self.assertEqual(invalid_range.status_code, status.HTTP_400_BAD_REQUEST)
+        invalid_date = self.client.get(
+            reverse("roastery-report-sales"), {"from": "not-a-date"}
+        )
+        self.assertEqual(invalid_date.status_code, status.HTTP_400_BAD_REQUEST)
+
+        csv_response = self.client.get(
+            reverse("roastery-report-sales"), {"export": "csv"}
+        )
+        self.assertEqual(csv_response.status_code, status.HTTP_200_OK)
+        content = csv_response.content.decode("utf-8-sig")
+        self.assertIn("نام محصول,بسته,تعداد سفارش,تعداد فروش,درآمد", content)
+        self.assertIn("بلند خانه,250 گرم,1,2,1280000.00", content)
+
+        xlsx_response = self.client.get(
+            reverse("roastery-report-sales"), {"export": "xlsx"}
+        )
+        self.assertEqual(xlsx_response.status_code, status.HTTP_200_OK)
+        from openpyxl import load_workbook
+
+        workbook = load_workbook(BytesIO(xlsx_response.content))
+        sheet = workbook.active
+        self.assertEqual(sheet.cell(row=1, column=1).value, "نام محصول")
+        self.assertEqual(sheet.cell(row=2, column=1).value, "بلند خانه")
+        self.assertEqual(sheet.cell(row=2, column=4).value, 2)
+
+    def test_outstanding_report_tracks_unpaid_orders_and_buyers(self):
+        self.checkout()
+        order = RoasteryPurchaseOrder.objects.get()
+        self.client.force_authenticate(self.owner)
+        report = self.client.get(reverse("roastery-report-outstanding"))
+        self.assertEqual(report.status_code, status.HTTP_200_OK)
+        self.assertEqual(report.data["summary"]["order_count"], 1)
+        self.assertEqual(report.data["summary"]["buyer_count"], 1)
+        self.assertEqual(report.data["summary"]["outstanding"], Decimal("1325000.00"))
+        buyer = report.data["buyers"][0]
+        self.assertEqual(buyer["buyer_type"], "customer")
+        self.assertEqual(buyer["buyer_name"], "سارا محمدی")
+        self.assertEqual(buyer["order_count"], 1)
+        self.assertEqual(report.data["orders"][0]["order_number"], order.order_number)
+
+        csv_response = self.client.get(
+            reverse("roastery-report-outstanding"), {"export": "csv"}
+        )
+        self.assertEqual(csv_response.status_code, status.HTTP_200_OK)
+        self.assertIn(
+            "نوع خریدار,نام خریدار,تعداد سفارش,مبلغ بدهی",
+            csv_response.content.decode("utf-8-sig"),
+        )
+
+        order.payment_status = "PAID"
+        order.save(update_fields=["payment_status"])
+        paid = self.client.get(reverse("roastery-report-outstanding"))
+        self.assertEqual(paid.data["summary"]["order_count"], 0)
+        self.assertEqual(paid.data["summary"]["outstanding"], Decimal("0.00"))
+        xlsx_response = self.client.get(
+            reverse("roastery-report-outstanding"), {"export": "xlsx"}
+        )
+        self.assertEqual(xlsx_response.status_code, status.HTTP_200_OK)
+
+    def test_report_inventory_endpoint_matches_inventory_view(self):
+        self.client.force_authenticate(self.staff)
+        response = self.client.get(
+            reverse("roastery-report-inventory"), {"low_stock": "false"}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["summary"]["variant_count"], 1)
+        csv_response = self.client.get(
+            reverse("roastery-report-inventory"), {"export": "csv"}
+        )
+        self.assertEqual(csv_response.status_code, status.HTTP_200_OK)
+        self.assertTrue(csv_response["Content-Type"].startswith("text/csv"))

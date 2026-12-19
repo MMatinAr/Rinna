@@ -52,6 +52,8 @@
 14. فاز کافه ۱۲ (سفارش‌های تأمین و پیشنهاد قیمت منو): endpoint تجمیعی `supply-orders/` برای سفارش‌های رستری/توزیع‌کننده با تأیید تحویل/لغو متصل به سرویس منبع، ثبت رسید خرید برای سفارش رستری تحویل‌شده با نگاشت کاتالوگ و تبدیل واحد، و پیشنهاد بازبینی قیمت محصول/افزودنی پس از تغییر میانگین بهای ماده در هر رسید خرید با بررسی/رد فقط توسط مدیر و بدون تغییر خودکار قیمت.
 15. فاز کافه ۱۳ (API مشتری و تنظیمات عملیاتی): autocomplete مشتری در پروفایل‌های پلتفرم با حداقل ۲ کاراکتر، مدیریت روش‌های پرداخت ثابت با اعتبارسنجی روش غیرفعال در تسویه، مدل تنظیمات عملیاتی (`timezone`، `allow_negative_stock`، `allow_discounts`) با اعمال واقعی در کسر انبار و تخفیف فاکتورها، endpointهای `settings/` و `operational-policies/`، و فهرست فاکتورهای باز هر میز.
 16. فاز کافه ۱۴ (انتشار نسخه‌دار منوی دیجیتال — کامیت `d0449f3`، مایگریشن‌های `cafes/0022` و `0023`): مدل `DigitalMenuPublication` با snapshot غیرقابل‌تغییر JSON و `scan_count`، فیلد `active_publication` روی تنظیمات، سرویس‌های انتشار/لغو انتشار، مسیرهای مدیر `POST /cafe/<slug>/digital-menu/publication/`، `POST .../unpublish/` و `GET .../stats/`، مسیر عمومی قرارداد `GET /public/cafes/<slug>/menu/` با شکل `{cafe, publication, settings, categories, items}`، سرو منوی عمومی قبلی و منوی QR از snapshot فعال (۴۰۴ در نبود نسخهٔ فعال)، نگاشت `is_published` در PATCH تنظیمات به انتشار/لغو نسخه‌دار (اتمیک با قفل ردیف تنظیمات)، الزام نسخهٔ فعال برای ثبت سفارش عمومی، و تست‌های `DigitalMenuPublicationTests`. اصلاحات پس از ریویو: مایگریشن داده‌ای `0023` برای ساخت نسخهٔ ۱ کافه‌هایی که قبلاً `is_published=True` داشتند، throttle (`cafe-qr`) و حذف احراز هویت روی دو مسیر عمومی منو، افزودن `companionGroups` به آیتم‌های قرارداد جدید، و برگشت اتمیک PATCH هنگام خطای انتشار. جزئیات در `docs/DIGITAL_MENU_ORDERS_ERD_FA.md` و بخش منوی دیجیتال یادداشت‌ها.
+17. فاز کافه ۱۵ (ورود مرحله‌ای اکسل رسپی و کتابخانه رسپی — مایگریشن `cafes/0027`): مدل‌های `RecipeImportJob`/`RecipeImportRow`، بارگذاری فایل با ستون‌های اختیاری خروجی/بازده و واحد خروجی، ارزیابی ردیف‌ها به وضعیت‌های `valid`/`needs_review`/`duplicate`/`ignored` (تکراری هم‌مقدار `duplicate` و با مقدار متفاوت `needs_review`؛ ردیف ناقص/مبهم commit را مسدود می‌کند)، اصلاح/نادیده‌گرفتن ردیف (`is_ignored`)، مسیرهای `menu/recipes/imports/...` و کتابخانهٔ رسپی `menu/recipes/library/` با بهای واحد و جمع هزینه و فیلترهای `q`/`incomplete`.
+18. فاز رستری ۲ و توزیع‌کننده (دفتر گردش موجودی و گزارش‌ها، صورت‌حساب/تسویه): مدل `RoasteryInventoryMovement` (مایگریشن `roasteries/0016`) با ثبت خودکار در ساخت/ویرایش واریانت، فروش و برگشت لغو خریدار؛ اصلاح موجودی فقط مدیر با علت اجباری؛ گزارش‌های فروش/موجودی/بدهکاران رستری و مسیرهای `inventory/` با خروجی CSV/XLSX؛ مدل‌های `DistributorInvoice` و `DistributorPayment` (مایگریشن `commerce/0004`) با صدور تکرارپذیر صورت‌حساب، ثبت پرداخت با سقف مانده و به‌روزرسانی خودکار `payment_status` (با احتساب اعتبار مرجوعی‌های تأییدشده)، فهرست صورت‌حساب/پرداخت‌ها برای شرکت پخش و صورت‌حساب‌های کافه در `procurement/invoices/`، گزارش‌های فروش/موجودی/مانده‌های سررسیدگذشته توزیع‌کننده با خروجی CSV/XLSX؛ اصلاح امضای اکشن‌های `CafeProcurementViewSet` برای پذیرش `cafe_slug` و افزودن ردیف لحظه‌ای گزارش/خروجی.
 
 آمار سلامت (۲۰۲۶-۱۲-۱۹): `manage.py check` بدون خطا، `makemigrations --check --dry-run` بدون تغییر؛ اجرای کامل `manage.py test --noinput` با ۴۷۲ تست سبز در حدود ۲۲۰۸ ثانیه (بدون هشدار `min_value` در DRF). تست‌ها حتماً با `--noinput` اجرا شوند تا پرسش دیتابیس تست پیش نیاید. مایگریشن‌های موجود در کد: `accounts/0001..0004`، `leads` و `marketplace` اولیه، `roasteries/0001..0004` و `0012..0015`، `cafes/0001..0025` (0022 شامل `DigitalMenuPublication` و `active_publication`؛ 0023 داده‌ای برای backfill منوهای منتشرشدهٔ قبلی؛ 0024 قیدهای کیفیت ردیف رسید خرید؛ 0025 فیلد `due_date` رسید خرید)، `commerce/0001..0003` (0003 مدل‌های مرجوعی توزیع‌کننده)، `finance/0001..0003` (0003 برای بازگشایی دوره و اتصال سند اصلاحی؛ و `token_blacklist`).
 
@@ -277,6 +279,12 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 | CRUD `/roastery/shipping-methods/` | عضو (نوشتن: مدیر) |
 | `GET /roastery/orders/` و `GET /roastery/orders/<id>/` | عضو |
 | `POST /roastery/orders/<id>/status/` | مدیر (طبق نقشهٔ انتقال) |
+| `GET /roastery/products/<product_pk>/variants/<id>/stock-movements/` | عضو — گردش موجودی همان بسته |
+| `GET /roastery/inventory/` و `GET /roastery/reports/inventory/` | عضو — گزارش موجودی با فیلترهای `low_stock`، `threshold` (پیش‌فرض ۵) و `search`؛ `?export=csv\|xlsx` |
+| `GET /roastery/inventory/movements/` | عضو — دفتر گردش موجودی با فیلترهای `variant` و `type` (`opening`/`adjustment`/`sale`/`cancel_return`) |
+| `POST /roastery/inventory/<id>/adjustments/` | فقط مدیر — اصلاح موجودی بسته با `delta` عدد صحیح غیرصفر و `note` اجباری |
+| `GET /roastery/reports/sales/` | عضو — گزارش فروش بازهٔ شامل `from`/`to` (پیش‌فرض ۳۰ روز) به تفکیک محصول؛ سفارش لغوشده جدا شمرده می‌شود؛ `?export=csv\|xlsx` |
+| `GET /roastery/reports/outstanding/` | عضو — سفارش‌های غیرلغو و غیرپرداخت‌شده به تفکیک خریدار (کافه/مشتری)؛ `?export=csv\|xlsx` |
 | `POST /roastery/partnership-requests/` | عمومی + throttle |
 
 ### بازار رستری — `/market/`
@@ -350,6 +358,7 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 | `GET/POST /cafe/<slug>/procurement/orders/` | خواندن عضو فعال، ثبت مدیر یا حسابدار — سفارش خرید از شرکت پخش (`Idempotency-Key` اختیاری) |
 | `POST /cafe/<slug>/procurement/orders/<id>/cancel/` | عضو فعال کافه — لغو سفارش در وضعیت‌های `pending/accepted/processing` |
 | `POST /cafe/<slug>/procurement/orders/<id>/receive/` | مدیر یا حسابدار — دریافت کالا و ساخت رسید خرید با ورود انبار |
+| `GET /cafe/<slug>/procurement/invoices/` | عضو فعال کافه — صورت‌حساب‌های صادرشدهٔ شرکت‌های پخش برای سفارش‌های همین کافه همراه با مبالغ و مانده |
 | `GET /cafe/<slug>/menu-price-proposals/`، `<id>/`، `POST .../<id>/review/` | فقط مدیر کافه — پیشنهادهای بازبینی قیمت و بررسی/رد آن‌ها |
 | `GET/POST /cafe/<slug>/inventory/ingredients/` و `GET/PATCH/DELETE .../<id>/` | خواندن عضو، نوشتن مدیر (`?low_stock=true` و `?active=true`؛ حذف = غیرفعال‌سازی؛ `average_cost` خواندنی) |
 | `GET/POST /cafe/<slug>/inventory/transactions/` و `GET .../<id>/` | خواندن عضو، ثبت دستی مدیر (`purchase`، `waste`، `adjustment`؛ کسر/بازگشت سفارش خودکار؛ `purchase_return` فقط با ابطال رسید خرید) |
@@ -358,6 +367,9 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 | `POST /cafe/<slug>/purchase-receipts/<id>/void/` | مدیر یا حسابدار؛ ابطال بدون حذف با بازگشت موجودی و بازمحاسبهٔ بهای میانگین؛ `Idempotency-Key` اختیاری |
 | `GET/POST/PATCH/DELETE /cafe/<slug>/menu/products/<pid>/recipe/` و `addons/<aid>/recipe/` | خواندن عضو، نوشتن مدیر (دستور تهیه برای محصول و افزودنی) |
 | `POST /cafe/<slug>/menu/recipes/import/` | فقط مدیر — ورود فایل XLSX (`file`) با ستون‌های «نام محصول»، «نام ماده اولیه»، «مقدار مصرف»؛ اتمیک و با گزارش خطای ردیف‌ها؛ نسخهٔ رسپی محصولات تغییرکرده افزایش می‌یابد |
+| `GET/POST /cafe/<slug>/menu/recipes/imports/`، `GET .../<job_id>/`، `POST .../<job_id>/validate/` و `.../commit/` | فقط مدیر — ورود مرحله‌ای اکسل رسپی (`file` با ستون‌های «نام محصول»، «نام ماده اولیه»، «مقدار مصرف» و ستون‌های اختیاری خروجی/بازده و واحد خروجی)؛ هر ردیف وضعیت `valid`/`needs_review`/`duplicate`/`ignored` دارد؛ commit تا رفع ردیف‌های باز مسدود است؛ تکراری هم‌مقدار `duplicate` و با مقدار متفاوت `needs_review` است |
+| `GET /cafe/<slug>/menu/recipes/imports/<job_id>/rows/` و `PATCH .../rows/<row_id>/` | فقط مدیر — فهرست ردیف‌ها (`?status=`) و اصلاح مقدار/واحد/نام ماده/خروجی یا نادیده‌گرفتن ردیف (`is_ignored`) |
+| `GET /cafe/<slug>/menu/recipes/library/` | عضو — کتابخانهٔ رسپی محصولات غیربایگانی با مواد، مقدار، بهای واحد (`average_cost`) و جمع هزینه؛ فیلترهای `q`/`search` و `incomplete=true` |
 | `POST /cafe/<slug>/menu/products/bulk/` | فقط مدیر — عملیات گروهی روی `product_ids`: تغییر `status`، `category` (یا `null` برای حذف دسته) و `price_change_type` (`percent`/`amount`) با `price_change_value`؛ در صورت خطا هیچ تغییری ثبت نمی‌شود |
 | `GET /cafe/<slug>/menu/products/<pid>/cost-preview/` و `.../addons/<aid>/cost-preview/` | عضو — پیش‌نمایش بهای تمام‌شده از رسپی و میانگین بهای مواد |
 | CRUD `/cafe/<slug>/menu/categories/` | عضو (نوشتن: مدیر) |
@@ -390,7 +402,14 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 | `GET /commerce/distributor/products/<id>/stock-movements/` | کارمند شرکت پخش | گردش موجودی/رزرو |
 | `GET /commerce/distributor/orders/` و `GET .../<id>/` | کارمند شرکت پخش | سفارش‌های خرید کافه‌ها از این شرکت |
 | `POST /commerce/distributor/orders/<id>/status/` | هر نقش شرکت پخش | تغییر وضعیت سفارش طبق ماشین وضعیت با رزرو/کسر موجودی و ثبت رویداد |
-| `GET /commerce/distributor/returns/` و `POST .../<id>/review/` | مدیر/فروش/انبار شرکت پخش — فهرست مرجوعی‌ها و تأیید یا رد (`action`: `approved`/`rejected`، `note`)؛ با تأیید، موجودی کافه کم و موجودی پخش زیاد، رسید خرید و سند حسابداری متناسب اصلاح می‌شود |
+| `GET /commerce/distributor/returns/` و `POST .../<id>/review/` | مدیر/فروش/انبار شرکت پخش — فهرست مرجوعی‌ها و تأیید یا رد (`action`: `approved`/`rejected`، `note`)؛ با تأیید، موجودی کافه کم و موجودی پخش زیاد، رسید خرید و سند حسابداری متناسب اصلاح می‌شود و اعتبار مرجوعی از ماندهٔ سفارش و وضعیت پرداخت کم می‌شود |
+| `GET/POST /commerce/distributor/orders/<id>/invoice/` | خواندن: هر عضو شرکت پخش (در نبود صورت‌حساب ۴۰۴)؛ صدور: مالک یا فروش — صدور تکرارپذیر صورت‌حساب سفارش (`INV-...`؛ سفارش لغوشده ۴۰۰)؛ مبالغ به‌صورت زنده از سفارش، مرجوعی‌های تأییدشده و پرداخت‌ها محاسبه می‌شوند |
+| `GET/POST /commerce/distributor/orders/<id>/payments/` | خواندن: هر عضو؛ ثبت پرداخت: مالک یا فروش — `amount`، `method` (`cash`/`card`/`transfer`/`cheque`/`other`)، `reference`، `note`، `paid_at` اختیاری؛ مبلغ از ماندهٔ بدهی بیشتر نشود؛ `payment_status` سفارش خودکار به‌روز می‌شود؛ سفارش دارای پرداخت قابل لغو نیست |
+| `GET /commerce/distributor/invoices/` و `GET .../<id>/` | هر عضو شرکت پخش — فهرست صورت‌حساب‌ها با فیلترهای `cafe`، `payment_status` و `search`؛ جزئیات شامل ردیف‌ها، پرداخت‌ها، اعتبار مرجوعی و مانده |
+| `GET /commerce/distributor/payments/` و `GET .../<id>/` | هر عضو شرکت پخش — فهرست پرداخت‌ها با فیلترهای `cafe`، `order` و `method` |
+| `GET /commerce/distributor/reports/sales/` | هر عضو شرکت پخش — گزارش فروش بازهٔ شامل `from`/`to` (پیش‌فرض ۳۰ روز) به تفکیک محصول و کافه؛ سفارش لغوشده جدا شمرده می‌شود؛ `?export=csv\|xlsx` |
+| `GET /commerce/distributor/reports/inventory/` | هر عضو شرکت پخش — موجودی، رزروشده و قابل فروش با فیلترهای `low_stock` و `search` و ارزش موجودی؛ `?export=csv\|xlsx` |
+| `GET /commerce/distributor/reports/outstanding/` | هر عضو شرکت پخش — مانده‌های تسویه‌نشده به تفکیک کافه و سفارش با `term_days` (پیش‌فرض ۳۰) برای تشخیص سررسیدگذشته؛ `?export=csv\|xlsx` |
 
 ### حسابداری کافه — `/cafe/<slug>/finance/`
 | متد و مسیر | دسترسی | کار |

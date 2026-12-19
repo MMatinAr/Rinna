@@ -65,9 +65,14 @@ from .models import (
     ProductCategory,
     ProductRecipeItem,
     PurchaseReceipt,
+    RecipeImportJob,
+    RecipeImportRow,
     Supplier,
 )
 from .serializers import (
+    RecipeImportJobSerializer,
+    RecipeImportRowSerializer,
+    RecipeImportRowUpdateSerializer,
     AddonRecipeItemSerializer,
     AddonSerializer,
     CafeOperationalSettingsSerializer,
@@ -153,7 +158,12 @@ from .services import (
     build_sales_report,
     build_shifts_report,
     bulk_update_cafe_products,
+    build_recipe_library,
+    commit_recipe_import_job,
+    create_recipe_import_job,
     import_product_recipes,
+    update_recipe_import_row,
+    validate_recipe_import_job,
     build_table_qr_png,
     build_cafe_settings_payload,
     close_cafe_shift,
@@ -1699,6 +1709,107 @@ class RecipeImportView(CafeAccessMixin, APIView):
         return Response(data, status=status.HTTP_200_OK)
 
 
+class RecipeImportJobViewSet(CafeAccessMixin, viewsets.ViewSet):
+    """Staged recipe workbook imports: upload, inspect, validate and commit."""
+
+    read_roles = frozenset(
+        {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
+    )
+    write_roles = frozenset({CafeEmployee.Role.MANAGER})
+
+    def get_queryset(self):
+        return RecipeImportJob.objects.filter(
+            cafe=self.membership.cafe
+        ).prefetch_related("rows__product", "rows__ingredient")
+
+    def create(self, request, *args, **kwargs):
+        upload = request.FILES.get("file")
+        if upload is None:
+            raise ValidationError({"file": "فایل اکسل را انتخاب کنید."})
+        job = run_service(
+            create_recipe_import_job,
+            cafe=self.membership.cafe,
+            user=request.user,
+            excel_file=upload,
+        )
+        job = self.get_queryset().get(pk=job.pk)
+        return Response(
+            RecipeImportJobSerializer(job).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    def retrieve(self, request, pk=None, *args, **kwargs):
+        job = get_object_or_404(self.get_queryset(), pk=pk)
+        return Response(RecipeImportJobSerializer(job).data)
+
+    def validate(self, request, pk=None, *args, **kwargs):
+        job = get_object_or_404(self.get_queryset(), pk=pk)
+        job = run_service(validate_recipe_import_job, job=job)
+        job = self.get_queryset().get(pk=job.pk)
+        return Response(RecipeImportJobSerializer(job).data)
+
+    def commit(self, request, pk=None, *args, **kwargs):
+        job = get_object_or_404(self.get_queryset(), pk=pk)
+        job = run_service(commit_recipe_import_job, job=job, user=request.user)
+        job = self.get_queryset().get(pk=job.pk)
+        return Response(RecipeImportJobSerializer(job).data)
+
+
+class RecipeImportRowViewSet(CafeAccessMixin, viewsets.ViewSet):
+    """Extracted rows of one import job; managers may edit unresolved rows."""
+
+    read_roles = frozenset(
+        {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
+    )
+    write_roles = frozenset({CafeEmployee.Role.MANAGER})
+
+    def _get_job(self, job_pk):
+        return get_object_or_404(
+            RecipeImportJob.objects.filter(cafe=self.membership.cafe),
+            pk=job_pk,
+        )
+
+    def list(self, request, job_pk=None, *args, **kwargs):
+        job = self._get_job(job_pk)
+        rows = job.rows.select_related("product", "ingredient").order_by(
+            "row_number", "id"
+        )
+        status_value = request.query_params.get("status")
+        if status_value:
+            rows = rows.filter(status=status_value)
+        return Response(RecipeImportRowSerializer(rows, many=True).data)
+
+    def partial_update(self, request, job_pk=None, pk=None, *args, **kwargs):
+        job = self._get_job(job_pk)
+        row = get_object_or_404(job.rows.all(), pk=pk)
+        serializer = RecipeImportRowUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        row = run_service(
+            update_recipe_import_row,
+            job=job,
+            row=row,
+            data=serializer.validated_data,
+        )
+        return Response(RecipeImportRowSerializer(row).data)
+
+
+class RecipeLibraryView(CafeAccessMixin, APIView):
+    """Recipe library of the cafe: products with their recipe lines."""
+
+    action = "library"
+    read_roles = frozenset(
+        {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
+    )
+
+    def get(self, request, *args, **kwargs):
+        data = run_service(
+            build_recipe_library,
+            cafe=self.membership.cafe,
+            query_params=request.query_params,
+        )
+        return Response(data)
+
+
 class CafeOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     """Orders of one cafe; the manager moves them forward and records cash."""
 
@@ -1854,7 +1965,9 @@ class CafeRoasteryOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def cancel(self, request, *args, **kwargs):
         order = run_service(
-            cancel_roastery_buyer_order, order=self.get_object()
+            cancel_roastery_buyer_order,
+            order=self.get_object(),
+            user=request.user,
         )
         return Response(RoasteryPurchaseOrderSerializer(order).data)
 

@@ -329,3 +329,79 @@ class DistributorInventoryMovement(models.Model):
         constraints = [
             models.CheckConstraint(condition=~(Q(stock_delta=0) & Q(reserved_delta=0)), name="chk_distributor_movement_nonzero"),
         ]
+
+
+class DistributorInvoice(models.Model):
+    """An issued invoice for one distributor order; figures are computed live."""
+
+    order = models.OneToOneField(
+        DistributorOrder, on_delete=models.PROTECT, related_name="invoice"
+    )
+    distributor = models.ForeignKey(
+        Distributor, on_delete=models.PROTECT, related_name="invoices"
+    )
+    cafe = models.ForeignKey(
+        "cafes.Cafe", on_delete=models.PROTECT, related_name="distributor_invoices"
+    )
+    invoice_number = models.CharField(max_length=40)
+    issued_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="issued_distributor_invoices",
+    )
+    issued_at = models.DateTimeField(default=timezone.now)
+    note = models.CharField(max_length=240, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-issued_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["distributor", "invoice_number"],
+                name="uq_distributor_invoice_number",
+            ),
+        ]
+
+    def __str__(self):
+        return self.invoice_number
+
+
+class DistributorPayment(models.Model):
+    """A payment recorded against a distributor order."""
+
+    class Method(models.TextChoices):
+        CASH = "cash", "نقدی"
+        CARD = "card", "کارت‌خوان"
+        TRANSFER = "transfer", "حواله/کارت‌به‌کارت"
+        CHEQUE = "cheque", "چک"
+        OTHER = "other", "سایر"
+
+    order = models.ForeignKey(
+        DistributorOrder, on_delete=models.PROTECT, related_name="payments"
+    )
+    distributor = models.ForeignKey(
+        Distributor, on_delete=models.PROTECT, related_name="payments"
+    )
+    cafe = models.ForeignKey(
+        "cafes.Cafe", on_delete=models.PROTECT, related_name="distributor_payments"
+    )
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    method = models.CharField(max_length=20, choices=Method.choices, default=Method.CASH)
+    reference = models.CharField(max_length=80, blank=True)
+    note = models.CharField(max_length=240, blank=True)
+    paid_at = models.DateTimeField(default=timezone.now)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="recorded_distributor_payments",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-paid_at", "-id"]
+        constraints = [
+            models.CheckConstraint(condition=Q(amount__gt=0), name="chk_distributor_payment_positive"),
+        ]
+
+    def __str__(self):
+        return f"پرداخت #{self.pk} سفارش {self.order_id}"

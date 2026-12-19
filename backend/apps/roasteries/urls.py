@@ -5,9 +5,11 @@ from config.routers import NoPutRouter
 from .public_views import PublicRoasteryPartnershipRequestViewSet
 from .views import (
     RoasteryEmployeeViewSet,
+    RoasteryInventoryViewSet,
     RoasteryOrderViewSet,
     RoasteryProductVariantViewSet,
     RoasteryProductViewSet,
+    RoasteryReportViewSet,
     RoasteryShippingMethodViewSet,
     RoasteryViewSet,
 )
@@ -42,6 +44,41 @@ urlpatterns = [
             }
         ),
         name="roastery-variant-detail",
+    ),
+    path(
+        "products/<int:product_pk>/variants/<int:pk>/stock-movements/",
+        RoasteryProductVariantViewSet.as_view({"get": "stock_movements"}),
+        name="roastery-variant-stock-movements",
+    ),
+    path(
+        "inventory/",
+        RoasteryInventoryViewSet.as_view({"get": "list"}),
+        name="roastery-inventory",
+    ),
+    path(
+        "inventory/movements/",
+        RoasteryInventoryViewSet.as_view({"get": "movements"}),
+        name="roastery-inventory-movements",
+    ),
+    path(
+        "inventory/<int:pk>/adjustments/",
+        RoasteryInventoryViewSet.as_view({"post": "adjust"}),
+        name="roastery-inventory-adjust",
+    ),
+    path(
+        "reports/sales/",
+        RoasteryReportViewSet.as_view({"get": "sales"}),
+        name="roastery-report-sales",
+    ),
+    path(
+        "reports/inventory/",
+        RoasteryReportViewSet.as_view({"get": "inventory"}),
+        name="roastery-report-inventory",
+    ),
+    path(
+        "reports/outstanding/",
+        RoasteryReportViewSet.as_view({"get": "outstanding"}),
+        name="roastery-report-outstanding",
     ),
     path(
         "partnership-requests/",

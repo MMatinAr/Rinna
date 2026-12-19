@@ -9,6 +9,7 @@ from .models import (
     RoasteryCart,
     RoasteryCartItem,
     RoasteryEmployee,
+    RoasteryInventoryMovement,
     RoasteryPartnershipRequest,
     RoasteryProduct,
     RoasteryProductReview,
@@ -678,3 +679,47 @@ class RoasteryProductReviewWriteSerializer(serializers.Serializer):
         },
     )
     comment = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class RoasteryInventoryMovementSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(
+        source="variant.roastery_product.name", read_only=True
+    )
+    package_size = serializers.SerializerMethodField()
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RoasteryInventoryMovement
+        fields = [
+            "id",
+            "variant",
+            "product_name",
+            "package_size",
+            "movement_type",
+            "quantity_delta",
+            "stock_after",
+            "order",
+            "reference",
+            "note",
+            "created_by",
+            "created_by_name",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_package_size(self, obj):
+        variant = obj.variant
+        return f"{variant.quantity} {variant.get_unit_display()}"
+
+    def get_created_by_name(self, obj):
+        user = obj.created_by
+        if user is None:
+            return ""
+        return user.get_full_name() or user.get_username()
+
+
+class RoasteryStockAdjustSerializer(serializers.Serializer):
+    delta = serializers.IntegerField(
+        error_messages={"invalid": "مقدار اصلاح موجودی باید عدد صحیح باشد."}
+    )
+    note = serializers.CharField(max_length=240, allow_blank=True, default="")
