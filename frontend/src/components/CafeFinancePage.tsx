@@ -17,7 +17,7 @@ const typeLabels:Record<string,string>={asset:"دارایی",liability:"بدهی
 const initialForm:Form={direction:"payable",party_type:"supplier",party_id:"",party_label:"",amount:"",payment_method:"bank",reference:"",note:""};
 
 export default function CafeFinancePage({cafeSlug,brandColor,dark,onToast}:{cafeSlug:string;brandColor:string;dark:boolean;onToast:(message:string)=>void}){
- const [tab,setTab]=useState<"overview"|"journal"|"trial"|"settlements">("overview");
+ const [tab,setTab]=useState<"overview"|"journal"|"trial"|"settlements"|"parties">("overview");
  const [summary,setSummary]=useState<Summary|null>(null),[entries,setEntries]=useState<Entry[]>([]),[accounts,setAccounts]=useState<Account[]>([]),[settlements,setSettlements]=useState<Settlement[]>([]),[partyBalances,setPartyBalances]=useState<PartyBalance[]>([]);
  const [from,setFrom]=useState(""),[to,setTo]=useState(""),[loading,setLoading]=useState(true),[error,setError]=useState(""),[modal,setModal]=useState(false),[saving,setSaving]=useState(false),[form,setForm]=useState<Form>(initialForm),[expanded,setExpanded]=useState<number|null>(null);
  const base="/cafe/"+encodeURIComponent(cafeSlug)+"/finance";

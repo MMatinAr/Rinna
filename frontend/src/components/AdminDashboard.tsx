@@ -1,17 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
 import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowUpRight, BarChart3, Bell, Boxes, Building2,
   CalendarDays, CheckCircle2, ChevronLeft, CircleDollarSign, ClipboardList, Clock3, Database,
-  Download, FileText, Filter, Globe2, Headphones, LayoutDashboard, LockKeyhole, MapPin,
+  Download, FileText, Filter, Globe2, Headphones, LayoutDashboard, LockKeyhole, LogOut, MapPin,
   Megaphone, Package, Search, Settings, ShieldCheck, ShoppingCart, Store, Truck, Users, Wallet,
   X, Zap
 } from "lucide-react";
+import { backendLogin, backendLogout, cafeApiFetch, cafeApiGetAll, clearBackendAuthSession, getBackendAuthSession } from "../services/cafeApiClient";
 import { readDemoNetwork, writeDemoNetwork, type DemoNetwork } from "../data/demoNetwork";
 import { createInvitationPreview, readInvitationPreviews, revokeInvitationPreview } from "../data/invitations";
 import { confirmAction, notifyError, notifyMessage, notifySuccess } from "../utils/alerts";
 import CafeAdminRequests from "./CafeAdminRequests";
 import RoasteryAdminRequests from "./RoasteryAdminRequests";
-import { readCafeRequests, ONBOARDING_EVENT } from "../data/cafeOnboarding";
+import { ONBOARDING_EVENT } from "../data/cafeOnboarding";
 
 type ModuleItem = { id: string; label: string; group: string; icon: typeof LayoutDashboard; description: string };
 const modules: ModuleItem[] = [
@@ -96,9 +98,64 @@ export default function AdminDashboard(){
   const [businessDraft,setBusinessDraft]=useState({name:"",type:"corporate" as "corporate"|"local",ownerName:"",phone:"",email:"",registrationNumber:"",nationalId:"",city:"تهران",serviceCities:"تهران",areas:"",address:"",website:"",description:"",deliveryMode:"network" as "network"|"self"|"courier"});
   const [businessInviteLink,setBusinessInviteLink]=useState("");
   const [invitationRevision,setInvitationRevision]=useState(0);
-  const [pendingCafeRequests,setPendingCafeRequests]=useState(()=>readCafeRequests().filter(x=>x.status==="pending").length);
-  const [pendingRoasteryRequests,setPendingRoasteryRequests]=useState(()=>{try{return (JSON.parse(localStorage.getItem("rinna-business-role-requests-v1")||"[]") as Array<{role?:string;status?:string}>).filter(x=>x.role==="roastery"&&x.status==="pending").length;}catch{return 0;}});
-  useEffect(()=>{const sync=()=>{setNetwork(readDemoNetwork());setRevision(v=>v+1);setPendingCafeRequests(readCafeRequests().filter(x=>x.status==="pending").length);try{setPendingRoasteryRequests((JSON.parse(localStorage.getItem("rinna-business-role-requests-v1")||"[]") as Array<{role?:string;status?:string}>).filter(x=>x.role==="roastery"&&x.status==="pending").length);}catch{setPendingRoasteryRequests(0);}};window.addEventListener("storage",sync);window.addEventListener("rinna-demo-network-updated",sync);window.addEventListener(ONBOARDING_EVENT,sync);window.addEventListener("rinna-business-request-updated",sync);return()=>{window.removeEventListener("storage",sync);window.removeEventListener("rinna-demo-network-updated",sync);window.removeEventListener(ONBOARDING_EVENT,sync);window.removeEventListener("rinna-business-request-updated",sync);};},[]);
+  const [adminState,setAdminState]=useState<"checking"|"login"|"ready">("checking");
+  const [loginForm,setLoginForm]=useState({username:"",password:""});
+  const [loginError,setLoginError]=useState("");
+  const [loginBusy,setLoginBusy]=useState(false);
+  const [pendingCafeRequests,setPendingCafeRequests]=useState(0);
+  const [pendingRoasteryRequests,setPendingRoasteryRequests]=useState(0);
+  const refreshPendingCounts=useCallback(async()=>{
+    try{
+      const [cafeRows,roasteryRows]=await Promise.all([
+        cafeApiGetAll<{status:string}>("/admin/cafe-partnership-requests/"),
+        cafeApiGetAll<{status:string}>("/admin/partnership-requests/")
+      ]);
+      setPendingCafeRequests(cafeRows.filter(x=>x.status==="pending").length);
+      setPendingRoasteryRequests(roasteryRows.filter(x=>x.status==="pending").length);
+    }catch{/* the counts refresh again once the admin session is valid */}
+  },[]);
+  useEffect(()=>{
+    let active=true;
+    (async()=>{
+      if(!getBackendAuthSession()){if(active)setAdminState("login");return;}
+      try{
+        const response=await cafeApiFetch("/admin/cafe-partnership-requests/");
+        if(!active)return;
+        if(response.ok){setAdminState("ready");return;}
+        if(response.status===401)clearBackendAuthSession();
+        if(response.status===403)setLoginError("این حساب دسترسی مدیر ندارد.");
+        setAdminState("login");
+      }catch{if(active){setLoginError("ارتباط با سرور برقرار نشد.");setAdminState("login");}}
+    })();
+    return()=>{active=false;};
+  },[]);
+  useEffect(()=>{
+    if(adminState!=="ready")return;
+    void refreshPendingCounts();
+    const sync=()=>{setNetwork(readDemoNetwork());setRevision(v=>v+1);void refreshPendingCounts();};
+    window.addEventListener("storage",sync);window.addEventListener("rinna-demo-network-updated",sync);
+    window.addEventListener(ONBOARDING_EVENT,sync);window.addEventListener("rinna-business-request-updated",sync);
+    window.addEventListener("rinna-admin-requests-updated",sync);
+    return()=>{window.removeEventListener("storage",sync);window.removeEventListener("rinna-demo-network-updated",sync);window.removeEventListener(ONBOARDING_EVENT,sync);window.removeEventListener("rinna-business-request-updated",sync);window.removeEventListener("rinna-admin-requests-updated",sync);};
+  },[adminState,refreshPendingCounts]);
+  const adminLogin=async(event:FormEvent)=>{
+    event.preventDefault();
+    if(!loginForm.username.trim()||!loginForm.password){setLoginError("نام کاربری و رمز عبور را وارد کن.");return;}
+    setLoginBusy(true);setLoginError("");
+    try{
+      await backendLogin(loginForm.username,loginForm.password);
+      const response=await cafeApiFetch("/admin/cafe-partnership-requests/");
+      if(!response.ok){
+        await backendLogout();
+        setLoginError(response.status===403?"این حساب دسترسی مدیر ندارد.":"ورود مدیر ناموفق بود.");
+        return;
+      }
+      setLoginForm({username:"",password:""});
+      setAdminState("ready");
+    }catch(error){await backendLogout();setLoginError(error instanceof Error?error.message:"ورود ناموفق بود.");}
+    finally{setLoginBusy(false);}
+  };
+  const adminLogout=async()=>{await backendLogout();setAdminState("login");setSection("overview");};
   const commerce=useMemo(()=>readJson("rinna-wholesale-v1",{cart:[],favorites:[],orders:[],reviews:[]}),[revision]);
   const orders=Array.isArray(commerce.orders)?commerce.orders:[];
   const reviews=Array.isArray(commerce.reviews)?commerce.reviews:[];
@@ -154,20 +211,34 @@ export default function AdminDashboard(){
     : [];
   const rows=contentRows.filter((x:any)=>[x.id,x.name,x.type,x.city,x.status].join(" ").toLowerCase().includes(query.toLowerCase()));
   const quickStats=[{label:"فروشندگان فعال",value:activeSellers,icon:Store},{label:"محصولات فعال",value:activeProducts,icon:Package},{label:"پخش‌کننده‌های فعال",value:activeDistributors,icon:Truck},{label:"سفارش‌های ثبت‌شده",value:orders.length,icon:ShoppingCart},{label:"مجموع ارزش سفارش‌ها",value:toman(totalSales),icon:Wallet},{label:"نظرات ثبت‌شده",value:reviews.length,icon:Activity}];
+  if(adminState!=="ready") return <div className="rinna-admin" dir="rtl"><div className="admin-shell"><main className="admin-main">
+    {adminState==="checking"?<section className="admin-panel" style={{maxWidth:420,margin:"70px auto",textAlign:"center"}}><h3>در حال بررسی دسترسی مدیر…</h3><p>نشست فعلی از سرور بررسی می‌شود.</p></section>:<section className="admin-panel" style={{maxWidth:420,margin:"70px auto"}}>
+      <div className="admin-brand" style={{marginBottom:16}}><span className="admin-brand-mark">R</span><div><b>RINNA CONTROL</b><small>ورود مدیر پلتفرم</small></div></div>
+      <h3>ورود به پنل مدیریت</h3>
+      <p>ورود فقط برای حساب‌های مدیر (staff) مجاز است.</p>
+      <form onSubmit={adminLogin} style={{display:"grid",gap:12,marginTop:14}}>
+        <label style={{display:"grid",gap:6}}>نام کاربری<input dir="ltr" autoComplete="username" value={loginForm.username} onChange={e=>setLoginForm(v=>({...v,username:e.target.value}))}/></label>
+        <label style={{display:"grid",gap:6}}>رمز عبور<input dir="ltr" type="password" autoComplete="current-password" value={loginForm.password} onChange={e=>setLoginForm(v=>({...v,password:e.target.value}))}/></label>
+        <button className="admin-export-btn" type="submit" disabled={loginBusy} style={{justifyContent:"center"}}>{loginBusy?"در حال ورود…":"ورود به پنل مدیریت"}</button>
+        {loginError&&<p role="alert" style={{color:"#b3523f",fontSize:12}}>{loginError}</p>}
+      </form>
+      <p style={{marginTop:12,fontSize:11}}><a href="/">بازگشت به وب‌سایت</a></p>
+    </section>}
+  </main></div></div>;
   return <div className="rinna-admin" dir="rtl">
     <div className="admin-shell">
       <aside className="admin-sidebar">
         <div className="admin-brand"><span className="admin-brand-mark">R</span><div><b>RINNA CONTROL</b><small>مرکز فرماندهی پلتفرم</small></div></div>
         <div className="admin-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="جست‌وجوی قابلیت یا داده..."/></div>
         <nav>{Object.entries(grouped).map(([group,items])=><section key={group}><small className="admin-nav-group">{group}</small>{items.filter(item=>!query||visibleModules.some(v=>v.id===item.id)).map(item=><button key={item.id} className={section===item.id?"active":""} onClick={()=>setSection(item.id)}><item.icon size={16}/><span>{item.label}</span>{item.id==="orders"&&orders.length>0&&<i>{fa(orders.length)}</i>}{item.id==="cafe-requests"&&pendingCafeRequests>0&&<i>{fa(pendingCafeRequests)}</i>}{item.id==="roastery-requests"&&pendingRoasteryRequests>0&&<i>{fa(pendingRoasteryRequests)}</i>}</button>)}</section>)}</nav>
-        <div className="admin-sidebar-foot"><span className="admin-live-dot"/> محیط نمایشی / Local data</div>
+        <div className="admin-sidebar-foot"><span className="admin-live-dot"/> نشست مدیر متصل به سرور</div>
       </aside>
       <main className="admin-main">
-        <header className="admin-topbar"><div><small>RINNA / CONTROL CENTER</small><h1>{selected.label}</h1><p>{selected.description}</p></div><div className="admin-top-actions"><span className="admin-status"><span/> داده‌های محلی</span><button onClick={()=>exportData("json")}><Download size={15}/> خروجی کامل</button></div></header>
+        <header className="admin-topbar"><div><small>RINNA / CONTROL CENTER</small><h1>{selected.label}</h1><p>{selected.description}</p></div><div className="admin-top-actions"><span className="admin-status"><span/> نشست مدیر فعال</span><button onClick={()=>exportData("json")}><Download size={15}/> خروجی کامل</button><button onClick={()=>void adminLogout()}><LogOut size={15}/> خروج</button></div></header>
         {section==="overview"?<>
           <div className="admin-welcome"><div><span>CONTROL ROOM / 01</span><h2>همه‌چیز زیر نظر توئه.</h2><p>نمای زنده از داده‌هایی که در نسخه فعلی RINNA روی این مرورگر ذخیره شده‌اند.</p></div><div className="admin-welcome-art"><Activity size={72}/><b>RINNA</b><small>OPERATIONS CORE</small></div></div>
           <div className="admin-stat-grid">{quickStats.map((s,i)=><article key={s.label}><span className="admin-stat-icon"><s.icon size={18}/></span><small>{s.label}</small><strong>{s.value}</strong><em>{i===4?"جمع سفارش‌های غیرلغوشده":"مقدار خوانده‌شده از داده محلی"}</em></article>)}</div>
-          <div className="admin-overview-grid"><section className="admin-panel admin-wide"><div className="admin-panel-head"><div><h3>دسترسی سریع</h3><p>عملیات پرتکرار مدیریتی</p></div><Zap size={18}/></div><div className="admin-shortcuts">{[["orders","بررسی سفارش‌ها"],["sellers","مدیریت فروشندگان"],["products","مدیریت محصولات"],["distributors","شبکه پخش"],["reviews","نظرات کاربران"],["analytics","تحلیل عملکرد"],["database","خروجی داده‌ها"],["security","امنیت پلتفرم"]].map(([id,label])=><button key={id} onClick={()=>setSection(id)}><ArrowUpRight size={15}/>{label}<ChevronLeft size={14}/></button>)}</div></section><section className="admin-panel"><div className="admin-panel-head"><div><h3>وضعیت سامانه</h3><p>کنترل‌های محیط فعلی</p></div><Activity size={18}/></div><div className="admin-health-row"><span>ذخیره‌سازی مرورگر</span><b className="ok">در دسترس</b></div><div className="admin-health-row"><span>اتصال بک‌اند</span><b className="warn">متصل نشده</b></div><div className="admin-health-row"><span>احراز هویت مدیر</span><b className="warn">پیاده‌سازی نشده</b></div><div className="admin-health-row"><span>آخرین همگام‌سازی</span><b>همین لحظه</b></div></section></div>
+          <div className="admin-overview-grid"><section className="admin-panel admin-wide"><div className="admin-panel-head"><div><h3>دسترسی سریع</h3><p>عملیات پرتکرار مدیریتی</p></div><Zap size={18}/></div><div className="admin-shortcuts">{[["orders","بررسی سفارش‌ها"],["sellers","مدیریت فروشندگان"],["products","مدیریت محصولات"],["distributors","شبکه پخش"],["reviews","نظرات کاربران"],["analytics","تحلیل عملکرد"],["database","خروجی داده‌ها"],["security","امنیت پلتفرم"]].map(([id,label])=><button key={id} onClick={()=>setSection(id)}><ArrowUpRight size={15}/>{label}<ChevronLeft size={14}/></button>)}</div></section><section className="admin-panel"><div className="admin-panel-head"><div><h3>وضعیت سامانه</h3><p>کنترل‌های محیط فعلی</p></div><Activity size={18}/></div><div className="admin-health-row"><span>ذخیره‌سازی مرورگر</span><b className="ok">در دسترس</b></div><div className="admin-health-row"><span>اتصال بک‌اند</span><b className="ok">متصل</b></div><div className="admin-health-row"><span>احراز هویت مدیر</span><b className="ok">فعال (JWT)</b></div><div className="admin-health-row"><span>همگام‌سازی درخواست‌ها</span><b>از سرور</b></div></section></div>
           <section className="admin-panel admin-module-directory"><div className="admin-panel-head"><div><h3>کتابخانه قابلیت‌ها</h3><p>{fa(modules.length)} ابزار و بخش مدیریتی در {fa(Object.keys(grouped).length)} گروه</p></div><span className="admin-count-pill">{fa(modules.length)} MODULES</span></div><div className="admin-module-grid">{modules.filter(x=>x.id!=="overview").map(item=><button key={item.id} onClick={()=>setSection(item.id)}><item.icon size={17}/><span>{item.label}</span><ChevronLeft size={14}/></button>)}</div></section>
         </>:<>
           <div className="admin-module-banner"><div className="admin-module-icon"><selected.icon size={24}/></div><div><h2>{selected.label}</h2><p>{selected.description}</p></div><span>{fa(modules.length)} ابزار فعال در پنل</span></div>
