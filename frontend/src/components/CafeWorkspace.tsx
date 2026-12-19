@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Dispatch, type SetStateAction } from "react";
 import {
   Activity, ArrowDownLeft, ArrowUpLeft, BarChart3, Bell, BookOpen, Check, CheckCheck, Store,
   ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleDollarSign,
@@ -18,7 +18,14 @@ import { CafeMenuManagement } from "./CafeMenuManagement";
 import CafeProcurementPage from "./CafeProcurementPage";
 import CafeFinancePage from "./CafeFinancePage";
 import DigitalMenuStudio from "./DigitalMenuStudio";
-import { cafeApiFetch } from "../services/cafeApiClient";
+import { cafeApiFetch, getBackendAuthSession } from "../services/cafeApiClient";
+import {
+  addCafeInvoiceItem, checkoutCafeInvoice, closeCafeShift, createCafeInvoice, createCafeTable, deleteCafeTable,
+  errorText, fetchBackendMenu, fetchCafeExpenses, fetchCafeInvoices, fetchCafeProfile,
+  fetchCafeShifts, fetchCafeTables, finalizeCafeShift, mapBackendExpense, mapBackendInvoiceToSale,
+  mapBackendShift, mapBackendTable, openCafeShift, patchCafeProfile, payCafeOrder,
+  removeCafeInvoiceItem, updateCafeInvoice
+} from "../services/cafeOperationsApi";
 import type { CafeAccount, CafeStaffAccount } from "../data/cafeOnboarding";
 import type { CafeCoffeePriceProposal } from "../services/coffeeMarketCafeBridge";
 
@@ -27,7 +34,7 @@ type Page = "home" | "reports" | "accounting" | "menu" | "addons" | "inventory" 
 type CafeSale = { id:string; title?:string; createdAt:string; items:{id:string;productId?:string;name:string;price:number;qty:number;note?:string;addons?:{id:string;name:string;price:number;qty:number}[]}[]; subtotal:number; discount:number; discountType?:"amount"|"percent"; total:number; payment:string; orderType:string; table:string; customer:string; shiftId?:string; cashierName?:string; sourceOrderId?:number; sourceInvoiceId?:number };
 type RemoteCafeOrder = { id:number; order_number:string; status:string; payment_status:string; subtotal:string|number; total_price:string|number; notes?:string; created_at:string; table?:{id:number;name:string;table_number:string}|null; items:{id:number;cafe_product:number;product_title:string;unit_price:string|number;quantity:number;total_price:string|number;notes?:string;addons?:{id:number;addon:number;addon_title:string;price:string|number}[]}[] };
 type RemoteCafeInvoice = { id:number; invoice_number:string; status:string; order:RemoteCafeOrder };
-type CafeTable = { id:string; number:string; name:string };
+type CafeTable = { id:string; number:string; name:string; backendId?:number };
 type CafeShift = { id:string; cashierName:string; startedAt:string; endedAt?:string; status:"open"|"closed"; invoiceCount:number; total:number; paymentTotals:Record<string,number>; invoiceIds:string[]; expectedCash?:number; countedCash?:number; cashVariance?:number; finalClose?:boolean };
 type CafeExpense = { id:string; title:string; category:string; amount:number; date:string; note:string };
 type CafeStaff = { id:string; name:string; email:string; role:"accountant"|"cashier"; active:boolean };
@@ -157,6 +164,73 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   const [addonTarget, setAddonTarget] = useState<CafeMenuItem | null>(null);
   const [inventoryQuery, setInventoryQuery] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
+
+  // Tenant workspaces use the real Django API when a backend session exists.
+  const backendSlug = cafeAccount?.slug || "";
+  const backendMode = Boolean(tenantMode && backendSlug && getBackendAuthSession());
+
+  const refreshBackend = useCallback(async () => {
+    if (!backendMode) return;
+    try {
+      const [invoices, shiftRows, expenseRows, tableRows, profile] = await Promise.all([
+        fetchCafeInvoices(backendSlug),
+        fetchCafeShifts(backendSlug),
+        fetchCafeExpenses(backendSlug),
+        fetchCafeTables(backendSlug),
+        fetchCafeProfile(backendSlug)
+      ]);
+      setTransactions(invoices.filter(invoice => invoice.status === "paid").map(invoice => mapBackendInvoiceToSale(invoice, "صندوق")));
+      setShifts(shiftRows.map(mapBackendShift));
+      setExpenses(expenseRows.filter(row => row.status !== "voided").map(mapBackendExpense));
+      setTables(tableRows.filter(row => row.is_active !== false).map(mapBackendTable));
+      if (profile?.name) setCafeName(profile.name);
+      if (profile?.brand_color && /^#[0-9a-fA-F]{6}$/.test(profile.brand_color)) setBrandColor(profile.brand_color);
+    } catch (error) {
+      setToast(errorText(error, "دریافت اطلاعات پنل از سرور ناموفق بود."));
+    }
+  }, [backendMode, backendSlug]);
+
+  const mergeBackendMenu = useCallback(async () => {
+    if (!backendMode) return;
+    const snapshot = await fetchBackendMenu(backendSlug);
+    const remoteAddons = snapshot.addons;
+    const remoteItems = snapshot.items;
+    setAddonCatalog(current => {
+      const used = new Set<string>();
+      const merged = current.map(addon => {
+        const match = remoteAddons.find(remote => (addon.backendId && remote.backendId === addon.backendId) || remote.name.trim() === addon.name.trim());
+        if (!match) return addon;
+        used.add(match.id);
+        return { ...addon, backendId: match.backendId };
+      });
+      return [...merged, ...remoteAddons.filter(remote => !used.has(remote.id))];
+    });
+    setItems(current => {
+      const used = new Set<string>();
+      const merged = current.map(item => {
+        const remote = remoteItems.find(candidate => (item.backendId && candidate.backendId === item.backendId) || candidate.name.trim().toLowerCase() === item.name.trim().toLowerCase());
+        if (!remote) return item;
+        used.add(remote.id);
+        return {
+          ...item,
+          backendId: remote.backendId,
+          addons: item.addons.map(addon => {
+            const remoteAddon = remote.addons.find(candidate => candidate.name.trim() === addon.name.trim());
+            const catalogAddon = remoteAddons.find(candidate => candidate.name.trim() === addon.name.trim());
+            const backendId = addon.backendId ?? remoteAddon?.backendId ?? catalogAddon?.backendId;
+            return backendId ? { ...addon, backendId } : addon;
+          })
+        };
+      });
+      return [...merged, ...remoteItems.filter(remote => !used.has(remote.id))];
+    });
+  }, [backendMode, backendSlug]);
+
+  useEffect(() => {
+    if (!backendMode) return;
+    void refreshBackend();
+    void mergeBackendMenu().catch(error => setToast(errorText(error, "دریافت منوی سرور ناموفق بود.")));
+  }, [backendMode, backendSlug, refreshBackend, mergeBackendMenu]);
 
   useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-theme"), dark ? "dark" : "light"); }, [dark]);
   useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-brand"), brandColor); }, [brandColor]);
@@ -361,11 +435,11 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
         {page === "digital" && <DigitalMenuStudio brandColor={brandColor} cafeName={cafeName} cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} storageKey={scopedKey("digital-menu-settings")} toast={setToast} onManageMenu={()=>changePage("menu")} onManageTables={()=>changePage("settings")}/>}
         {page === "orders" && <OrdersPage canUpdate={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={tenantMode ? scopedKey("orders") : undefined} priceProposalStorageKey={tenantMode ? scopedKey("rinna-cafe-price-proposals") : undefined}/>}
         {page === "procurement" && <CafeProcurementPage cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} onToast={setToast}/>}
-        {page === "settings" && <SettingsPage cafeName={cafeName} setCafeName={setCafeName} brandColor={brandColor} setBrandColor={setBrandColor} showColorPicker={showColorPicker} setShowColorPicker={setShowColorPicker} dark={dark} setDark={setDark} toast={setToast} tables={tables} setTables={setTables}/>}
-        {page === "pos" && <PosPage cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} items={items.filter((item) => item.active)} addonCatalog={addonCatalog} tables={tables} shifts={shifts} staffName={staffMember?.name || cafeAccount?.ownerName || "صندوقدار"} storageKey={scopedKey("pending-invoices")} transactions={transactions} activeInvoice={activeInvoice} setActiveInvoice={setActiveInvoice} onCheckout={(sale) => { setTransactions(current => [sale, ...current]); if(sale.shiftId) setShifts(current=>current.map(shift=>shift.id===sale.shiftId?{...shift,invoiceCount:shift.invoiceCount+1,total:shift.total+sale.total,paymentTotals:{...shift.paymentTotals,[sale.payment]:(shift.paymentTotals[sale.payment]||0)+sale.total},invoiceIds:[...shift.invoiceIds,sale.id]}:shift)); }} onNavigate={changePage} toast={setToast}/>}
-        {page === "shifts" && <ShiftManagementPage shifts={shifts} setShifts={setShifts} staffName={staffMember?.name || cafeAccount?.ownerName || "صندوقدار"} toast={setToast}/>}
+        {page === "settings" && <SettingsPage cafeSlug={backendSlug} syncBackend={backendMode} onRefresh={refreshBackend} cafeName={cafeName} setCafeName={setCafeName} brandColor={brandColor} setBrandColor={setBrandColor} showColorPicker={showColorPicker} setShowColorPicker={setShowColorPicker} dark={dark} setDark={setDark} toast={setToast} tables={tables} setTables={setTables}/>}
+        {page === "pos" && <PosPage syncBackend={backendMode} onSync={refreshBackend} cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} items={backendMode ? items.filter((item) => item.active && item.backendId) : items.filter((item) => item.active)} addonCatalog={addonCatalog} tables={tables} shifts={shifts} staffName={staffMember?.name || cafeAccount?.ownerName || "صندوقدار"} storageKey={scopedKey("pending-invoices")} transactions={transactions} activeInvoice={activeInvoice} setActiveInvoice={setActiveInvoice} onCheckout={(sale) => { setTransactions(current => [sale, ...current]); if(sale.shiftId) setShifts(current=>current.map(shift=>shift.id===sale.shiftId?{...shift,invoiceCount:shift.invoiceCount+1,total:shift.total+sale.total,paymentTotals:{...shift.paymentTotals,[sale.payment]:(shift.paymentTotals[sale.payment]||0)+sale.total},invoiceIds:[...shift.invoiceIds,sale.id]}:shift)); if(backendMode) void refreshBackend(); }} onNavigate={changePage} toast={setToast}/>}
+        {page === "shifts" && <ShiftManagementPage cafeSlug={backendSlug} syncBackend={backendMode} onRefresh={refreshBackend} shifts={shifts} setShifts={setShifts} staffName={staffMember?.name || cafeAccount?.ownerName || "صندوقدار"} toast={setToast}/>}
       </div>
-      <footer className="cw-footer"><span>RINNA Cafe Workspace</span><span>نسخه آزمایشی · داده‌ها در همین مرورگر ذخیره می‌شوند</span></footer>
+      <footer className="cw-footer"><span>RINNA Cafe Workspace</span><span>{backendMode ? "متصل به سرور RINNA · اطلاعات از حساب کافه بارگذاری می‌شود" : "نسخه آزمایشی · داده‌ها در همین مرورگر ذخیره می‌شوند"}</span></footer>
     </main>
 
     {showEditor && editorItem && <ItemEditor item={editorItem} inventoryItems={inventorySnapshot} onChange={setEditorItem} onClose={() => setShowEditor(false)} onSave={saveEditor}/>}
@@ -578,7 +652,50 @@ function OrdersPage({canUpdate,toast,emptyInitial=false,storageKey,priceProposal
   </section>;
 }
 
-function SettingsPage({cafeName,setCafeName,brandColor,setBrandColor,showColorPicker,setShowColorPicker,dark,setDark,toast,tables,setTables}:{cafeName:string;setCafeName:(v:string)=>void;brandColor:string;setBrandColor:(v:string)=>void;showColorPicker:boolean;setShowColorPicker:(v:boolean)=>void;dark:boolean;setDark:(v:boolean)=>void;toast:(v:string)=>void;tables:CafeTable[];setTables:Dispatch<SetStateAction<CafeTable[]>>}) {
+function SettingsPage({cafeSlug,syncBackend,onRefresh,cafeName,setCafeName,brandColor,setBrandColor,showColorPicker,setShowColorPicker,dark,setDark,toast,tables,setTables}:{cafeSlug:string;syncBackend:boolean;onRefresh:()=>Promise<void>;cafeName:string;setCafeName:(v:string)=>void;brandColor:string;setBrandColor:(v:string)=>void;showColorPicker:boolean;setShowColorPicker:(v:boolean)=>void;dark:boolean;setDark:(v:boolean)=>void;toast:(v:string)=>void;tables:CafeTable[];setTables:Dispatch<SetStateAction<CafeTable[]>>}) {
+  const [saving,setSaving] = useState(false);
+  const saveSettings = async()=>{
+    const name=draftName.trim()||"کافه من";
+    const color=/^#[0-9a-fA-F]{6}$/.test(hex)?hex:brandColor;
+    applyHex(color);setCafeName(name);
+    if(!syncBackend||!cafeSlug){toast("تنظیمات ذخیره شد.");return;}
+    setSaving(true);
+    try{
+      await patchCafeProfile(cafeSlug,{name,brand_color:color});
+      toast("تنظیمات کافه در سرور ذخیره شد.");
+    }catch(error){toast(errorText(error,"ذخیره تنظیمات در سرور ناموفق بود."));}
+    finally{setSaving(false);}
+  };
+  const addTable = async()=>{
+    const numberValue=newTableNumber.trim(),name=newTableName.trim();
+    if(!numberValue||!name){toast("شماره و نام میز را وارد کنید.");return;}
+    if(tables.some(table=>table.number===numberValue)){toast("این شماره میز قبلاً ثبت شده است.");return;}
+    if(syncBackend&&cafeSlug){
+      setSaving(true);
+      try{
+        await createCafeTable(cafeSlug,{table_number:numberValue,name});
+        setNewTableNumber("");setNewTableName("");
+        await onRefresh();
+        toast("میز جدید در سرور ثبت شد.");
+      }catch(error){toast(errorText(error,"ثبت میز در سرور ناموفق بود."));}
+      finally{setSaving(false);}
+      return;
+    }
+    setTables(current=>[...current,{id:"T-"+Date.now(),number:numberValue,name}]);setNewTableNumber("");setNewTableName("");toast("میز جدید اضافه شد.");
+  };
+  const removeTable = async(table:CafeTable)=>{
+    if(syncBackend&&cafeSlug&&table.backendId){
+      setSaving(true);
+      try{
+        await deleteCafeTable(cafeSlug,table.backendId);
+        await onRefresh();
+        toast("میز از سرور حذف شد.");
+      }catch(error){toast(errorText(error,"حذف میز از سرور ناموفق بود."));}
+      finally{setSaving(false);}
+      return;
+    }
+    setTables(current=>current.filter(item=>item.id!==table.id));
+  };
   const [draftName,setDraftName] = useState(cafeName);
   const [hex,setHex] = useState(brandColor);
   const [hue,setHue] = useState(hexToHue(brandColor));
@@ -587,40 +704,110 @@ function SettingsPage({cafeName,setCafeName,brandColor,setBrandColor,showColorPi
   const presets=["#547a68","#5476a5","#8b6a9d","#b87963","#a58b4e","#3f777d","#b05d72","#454c55","#777f56","#a66e45"];
   const applyHex=(value:string)=>{if(/^#[0-9a-fA-F]{6}$/.test(value)){setHex(value);setBrandColor(value);setHue(hexToHue(value));}};
   return <section className="cw-page">
-    <div className="cw-page-heading"><div><span className="cw-eyebrow">WORKSPACE SETTINGS</span><h1>تنظیمات کافه</h1><p>نام کافه، هویت بصری و تجربه نمایش پنل را تنظیم کنید.</p></div><button className="cw-button cw-button-primary" onClick={()=>{setCafeName(draftName.trim()||"کافه من");applyHex(hex);toast("تنظیمات ذخیره شد.");}}><Check size={16}/> ذخیره تغییرات</button></div>
+    <div className="cw-page-heading"><div><span className="cw-eyebrow">WORKSPACE SETTINGS</span><h1>تنظیمات کافه</h1><p>نام کافه، هویت بصری و تجربه نمایش پنل را تنظیم کنید.</p></div><button className="cw-button cw-button-primary" disabled={saving} onClick={()=>void saveSettings()}><Check size={16}/> {saving?"در حال ذخیره…":"ذخیره تغییرات"}</button></div>
     <div className="cw-settings-grid">
       <div className="cw-panel cw-settings-card"><h2>اطلاعات کافه</h2><p>نامی که در فضای کاری نمایش داده می‌شود.</p><label className="cw-field-label">نام کافه</label><input className="cw-input" value={draftName} onChange={event=>setDraftName(event.target.value)} placeholder="مثلاً کافه رُستا"/><div className="cw-color-preview"><span className="cw-color-big" style={{background:brandColor}}/><span><b>{draftName||"نام کافه"}</b><small>پیش‌نمایش هویت کافه</small></span></div></div>
       <div className="cw-panel cw-settings-card"><h2>رنگ سازمانی</h2><p>رنگ اصلی پنل و عناصر کلیدی را انتخاب کنید.</p><button className="cw-upload-placeholder" onClick={()=>setShowColorPicker(!showColorPicker)}><Palette size={18}/> {showColorPicker?"بستن انتخابگر رنگ":"انتخاب رنگ سازمانی"}</button>{showColorPicker&&<div className="cw-color-picker"><div className="cw-color-picker-head"><b>رنگ‌های پیشنهادی</b><span>{hex}</span></div><div className="cw-color-swatches">{presets.map(color=><button type="button" key={color} className={hex.toLowerCase()===color?"chosen":""} style={{background:color}} onClick={()=>applyHex(color)} aria-label={color}>{hex.toLowerCase()===color?<Check size={13}/>:null}</button>)}</div><label className="cw-field-label">تنظیم طیف رنگ</label><div className="cw-hue-row"><span className="cw-hue-swatch" style={{background:hueToHex(hue)}}/><input type="range" min="0" max="359" value={hue} onChange={event=>{const next=Number(event.target.value);setHue(next);applyHex(hueToHex(next));}}/></div><label className="cw-field-label">کد HEX</label><input className="cw-input" value={hex} onChange={event=>setHex(event.target.value)} onBlur={()=>applyHex(hex)} dir="ltr" /></div>}<div className="cw-brand-preview"><span>نمونه دکمه</span><button style={{background:brandColor}}>ثبت سفارش</button></div></div>
       <div className="cw-panel cw-settings-card"><h2>حالت نمایش</h2><p>ظاهر روشن یا تیره را برای محیط کار انتخاب کنید.</p><div className="cw-theme-options"><button className={!dark?"selected":""} onClick={()=>setDark(false)}><Sun size={20}/><b>روشن</b><small>پس‌زمینه روشن و ملایم</small></button><button className={dark?"selected":""} onClick={()=>setDark(true)}><Moon size={20}/><b>تیره</b><small>مناسب محیط کم‌نور</small></button></div></div>
-      <div className="cw-panel cw-settings-card cw-tables-settings"><h2>مدیریت میزهای کافه</h2><p>میزهای واقعی کافه را تعریف کنید تا صندوق‌دار فقط از همین فهرست استفاده کند.</p><div className="cw-table-create"><input className="cw-input" value={newTableNumber} onChange={e=>setNewTableNumber(e.target.value.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^0-9]/g,""))} placeholder="شماره میز"/><input className="cw-input" value={newTableName} onChange={e=>setNewTableName(e.target.value)} placeholder="نام میز؛ مثلاً تراس یا VIP"/><button className="cw-button cw-button-primary" onClick={()=>{const numberValue=newTableNumber.trim(),name=newTableName.trim();if(!numberValue||!name){toast("شماره و نام میز را وارد کنید.");return;}if(tables.some(table=>table.number===numberValue)){toast("این شماره میز قبلاً ثبت شده است.");return;}setTables(current=>[...current,{id:"T-"+Date.now(),number:numberValue,name}]);setNewTableNumber("");setNewTableName("");toast("میز جدید اضافه شد.");}}><Plus size={15}/> افزودن میز</button></div><div className="cw-table-chip-list">{tables.map(table=><span key={table.id}>میز {table.number||"—"} · {table.name}<button type="button" aria-label={"حذف میز "+table.number} onClick={()=>setTables(current=>current.filter(item=>item.id!==table.id))}><X size={13}/></button></span>)}</div>{!tables.length&&<p className="cw-muted">هنوز میزی تعریف نشده است.</p>}</div>
-      <div className="cw-panel cw-settings-card"><h2>وضعیت قابلیت‌ها</h2><p>مرز امکانات نسخه نمایشی</p><div className="cw-setting-row"><span>ذخیره نام و رنگ</span><span className="cw-status active">فعال در مرورگر</span></div><div className="cw-setting-row"><span>اتصال حساب و کاربران</span><span className="cw-status inactive">نیازمند بک‌اند</span></div><div className="cw-setting-row"><span>همگام‌سازی چند دستگاه</span><span className="cw-status inactive">نیازمند بک‌اند</span></div></div>
+      <div className="cw-panel cw-settings-card cw-tables-settings"><h2>مدیریت میزهای کافه</h2><p>میزهای واقعی کافه را تعریف کنید تا صندوق‌دار فقط از همین فهرست استفاده کند.</p><div className="cw-table-create"><input className="cw-input" value={newTableNumber} onChange={e=>setNewTableNumber(e.target.value.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^0-9]/g,""))} placeholder="شماره میز"/><input className="cw-input" value={newTableName} onChange={e=>setNewTableName(e.target.value)} placeholder="نام میز؛ مثلاً تراس یا VIP"/><button className="cw-button cw-button-primary" disabled={saving} onClick={()=>void addTable()}><Plus size={15}/> افزودن میز</button></div><div className="cw-table-chip-list">{tables.map(table=><span key={table.id}>میز {table.number||"—"} · {table.name}<button type="button" aria-label={"حذف میز "+table.number} onClick={()=>void removeTable(table)}><X size={13}/></button></span>)}</div>{!tables.length&&<p className="cw-muted">هنوز میزی تعریف نشده است.</p>}</div>
+      <div className="cw-panel cw-settings-card"><h2>وضعیت قابلیت‌ها</h2><p>مرز امکانات نسخه نمایشی</p><div className="cw-setting-row"><span>ذخیره نام و رنگ</span><span className="cw-status active">{syncBackend?"فعال · متصل به سرور":"فعال در مرورگر"}</span></div><div className="cw-setting-row"><span>اتصال حساب و کاربران</span><span className={"cw-status "+(syncBackend?"active":"inactive")}>{syncBackend?"متصل به سرور RINNA":"نیازمند بک‌اند"}</span></div><div className="cw-setting-row"><span>همگام‌سازی چند دستگاه</span><span className={"cw-status "+(syncBackend?"active":"inactive")}>{syncBackend?"فعال روی سرور":"نیازمند بک‌اند"}</span></div></div>
     </div>
   </section>;
 }
 
-function ShiftManagementPage({shifts,setShifts,staffName,toast}:{shifts:CafeShift[];setShifts:Dispatch<SetStateAction<CafeShift[]>>;staffName:string;toast:(message:string)=>void}) {
+function ShiftManagementPage({cafeSlug,syncBackend,onRefresh,shifts,setShifts,staffName,toast}:{cafeSlug:string;syncBackend:boolean;onRefresh:()=>Promise<void>;shifts:CafeShift[];setShifts:Dispatch<SetStateAction<CafeShift[]>>;staffName:string;toast:(message:string)=>void}) {
  const current=shifts.find(shift=>shift.status==="open"),today=new Date().toDateString();
  const closedToday=shifts.filter(shift=>!shift.finalClose&&shift.status==="closed"&&new Date(shift.startedAt).toDateString()===today);
- const start=()=>{if(current){toast("یک شیفت از قبل باز است.");return;}setShifts(list=>[...list.filter(shift=>!shift.finalClose||new Date(shift.startedAt).toDateString()!==today),{id:"SH-"+Date.now(),cashierName:staffName,startedAt:new Date().toISOString(),status:"open",invoiceCount:0,total:0,paymentTotals:{},invoiceIds:[]}]);toast("شیفت جدید شروع شد.");};
- const handover=()=>{if(!current)return;const expected=current.paymentTotals.cash||0;setShifts(list=>list.map(shift=>shift.id===current.id?{...shift,status:"closed",endedAt:new Date().toISOString(),expectedCash:expected}:shift));toast("شیفت تحویل شد؛ مبالغ بر اساس فاکتورهای پرداخت‌شده ثبت شدند.");};
- const finalClose=()=>{if(!closedToday.length){toast("برای جمع نهایی ابتدا حداقل یک شیفت را تحویل دهید.");return;}if(shifts.some(shift=>shift.finalClose&&new Date(shift.startedAt).toDateString()===today)){toast("جمع نهایی امروز قبلاً ثبت شده است.");return;}const paymentTotals=closedToday.reduce((all,shift)=>{Object.entries(shift.paymentTotals).forEach(([key,value])=>all[key]=(all[key]||0)+value);return all;},{} as Record<string,number>);setShifts(list=>[...list,{id:"FINAL-"+Date.now(),cashierName:"جمع نهایی صندوق",startedAt:closedToday[0].startedAt,endedAt:new Date().toISOString(),status:"closed",invoiceCount:closedToday.reduce((n,shift)=>n+shift.invoiceCount,0),total:closedToday.reduce((n,shift)=>n+shift.total,0),paymentTotals,invoiceIds:closedToday.flatMap(shift=>shift.invoiceIds),expectedCash:closedToday.reduce((n,shift)=>n+(shift.expectedCash??shift.paymentTotals.cash??0),0),finalClose:true}]);toast("جمع نهایی صندوق ثبت شد.");};
+ const [busy,setBusy]=useState(false);
+ const [showHandover,setShowHandover]=useState(false);
+ const [countedCash,setCountedCash]=useState("");
+ const useBackend=syncBackend&&Boolean(cafeSlug);
+ const start=async()=>{if(current){toast("یک شیفت از قبل باز است.");return;}
+  if(useBackend){setBusy(true);try{await openCafeShift(cafeSlug,0,"");await onRefresh();toast("شیفت جدید در سرور شروع شد.");}catch(error){toast(errorText(error,"شروع شیفت در سرور ناموفق بود."));}finally{setBusy(false);}return;}
+  setShifts(list=>[...list.filter(shift=>!shift.finalClose||new Date(shift.startedAt).toDateString()!==today),{id:"SH-"+Date.now(),cashierName:staffName,startedAt:new Date().toISOString(),status:"open",invoiceCount:0,total:0,paymentTotals:{},invoiceIds:[]}]);toast("شیفت جدید شروع شد.");};
+ const handover=async()=>{if(!current)return;
+  if(useBackend){
+   const counted=Number(countedCash);
+   if(!countedCash.trim()||Number.isNaN(counted)||counted<0){toast("مبلغ نقد شمارش‌شده را وارد کنید.");return;}
+   setBusy(true);
+   try{await closeCafeShift(cafeSlug,Number(current.id),{counted_cash:counted});setShowHandover(false);setCountedCash("");await onRefresh();toast("شیفت بسته شد و مغایرت نقد در سرور ثبت شد.");}
+   catch(error){toast(errorText(error,"بستن شیفت در سرور ناموفق بود."));}
+   finally{setBusy(false);}return;
+  }
+  const expected=current.paymentTotals.cash||0;setShifts(list=>list.map(shift=>shift.id===current.id?{...shift,status:"closed",endedAt:new Date().toISOString(),expectedCash:expected}:shift));toast("شیفت تحویل شد؛ مبالغ بر اساس فاکتورهای پرداخت‌شده ثبت شدند.");};
+ const finalClose=async()=>{if(!closedToday.length){toast("برای جمع نهایی ابتدا حداقل یک شیفت را تحویل دهید.");return;}
+  if(useBackend){
+   const targets=closedToday.filter(shift=>!shift.finalClose);
+   if(!targets.length){toast("همه شیفت‌های امروز نهایی شده‌اند.");return;}
+   setBusy(true);
+   try{for(const shift of targets)await finalizeCafeShift(cafeSlug,Number(shift.id));await onRefresh();toast("جمع نهایی صندوق در سرور ثبت شد.");}
+   catch(error){toast(errorText(error,"ثبت جمع نهایی در سرور ناموفق بود."));}
+   finally{setBusy(false);}return;
+  }
+  if(shifts.some(shift=>shift.finalClose&&new Date(shift.startedAt).toDateString()===today)){toast("جمع نهایی امروز قبلاً ثبت شده است.");return;}const paymentTotals=closedToday.reduce((all,shift)=>{Object.entries(shift.paymentTotals).forEach(([key,value])=>all[key]=(all[key]||0)+value);return all;},{} as Record<string,number>);setShifts(list=>[...list,{id:"FINAL-"+Date.now(),cashierName:"جمع نهایی صندوق",startedAt:closedToday[0].startedAt,endedAt:new Date().toISOString(),status:"closed",invoiceCount:closedToday.reduce((n,shift)=>n+shift.invoiceCount,0),total:closedToday.reduce((n,shift)=>n+shift.total,0),paymentTotals,invoiceIds:closedToday.flatMap(shift=>shift.invoiceIds),expectedCash:closedToday.reduce((n,shift)=>n+(shift.expectedCash??shift.paymentTotals.cash??0),0),finalClose:true}]);toast("جمع نهایی صندوق ثبت شد.");};
  const methods=[{id:"cash",label:"نقدی"},{id:"pos",label:"کارت‌خوان"},{id:"transfer",label:"کارت‌به‌کارت"},{id:"snapp",label:"اسنپ‌فود"}];
  return <section className="cw-page cw-shifts-page"><div className="cw-page-heading"><div><span className="cw-eyebrow">SHIFT CONTROL</span><h1>مدیریت شیفت و تحویل صندوق</h1><p>شروع شیفت، مشاهده مبالغ هر روش پرداخت و تحویل پایان شیفت در یک بخش مستقل.</p></div><span className={"cw-status "+(current?"active":"inactive")}>{current?"شیفت باز":"بدون شیفت فعال"}</span></div>
- <div className="cw-shift-command-grid"><div className="cw-panel cw-shift-current"><span className="cw-eyebrow">CURRENT SHIFT</span><h2>{current?current.cashierName:"شیفتی در حال اجرا نیست"}</h2><p>{current?"شروع "+new Date(current.startedAt).toLocaleString("fa-IR"):"برای ثبت فاکتور جدید، یک شیفت شروع کنید."}</p><div className="cw-shift-current-stats"><div><small>فاکتور پرداخت‌شده</small><b>{number(current?.invoiceCount||0)}</b></div><div><small>جمع فروش شیفت</small><b>{money(current?.total||0)}</b></div></div>{current?<button className="cw-button cw-button-primary" onClick={handover}>تحویل شیفت</button>:<button className="cw-button cw-button-primary" onClick={start}>شروع شیفت جدید</button>}</div>
+ <div className="cw-shift-command-grid"><div className="cw-panel cw-shift-current"><span className="cw-eyebrow">CURRENT SHIFT</span><h2>{current?current.cashierName:"شیفتی در حال اجرا نیست"}</h2><p>{current?"شروع "+new Date(current.startedAt).toLocaleString("fa-IR"):"برای ثبت فاکتور جدید، یک شیفت شروع کنید."}</p><div className="cw-shift-current-stats"><div><small>فاکتور پرداخت‌شده</small><b>{number(current?.invoiceCount||0)}</b></div><div><small>جمع فروش شیفت</small><b>{money(current?.total||0)}</b></div></div>{current?(showHandover?<div className="cw-shift-close-form"><label className="cw-field-label">مبلغ نقد شمارش‌شده (تومان)</label><input className="cw-input" type="number" min="0" value={countedCash} onChange={event=>setCountedCash(event.target.value)} placeholder={String(current.expectedCash??current.paymentTotals.cash??0)}/><div className="cw-shift-close-actions"><button className="cw-button cw-button-primary" disabled={busy} onClick={()=>void handover()}>{busy?"در حال ثبت…":"تأیید تحویل شیفت"}</button><button className="cw-button cw-button-soft" onClick={()=>{setShowHandover(false);setCountedCash("");}}>انصراف</button></div></div>:<button className="cw-button cw-button-primary" onClick={()=>{if(useBackend){setShowHandover(true);setCountedCash(String(current.expectedCash??current.paymentTotals.cash??0));}else void handover();}}>تحویل شیفت</button>):<button className="cw-button cw-button-primary" disabled={busy} onClick={()=>void start()}>شروع شیفت جدید</button>}</div>
  <div className="cw-panel"><div className="cw-panel-heading"><div><h2>تفکیک روش‌های پرداخت</h2><p>مبالغ از فاکتورهای پرداخت‌شده شیفت فعال محاسبه می‌شوند.</p></div></div>{methods.map(method=><div className="cw-account-method" key={method.id}><span>{method.label}</span><b>{money(current?.paymentTotals[method.id]||0)}</b></div>)}<div className="cw-shift-cash-note">وجه نقد مورد انتظار به‌صورت خودکار از پرداخت‌های «نقدی» محاسبه می‌شود؛ نیازی به ورود فروش نقدی نیست.</div></div></div>
- <div className="cw-panel cw-shift-history"><div className="cw-panel-heading"><div><h2>تاریخچه شیفت‌های امروز</h2><p>تحویل‌های ثبت‌شده و جمع نهایی روز</p></div><button className="cw-button cw-button-soft" onClick={finalClose} disabled={!closedToday.length}>ثبت جمع نهایی روز</button></div>{closedToday.length?closedToday.map(shift=><div className="cw-shift-report-row" key={shift.id}><div><b>{shift.cashierName}</b><small>{new Date(shift.startedAt).toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit"})} تا {shift.endedAt?new Date(shift.endedAt).toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit"}):"—"} · {number(shift.invoiceCount)} فاکتور</small></div><div className="cw-shift-methods">{methods.map(method=><span key={method.id}>{method.label}: {money(shift.paymentTotals[method.id]||0)}</span>)}</div><strong>{money(shift.total)}</strong></div>):<div className="cw-empty cw-empty-compact">هنوز شیفتی تحویل نشده است.</div>}</div>
+ <div className="cw-panel cw-shift-history"><div className="cw-panel-heading"><div><h2>تاریخچه شیفت‌های امروز</h2><p>تحویل‌های ثبت‌شده و جمع نهایی روز</p></div><button className="cw-button cw-button-soft" onClick={()=>void finalClose()} disabled={!closedToday.length||busy}>ثبت جمع نهایی روز</button></div>{closedToday.length?closedToday.map(shift=><div className="cw-shift-report-row" key={shift.id}><div><b>{shift.cashierName}</b><small>{new Date(shift.startedAt).toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit"})} تا {shift.endedAt?new Date(shift.endedAt).toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit"}):"—"} · {number(shift.invoiceCount)} فاکتور</small></div><div className="cw-shift-methods">{methods.map(method=><span key={method.id}>{method.label}: {money(shift.paymentTotals[method.id]||0)}</span>)}</div><strong>{money(shift.total)}</strong></div>):<div className="cw-empty cw-empty-compact">هنوز شیفتی تحویل نشده است.</div>}</div>
  <div className="cw-panel cw-shift-history"><div className="cw-panel-heading"><div><h2>سوابق تمام شیفت‌ها</h2><p>برای مشاهده سوابق روزهای گذشته</p></div></div>{shifts.slice().sort((a,b)=>+new Date(b.startedAt)-+new Date(a.startedAt)).map(shift=><div className="cw-shift-report-row" key={shift.id}><div><b>{shift.finalClose?"جمع نهایی صندوق":shift.cashierName}</b><small>{new Date(shift.startedAt).toLocaleString("fa-IR")} · {shift.status==="open"?"باز":"تحویل‌شده"}</small></div><div className="cw-shift-methods">{methods.map(method=><span key={method.id}>{method.label}: {money(shift.paymentTotals[method.id]||0)}</span>)}</div><strong>{money(shift.total)}</strong></div>)}</div></section>;
 }
 function PosAddonPicker({itemName,addons,search,setSearch,selected,onToggle,onClose}:{itemName:string;addons:CafeAddon[];search:string;setSearch:(value:string)=>void;selected:{id:string;name:string;price:number;qty:number}[];onToggle:(addon:CafeAddon)=>void;onClose:()=>void}) {
  const visible=addons.filter(addon=>addon.name.toLowerCase().includes(search.trim().toLowerCase()));
  return <div className="cw-modal-backdrop cw-pos-addon-backdrop" onMouseDown={onClose}><div className="cw-modal cw-pos-addon-modal" onMouseDown={event=>event.stopPropagation()}><div className="cw-modal-head"><div><span className="cw-eyebrow">ITEM ADD-ONS</span><h2>افزودنی‌های {itemName}</h2><p>انتخاب‌ها فقط برای همین آیتم در فاکتور اعمال می‌شوند.</p></div><button className="cw-icon-button" onClick={onClose}><X size={19}/></button></div><div className="cw-search cw-pos-addon-search"><Search size={18}/><input autoFocus value={search} onChange={event=>setSearch(event.target.value)} placeholder="جست‌وجوی افزودنی…"/></div><div className="cw-pos-addon-results">{visible.map(addon=>{const active=selected.some(entry=>entry.id===addon.id);return <button type="button" key={addon.id} className={"cw-pos-addon-choice"+(active?" selected":"")} onClick={()=>onToggle(addon)}><span className="cw-pos-addon-check">{active?<Check size={17}/>:<Plus size={17}/>}</span><span><b>{addon.name}</b><small>{addon.ingredients.length?number(addon.ingredients.length)+" ماده در رسپی":"بدون رسپی ثبت‌شده"}</small></span><strong>{money(addon.price)}</strong></button>;})}{!visible.length&&<div className="cw-empty"><Search size={24}/><b>افزودنی‌ای پیدا نشد</b><span>عبارت دیگری جست‌وجو کنید.</span></div>}</div><div className="cw-pos-addon-footer"><span>{number(selected.length)} افزودنی انتخاب شده</span><button className="cw-button cw-button-primary" onClick={onClose}>تأیید افزودنی‌های همین آیتم</button></div></div></div>;
 }
-function PosPage({cafeSlug,items,addonCatalog,tables,shifts,staffName,storageKey,transactions,activeInvoice,setActiveInvoice,onCheckout,onNavigate,toast}:{cafeSlug:string;items:CafeMenuItem[];addonCatalog:CafeAddon[];tables:CafeTable[];shifts:CafeShift[];staffName:string;storageKey:string;transactions:CafeSale[];activeInvoice:number;setActiveInvoice:(v:number)=>void;onCheckout:(sale:CafeSale)=>void;onNavigate:(page:Page)=>void;toast:(v:string)=>void}) {
- type Line={id:string;productId?:string;name:string;price:number;qty:number;note?:string;addons:{id:string;name:string;price:number;qty:number}[]};
+function PosPage({syncBackend,onSync,cafeSlug,items,addonCatalog,tables,shifts,staffName,storageKey,transactions,activeInvoice,setActiveInvoice,onCheckout,onNavigate,toast}:{syncBackend:boolean;onSync:()=>Promise<void>;cafeSlug:string;items:CafeMenuItem[];addonCatalog:CafeAddon[];tables:CafeTable[];shifts:CafeShift[];staffName:string;storageKey:string;transactions:CafeSale[];activeInvoice:number;setActiveInvoice:(v:number)=>void;onCheckout:(sale:CafeSale)=>void;onNavigate:(page:Page)=>void;toast:(v:string)=>void}) {
+ type Line={id:string;productId?:string;name:string;price:number;qty:number;note?:string;addons:{id:string;name:string;price:number;qty:number;backendId?:number}[]};
  type Draft={number:number;title:string;items:Line[];orderType:string;table:string;customer:string;discount:string;discountType:"amount"|"percent"};
  const [query,setQuery]=useState(""),[category,setCategory]=useState("all"),[editing,setEditing]=useState(false);
  const [draft,setDraft]=useState<Draft|null>(null);
  const [pending,setPending]=useState<CafeSale[]>(()=>{try{return JSON.parse(localStorage.getItem(storageKey)||"[]") as CafeSale[];}catch{return [];}}),[selectedPendingId,setSelectedPendingId]=useState<string|null>(null);
+ const [busy,setBusy]=useState(false);
+ const [editTarget,setEditTarget]=useState<{invoiceId:number;orderId?:number;id:string;oldItemIds:string[]}|null>(null);
+ const useBackend=syncBackend&&Boolean(cafeSlug);
+ const syncPending=useCallback(async()=>{
+  if(!useBackend)return;
+  try{
+   const invoices=await fetchCafeInvoices(cafeSlug,"pending_payment");
+   setPending(invoices.map(invoice=>mapBackendInvoiceToSale(invoice,staffName)));
+  }catch{/* the local copy stays visible until the next successful poll */}
+ },[useBackend,cafeSlug,staffName]);
+ useEffect(()=>{void syncPending();},[syncPending]);
+ const productBackendId=(line:Line)=>items.find(item=>item.id===line.productId)?.backendId??items.find(item=>item.id===line.id)?.backendId;
+ const addonBackendIds=(line:Line)=>{
+  const product=items.find(item=>item.id===line.productId);
+  return line.addons.map(addon=>addon.backendId??addonCatalog.find(entry=>entry.name.trim()===addon.name.trim())?.backendId??product?.addons.find(entry=>entry.name.trim()===addon.name.trim())?.backendId).filter((id):id is number=>typeof id==="number");
+ };
+ const validateDraftForServer=(current:Draft|null):boolean=>{
+  if(!current?.items.length){toast("برای ثبت فاکتور حداقل یک محصول انتخاب کنید.");return false;}
+  if(current.orderType==="میز"&&!tables.some(table=>current.table===`میز ${table.number||"—"} · ${table.name}`)){toast("میز انتخاب‌شده معتبر نیست؛ از فهرست میزهای تعریف‌شده انتخاب کنید.");return false;}
+  if(current.items.some(line=>productBackendId(line)===undefined)){toast("برخی محصولات این فاکتور در سرور ثبت نشده‌اند؛ ابتدا از بخش منو محصول را همگام کنید.");return false;}
+  const missingAddon=current.items.some(line=>line.addons.some(addon=>addonBackendIds({...line,addons:[addon]}).length===0));
+  if(missingAddon){toast("برخی افزودنی‌های این فاکتور در سرور ثبت نشده‌اند؛ ابتدا افزودنی‌ها را همگام کنید.");return false;}
+  return true;
+ };
+ /** Creates or replaces the server invoice for the draft (items are always re-sent) and returns its id. */
+ const pushInvoiceToBackend=async(current:Draft,existing?:{invoiceId:number;oldItemIds:string[]}):Promise<number>=>{
+  const notes=current.title.trim();
+  const rawDiscount=Math.max(0,Number(current.discount||0)||0);
+  const discountType: "none"|"percent"|"amount"=rawDiscount>0?current.discountType:"none";
+  const discountValue=discountType==="none"?0:rawDiscount;
+  let invoiceId:number;
+  if(existing){
+   invoiceId=existing.invoiceId;
+   await updateCafeInvoice(cafeSlug,invoiceId,{discount_type:"none",discount_value:0,notes});
+   for(const oldId of existing.oldItemIds){if(/^\d+$/.test(oldId))await removeCafeInvoiceItem(cafeSlug,invoiceId,Number(oldId));}
+  }else{
+   const created=await createCafeInvoice(cafeSlug,{discount_type:"none",discount_value:0,notes});
+   invoiceId=created.id;
+  }
+  for(const line of current.items){
+   await addCafeInvoiceItem(cafeSlug,invoiceId,{cafe_product:productBackendId(line) as number,quantity:line.qty,addon_ids:addonBackendIds(line),notes:line.note||""});
+  }
+  if(discountType!=="none")await updateCafeInvoice(cafeSlug,invoiceId,{discount_type:discountType,discount_value:discountValue,notes});
+  return invoiceId;
+ };
+ const finishDraft=()=>{setDraft(null);setEditing(false);setEditTarget(null);setSplitItems(false);setAddonTargetLine(null);setAddonSearch("");};
   const [addonTargetLine,setAddonTargetLine]=useState<string|null>(null),[addonSearch,setAddonSearch]=useState("");
   const [splitItems,setSplitItems]=useState(false),[customerFocused,setCustomerFocused]=useState(false);
   const currentShift=shifts.find(shift=>shift.status==="open");
@@ -667,7 +854,7 @@ function PosPage({cafeSlug,items,addonCatalog,tables,shifts,staffName,storageKey
        if(invoicesResponse.ok){
          const invoiceData=await invoicesResponse.json();
          const invoices=(Array.isArray(invoiceData)?invoiceData:(invoiceData.results||[])) as RemoteCafeInvoice[];
-         const recovered=invoices.map(invoice=>saleFromOnlineOrder(invoice.order,invoice));
+         const recovered=invoices.filter(invoice=>Boolean(invoice.order)).map(invoice=>saleFromOnlineOrder(invoice.order,invoice));
          if(active)setPending(current=>{
            const existingOrders=new Set(current.map(sale=>sale.sourceOrderId).filter((id):id is number=>typeof id==="number"));
            const missing=recovered.filter(sale=>typeof sale.sourceOrderId==="number"&&!existingOrders.has(sale.sourceOrderId));
@@ -726,44 +913,101 @@ function PosPage({cafeSlug,items,addonCatalog,tables,shifts,staffName,storageKey
  const paymentOptions=[{label:"کارت‌خوان",value:"pos"},{label:"کارت‌به‌کارت",value:"transfer"},{label:"نقدی",value:"cash"},{label:"اسنپ‌فود",value:"snapp"}];
  const paymentLabel=(value:string)=>paymentOptions.find(option=>option.value===value)?.label||value;
  const customerNames=[...new Set(transactions.map(s=>s.customer.trim()).filter(Boolean))].filter(name=>name.toLowerCase().includes((draft?.customer||"").trim().toLowerCase())).slice(0,5);
- const startInvoice=()=>{if(!currentShift){toast("ابتدا از بخش مدیریت شیفت، شیفت جدید را شروع کنید.");return;}if(editing&&draft?.items.length){toast("ابتدا فاکتور در حال تکمیل را ایجاد کنید.");return;}setDraft({number:activeInvoice,title:"",items:[],orderType:"میز",table:tables[0]?`میز ${tables[0].number||""} · ${tables[0].name}`:"",customer:"",discount:"0",discountType:"amount"});setActiveInvoice(activeInvoice+1);setCategory("all");setQuery("");setEditing(true);setAddonTargetLine(null);setAddonSearch("");};
-  const attachedAddonLines=(item:CafeMenuItem,qty:number)=>item.addons.map(addon=>({id:addon.id,name:addon.name,price:addon.price,qty}));
+ const startInvoice=()=>{if(!currentShift){toast("ابتدا از بخش مدیریت شیفت، شیفت جدید را شروع کنید.");return;}if(editing&&draft?.items.length){toast("ابتدا فاکتور در حال تکمیل را ایجاد کنید.");return;}setEditTarget(null);setDraft({number:activeInvoice,title:"",items:[],orderType:"میز",table:tables[0]?`میز ${tables[0].number||""} · ${tables[0].name}`:"",customer:"",discount:"0",discountType:"amount"});setActiveInvoice(activeInvoice+1);setCategory("all");setQuery("");setEditing(true);setAddonTargetLine(null);setAddonSearch("");};
+  const attachedAddonLines=(item:CafeMenuItem,qty:number)=>item.addons.map(addon=>({id:addon.id,name:addon.name,price:addon.price,qty,backendId:addon.backendId}));
   const add=(item:CafeMenuItem,qty=1)=>setDraft(current=>{if(!current)return current;const required=attachedAddonLines(item,1);if(splitItems){const rows=Array.from({length:qty},(_,index)=>({id:item.id+"-"+Date.now()+"-"+index+"-"+Math.random().toString(36).slice(2,5),productId:item.id,name:item.name,price:item.price,qty:1,note:"",addons:attachedAddonLines(item,1)}));return {...current,items:[...current.items,...rows]};}const requiredIds=required.map(addon=>addon.id);const found=current.items.find(entry=>entry.productId===item.id&&!entry.note&&JSON.stringify(entry.addons.map(addon=>addon.id))===JSON.stringify(requiredIds));return {...current,items:found?current.items.map(entry=>entry.id===found.id?{...entry,qty:entry.qty+qty,addons:entry.addons.map(addon=>({...addon,qty:addon.qty+qty}))}:entry):[...current.items,{id:item.id,productId:item.id,name:item.name,price:item.price,qty,note:"",addons:attachedAddonLines(item,qty)}]};});
   const addWithAddon=(item:CafeMenuItem)=>{if(!draft)return;const id=item.id+"-"+Date.now()+"-"+Math.random().toString(36).slice(2,7);setDraft(current=>current?{...current,items:[...current.items,{id,productId:item.id,name:item.name,price:item.price,qty:1,note:"",addons:attachedAddonLines(item,1)}]}:current);setAddonTargetLine(id);setAddonSearch("");};
-  const toggleAddonForLine=(lineId:string,addon:CafeAddon)=>setDraft(current=>current?{...current,items:current.items.map(line=>{if(line.id!==lineId)return line;const requiredIds=items.find(product=>product.id===line.productId)?.addons.map(entry=>entry.id)||[];if(requiredIds.includes(addon.id))return line;return {...line,addons:line.addons.some(entry=>entry.id===addon.id)?line.addons.filter(entry=>entry.id!==addon.id):[...line.addons,{id:addon.id,name:addon.name,price:addon.price,qty:line.qty}]};})}:current);
+  const toggleAddonForLine=(lineId:string,addon:CafeAddon)=>setDraft(current=>current?{...current,items:current.items.map(line=>{if(line.id!==lineId)return line;const requiredIds=items.find(product=>product.id===line.productId)?.addons.map(entry=>entry.id)||[];if(requiredIds.includes(addon.id))return line;return {...line,addons:line.addons.some(entry=>entry.id===addon.id)?line.addons.filter(entry=>entry.id!==addon.id):[...line.addons,{id:addon.id,name:addon.name,price:addon.price,qty:line.qty,backendId:addon.backendId}]};})}:current);
  const toggleSplit=(checked:boolean)=>{setSplitItems(checked);setDraft(current=>{if(!current)return current;if(checked)return {...current,items:current.items.flatMap(line=>Array.from({length:line.qty},(_,index)=>({...line,id:line.id+"-split-"+index,qty:1,addons:line.addons.filter(addon=>addon.qty>index).map(addon=>({...addon,qty:1}))})))};const merged:Line[]=[];current.items.forEach(line=>{const key=JSON.stringify([line.productId,line.name,line.price,line.note,line.addons.map(addon=>addon.id)]);const found=merged.find(entry=>JSON.stringify([entry.productId,entry.name,entry.price,entry.note,entry.addons.map(addon=>addon.id)])===key);if(found){found.qty+=line.qty;line.addons.forEach(addon=>{const existing=found.addons.find(value=>value.id===addon.id);if(existing)existing.qty+=addon.qty;else found.addons.push({...addon});});}else merged.push({...line,addons:line.addons.map(addon=>({...addon}))});});return {...current,items:merged};});};
  const changeQty=(id:string,delta:number)=>setDraft(current=>current?{...current,items:current.items.map(item=>item.id===id?{...item,qty:item.qty+delta,addons:item.addons.map(addon=>({...addon,qty:Math.max(0,addon.qty+delta)})).filter(addon=>addon.qty>0)}:item).filter(item=>item.qty>0)}:current);
  const changeAddonQty=(lineId:string,addonId:string,delta:number)=>setDraft(current=>current?{...current,items:current.items.map(line=>{if(line.id!==lineId)return line;const requiredIds=items.find(product=>product.id===line.productId)?.addons.map(addon=>addon.id)||[];if(requiredIds.includes(addonId))return line;return {...line,addons:line.addons.map(addon=>addon.id===addonId?{...addon,qty:addon.qty+delta}:addon).filter(addon=>addon.qty>0)};})}:current);
  const buildSale=(payment:string):CafeSale|null=>{if(!draft?.items.length){toast("برای ثبت فاکتور حداقل یک محصول انتخاب کنید.");return null;}if(draft.orderType==="میز"&&!tables.some(table=>draft.table===`میز ${table.number||"—"} · ${table.name}`)){toast("میز انتخاب‌شده معتبر نیست؛ از فهرست میزهای تعریف‌شده انتخاب کنید.");return null;}if(!currentShift){toast("ابتدا یک شیفت جدید شروع کنید.");return null;}return {id:"RN-"+String(draft.number).padStart(4,"0"),title:draft.title.trim(),createdAt:new Date().toISOString(),items:draft.items.map(item=>({...item,addons:item.addons.map(addon=>({...addon}))})),subtotal,discount:discountValue,discountType:draft.discountType,total,payment,orderType:draft.orderType,table:draft.orderType==="میز"?draft.table:"",customer:draft.customer.trim(),shiftId:currentShift.id,cashierName:staffName};};
-  const resetInvoiceAddons=()=>{setSplitItems(false);setAddonTargetLine(null);setAddonSearch("");};
- const createPending=()=>{const sale=buildSale("pending");if(!sale)return;setPending(current=>[sale,...current]);setSelectedPendingId(sale.id);setDraft(null);setEditing(false);resetInvoiceAddons();toast("فاکتور در انتظار پرداخت ایجاد شد.");};
- const payDirect=(method:string)=>{const sale=buildSale(method);if(!sale)return;onCheckout(sale);setDraft(null);setEditing(false);resetInvoiceAddons();toast("فاکتور "+sale.id+" با روش "+paymentLabel(method)+" ثبت شد.");};
-  const confirmPayment=async(sale:CafeSale,method:string)=>{
-    if(!currentShift){toast("ابتدا از بخش مدیریت شیفت، یک شیفت را شروع کنید.");return;}
-    if(sale.sourceOrderId){
-      try{
-        const response=await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/orders/${sale.sourceOrderId}/payment/`,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({paid:true})});
-        if(!response.ok)throw new Error("ثبت پرداخت سفارش آنلاین در سرور ناموفق بود.");
-      }catch(error){toast(error instanceof Error?error.message:"ارتباط با سرور برقرار نشد.");return;}
-    }
-    onCheckout({...sale,payment:method,createdAt:new Date().toISOString(),shiftId:currentShift.id,cashierName:staffName});
+ const createPending=async()=>{
+  if(useBackend){
+   if(busy)return;
+   if(!currentShift){toast("ابتدا از بخش مدیریت شیفت، شیفت جدید را شروع کنید.");return;}
+   if(!draft||!validateDraftForServer(draft))return;
+   setBusy(true);
+   try{
+    if(editTarget){await pushInvoiceToBackend(draft,{invoiceId:editTarget.invoiceId,oldItemIds:editTarget.oldItemIds});toast("فاکتور ویرایش شد.");}
+    else{await pushInvoiceToBackend(draft);toast("فاکتور در انتظار پرداخت ایجاد شد.");}
+    finishDraft();
+    await Promise.all([onSync(),syncPending()]);
+   }catch(error){toast(errorText(error,"ثبت فاکتور در سرور ناموفق بود."));}
+   finally{setBusy(false);}
+   return;
+  }
+  const sale=buildSale("pending");if(!sale)return;setPending(current=>[sale,...current]);setSelectedPendingId(sale.id);finishDraft();toast("فاکتور در انتظار پرداخت ایجاد شد.");
+ };
+ const payDirect=async(method:string)=>{
+  if(useBackend){
+   if(busy)return;
+   if(!currentShift){toast("ابتدا از بخش مدیریت شیفت، شیفت جدید را شروع کنید.");return;}
+   if(!draft||!validateDraftForServer(draft))return;
+   setBusy(true);
+   try{
+    let invoiceId:number;
+    if(editTarget)invoiceId=await pushInvoiceToBackend(draft,{invoiceId:editTarget.invoiceId,oldItemIds:editTarget.oldItemIds});
+    else invoiceId=await pushInvoiceToBackend(draft);
+    const paid=await checkoutCafeInvoice(cafeSlug,invoiceId,method);
+    toast("فاکتور "+paid.invoice_number+" با روش "+paymentLabel(method)+" ثبت شد.");
+    finishDraft();
+    await Promise.all([onSync(),syncPending()]);
+   }catch(error){toast(errorText(error,"ثبت پرداخت در سرور ناموفق بود."));}
+   finally{setBusy(false);}
+   return;
+  }
+  const sale=buildSale(method);if(!sale)return;onCheckout(sale);finishDraft();toast("فاکتور "+sale.id+" با روش "+paymentLabel(method)+" ثبت شد.");
+ };
+ const confirmPayment=async(sale:CafeSale,method:string)=>{
+  if(!currentShift){toast("ابتدا از بخش مدیریت شیفت، یک شیفت را شروع کنید.");return;}
+  if(useBackend){
+   if(busy)return;
+   setBusy(true);
+   try{
+    if(sale.sourceInvoiceId){const paid=await checkoutCafeInvoice(cafeSlug,sale.sourceInvoiceId,method);toast("فاکتور "+paid.invoice_number+" با روش "+paymentLabel(method)+" ثبت شد.");}
+    else if(sale.sourceOrderId){const order=await payCafeOrder(cafeSlug,sale.sourceOrderId,method);toast("پرداخت سفارش "+order.order_number+" با روش "+paymentLabel(method)+" ثبت شد.");}
+    else{toast("این فاکتور روی سرور پیدا نشد.");return;}
     setPending(current=>current.filter(item=>item.id!==sale.id));
-    toast("فاکتور "+sale.id+" با روش "+paymentLabel(method)+" ثبت شد.");
-  };
- const openInvoice=(sale:CafeSale)=>{setDraft({number:Number(sale.id.replace(/\D/g,""))||activeInvoice,title:sale.title||"",items:sale.items.map(item=>({...item,productId:item.productId||item.id,note:item.note||"",addons:item.addons||[]})),orderType:sale.orderType,table:sale.table||(tables[0]?`میز ${tables[0].number||""} · ${tables[0].name}`:""),customer:sale.customer,discount:String(sale.discountType==="percent"&&sale.subtotal?sale.discount/sale.subtotal*100:sale.discount),discountType:sale.discountType||"amount"});setPending(current=>current.filter(item=>item.id!==sale.id));setEditing(true);setCategory("all");};
+    await Promise.all([onSync(),syncPending()]);
+   }catch(error){toast(errorText(error,"ثبت پرداخت در سرور ناموفق بود."));}
+   finally{setBusy(false);}
+   return;
+  }
+  if(sale.sourceOrderId){
+   try{await payCafeOrder(cafeSlug,sale.sourceOrderId,method);}
+   catch(error){toast(errorText(error,"ثبت پرداخت سفارش آنلاین در سرور ناموفق بود."));return;}
+  }
+  onCheckout({...sale,payment:method,createdAt:new Date().toISOString(),shiftId:currentShift.id,cashierName:staffName});
+  setPending(current=>current.filter(item=>item.id!==sale.id));
+  toast("فاکتور "+sale.id+" با روش "+paymentLabel(method)+" ثبت شد.");
+ };
+ const openInvoice=(sale:CafeSale)=>{
+  if(useBackend){
+   if(sale.sourceOrderId){toast("فاکتور سفارش آنلاین از خود سفارش ساخته می‌شود و قابل ویرایش نیست.");return;}
+   if(!sale.sourceInvoiceId){toast("این فاکتور روی سرور پیدا نشد.");return;}
+   setEditTarget({invoiceId:sale.sourceInvoiceId,id:sale.id,oldItemIds:sale.items.map(item=>item.id)});
+   setSelectedPendingId(sale.id);
+  }else{
+   setEditTarget(null);
+   setPending(current=>current.filter(item=>item.id!==sale.id));
+  }
+  setDraft({number:Number(sale.id.replace(/\D/g,""))||activeInvoice,title:sale.title||"",items:sale.items.map(item=>({...item,productId:item.productId||item.id,note:item.note||"",addons:(item.addons||[]).map(addon=>({...addon}))})),orderType:sale.orderType,table:sale.table||(tables[0]?`میز ${tables[0].number||""} · ${tables[0].name}`:""),customer:sale.customer,discount:String(sale.discountType==="percent"&&sale.subtotal?sale.discount/sale.subtotal*100:sale.discount),discountType:sale.discountType||"amount"});
+  setEditing(true);setCategory("all");
+ };
  const invoiceCard=(sale:CafeSale,paid:boolean)=><article className="cw-pos-invoice-card" key={sale.id} id={"cw-"+sale.id}>
   <div className="cw-pos-invoice-head"><div><span>{sale.title||(sale.orderType==="میز"?sale.table:sale.orderType)||"فاکتور"}</span><b>{sale.id}</b></div><span className={paid?"cw-pos-paid":"cw-pos-waiting"}>{paid?paymentLabel(sale.payment):"در انتظار پرداخت"}</span></div>
   <div className="cw-pos-invoice-items">{sale.items.map(item=><div key={item.id}><span>{item.name}{item.addons?.length? " + "+item.addons.map(addon=>addon.name+(addon.qty>1?" ×"+number(addon.qty):"")).join("، "):""}</span><b>× {number(item.qty)}</b></div>)}</div>
-  <div className="cw-pos-invoice-footer"><div><small>{paid?"مبلغ ثبت‌شده":"مبلغ قابل پرداخت"}</small><strong>{money(sale.total)}</strong></div>{!paid&&<><div className="cw-payment-hover"><button type="button" className="cw-payment-trigger">نوع پرداخت <ChevronDown size={15}/></button><div className="cw-payment-menu">{paymentOptions.map(option=><button key={option.value} onClick={()=>confirmPayment(sale,option.value)}>{option.label}<Check size={14}/></button>)}</div></div><button className="cw-pos-edit-invoice" onClick={()=>openInvoice(sale)} title="ویرایش فاکتور"><Pencil size={16}/></button></>}</div>
+  <div className="cw-pos-invoice-footer"><div><small>{paid?"مبلغ ثبت‌شده":"مبلغ قابل پرداخت"}</small><strong>{money(sale.total)}</strong></div>{!paid&&<><div className="cw-payment-hover"><button type="button" className="cw-payment-trigger">نوع پرداخت <ChevronDown size={15}/></button><div className="cw-payment-menu">{paymentOptions.map(option=><button key={option.value} disabled={busy} onClick={()=>void confirmPayment(sale,option.value)}>{option.label}<Check size={14}/></button>)}</div></div><button className="cw-pos-edit-invoice" onClick={()=>openInvoice(sale)} title="ویرایش فاکتور"><Pencil size={16}/></button></>}</div>
  </article>;
  const recent=[...transactions].sort((a,b)=>+new Date(b.createdAt)-+new Date(a.createdAt)).slice(0,10);
  return <section className="cw-page cw-pos-page">
   <div className="cw-page-heading"><div><span className="cw-eyebrow">POINT OF SALE</span><h1>صندوق فروش</h1><p>ثبت سفارش، پیگیری فاکتورهای باز و مشاهده سوابق پرداخت.</p></div><div className="cw-heading-actions"><span className={"cw-status "+(currentShift?"active":"inactive")}>{currentShift?"شیفت فعال · "+currentShift.cashierName:"بدون شیفت فعال"}</span><button className="cw-button cw-button-soft" onClick={()=>onNavigate("shifts")}><Clock3 size={15}/> مدیریت شیفت</button></div></div>
-  <div className="cw-demo-banner"><Wallet size={16}/> {currentShift?"پرداخت‌ها در شیفت فعال ثبت می‌شوند؛ گزارش هر روش پرداخت در بخش مدیریت شیفت قابل مشاهده است.":"برای ثبت فاکتور جدید ابتدا به بخش مدیریت شیفت بروید و شیفت را شروع کنید."} پرداخت‌ها در این نسخه به‌صورت محلی ذخیره می‌شوند.</div>
+  <div className="cw-demo-banner"><Wallet size={16}/> {currentShift?"پرداخت‌ها در شیفت فعال ثبت می‌شوند؛ گزارش هر روش پرداخت در بخش مدیریت شیفت قابل مشاهده است.":"برای ثبت فاکتور جدید ابتدا به بخش مدیریت شیفت بروید و شیفت را شروع کنید."} {useBackend?"فاکتورها و پرداخت‌ها روی سرور RINNA ثبت می‌شوند.":"پرداخت‌ها در این نسخه به‌صورت محلی ذخیره می‌شوند."}</div>
 
 
   {editing&&draft&&<>
-   <div className="cw-pos-edit-heading"><div><b>ثبت فاکتور {String(draft.number).padStart(4,"0")}</b><small>{number(draft.items.reduce((sum,item)=>sum+item.qty,0))} عدد محصول انتخاب شده</small></div><button className="cw-button cw-button-ghost" onClick={()=>{setDraft(null);setEditing(false);resetInvoiceAddons();}}>لغو فاکتور</button></div>
+   <div className="cw-pos-edit-heading"><div><b>ثبت فاکتور {String(draft.number).padStart(4,"0")}</b><small>{number(draft.items.reduce((sum,item)=>sum+item.qty,0))} عدد محصول انتخاب شده</small></div><button className="cw-button cw-button-ghost" disabled={busy} onClick={()=>{finishDraft();void syncPending();}}>لغو فاکتور</button></div>
    <div className="cw-pos-category-tabs"><button className={category==="all"?"active":""} onClick={()=>setCategory("all")}>همه</button>{cafeCategories.map(cat=><button key={cat.id} className={category===cat.name?"active":""} onClick={()=>setCategory(cat.name)}>{cat.name}</button>)}</div>
     <div className="cw-pos-workspace">
      <div className="cw-panel cw-pos-products">
@@ -782,8 +1026,8 @@ function PosPage({cafeSlug,items,addonCatalog,tables,shifts,staffName,storageKey
      <label className="cw-field-label">نوع تخفیف</label><div className="cw-pos-discount-row"><CustomSelect value={draft.discountType} onChange={value=>setDraft(v=>v?{...v,discountType:value as "amount"|"percent"}:v)} options={[{label:"مبلغ ثابت · تومان",value:"amount"},{label:"درصدی · ٪",value:"percent"}]}/><input className="cw-input" type="number" min="0" max={draft.discountType==="percent"?100:subtotal} value={draft.discount} onChange={e=>setDraft(v=>v?{...v,discount:e.target.value}:v)} placeholder={draft.discountType==="percent"?"درصد تخفیف":"مبلغ تخفیف"}/></div>
     </div>
     <div className="cw-cart-total"><span>جمع جزء</span><b>{money(subtotal)}</b></div><div className="cw-cart-total"><span>تخفیف {draft.discountType==="percent"?"("+number(Math.min(100,discountInput))+"٪)":""}</span><b>{money(discountValue)}</b></div><div className="cw-cart-total"><span>مبلغ نهایی</span><b>{money(total)}</b></div>
-    <button className="cw-button cw-button-primary cw-checkout" disabled={!draft.items.length} onClick={createPending}>ایجاد فاکتور در انتظار پرداخت</button>
-    <div className="cw-payment-hover cw-pos-direct-pay"><button type="button" className="cw-button cw-button-soft cw-payment-trigger">ثبت و پرداخت مستقیم · کارت‌خوان <ChevronDown size={15}/></button><div className="cw-payment-menu">{paymentOptions.map(option=><button key={option.value} onClick={()=>payDirect(option.value)}>{option.label}<Check size={14}/></button>)}</div></div>
+    <button className="cw-button cw-button-primary cw-checkout" disabled={!draft.items.length||busy} onClick={()=>void createPending()}>{busy?"در حال ثبت…":"ایجاد فاکتور در انتظار پرداخت"}</button>
+    <div className="cw-payment-hover cw-pos-direct-pay"><button type="button" className="cw-button cw-button-soft cw-payment-trigger" disabled={busy}>ثبت و پرداخت مستقیم · کارت‌خوان <ChevronDown size={15}/></button><div className="cw-payment-menu">{paymentOptions.map(option=><button key={option.value} disabled={busy} onClick={()=>void payDirect(option.value)}>{option.label}<Check size={14}/></button>)}</div></div>
    </div></div>
   </>}
   {!editing&&<><section className={`cw-pos-online-orders ${onlineOrders.length?"has-new":""}`}><div className="cw-pos-online-orders-head"><div><h2>سفارش‌های آنلاین جدید</h2><p>سفارش‌ها ابتدا نیاز به تأیید صندوق‌دار دارند؛ پس از تأیید وارد فاکتورهای پرداخت‌نشده می‌شوند.</p></div><div><span className="cw-panel-tag">{number(onlineOrders.length)} در انتظار تأیید</span> <span className={"cw-pos-online-connection "+onlineOrdersStatus}>{onlineOrdersStatus==="connected"?"اتصال سرور برقرار":onlineOrdersStatus==="unauthorized"?"اتصال حساب بک‌اند لازم است":onlineOrdersStatus==="offline"?"سرور در دسترس نیست":"در حال اتصال…"}</span> <button type="button" className={"cw-pos-online-sound "+(soundEnabled?"enabled":"")} onClick={enableOrderSound}>{soundEnabled?"صدای اعلان فعال است":"فعال‌سازی صدای اعلان"}</button></div></div>{onlineOrders.length?<div className="cw-pos-online-orders-list">{onlineOrders.map(order=><article className="cw-pos-online-order-card" key={order.id}><header><b>{order.order_number}</b><span>نیازمند تأیید</span></header><div className="cw-pos-online-order-meta"><span>{order.table?`میز ${order.table.table_number}${order.table.name?" · "+order.table.name:""}`:"بدون میز"}</span><span>{new Date(order.created_at).toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit"})}</span></div><div className="cw-pos-online-order-lines">{order.items.map(item=><span key={item.id}><span>{item.product_title} × {number(item.quantity)}</span><b>{money(Number(item.total_price))}</b></span>)}</div>{order.notes&&<small>{order.notes}</small>}<div className="cw-pos-online-order-footer"><strong>{money(Number(order.total_price))}</strong><div className="cw-pos-online-order-actions"><button className="reject" onClick={()=>void rejectOnlineOrder(order)}>رد سفارش</button><button className="accept" onClick={()=>void acceptOnlineOrder(order)}>تأیید و ساخت فاکتور</button></div></div></article>)}</div>:<div className="cw-empty cw-empty-compact"><Bell size={20}/><b>{onlineOrdersStatus==="unauthorized"?"اتصال حساب بک‌اند برقرار نیست":onlineOrdersStatus==="offline"?"سرویس سفارش‌گیری در دسترس نیست":"سفارش تأییدنشده‌ای وجود ندارد"}</b><span>{onlineOrdersStatus==="unauthorized"?"ورود فعلی پنل کافه محلی است؛ برای دریافت سفارش‌های بین‌دستگاهی باید نشست احراز هویت بک‌اند فعال باشد.":onlineOrdersStatus==="offline"?"پس از در دسترس قرار گرفتن API، صف سفارش‌ها دوباره بررسی می‌شود.":"هنگام ثبت سفارش مهمان، اینجا نمایش داده می‌شود."}</span></div>}</section><section className="cw-pos-pending-section"><div className="cw-panel-heading"><div><h2>فاکتورهای در انتظار پرداخت</h2><p>اولویت اول صندوق · برای پرداخت روش پرداخت را انتخاب کنید.</p></div><span className="cw-panel-tag">{number(pending.length)} فاکتور</span></div><div className="cw-pos-pending-list">{pending.length?pending.map(sale=>invoiceCard(sale,false)):<div className="cw-empty cw-empty-compact"><Receipt size={22}/><b>فاکتور در انتظار پرداختی وجود ندارد</b><span>برای شروع، روی «فاکتور جدید» بزنید.</span></div>}</div></section>

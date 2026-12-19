@@ -215,7 +215,7 @@ class CafeProcurementViewSet(viewsets.ViewSet):
             raise PermissionDenied("شما عضو این کافه فعال نیستید.")
         self.cafe = self.membership.cafe
 
-    def list(self, request):
+    def list(self, request, *args, **kwargs):
         queryset = DistributorProduct.objects.filter(
             is_active=True, distributor__status=Distributor.Status.ACTIVE,
             catalog_item__is_active=True,
@@ -231,7 +231,7 @@ class CafeProcurementViewSet(viewsets.ViewSet):
             "minimum_order_quantity": p.minimum_order_quantity, "city": p.distributor.city,
         } for p in queryset])
 
-    def create(self, request):
+    def create(self, request, *args, **kwargs):
         serializer = DistributorOrderCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         distributor = get_object_or_404(Distributor, pk=serializer.validated_data["distributor_id"], status=Distributor.Status.ACTIVE)
@@ -248,14 +248,14 @@ class CafeProcurementViewSet(viewsets.ViewSet):
         )
         return Response(DistributorOrderSerializer(order).data, status=status.HTTP_201_CREATED)
 
-    def my_orders(self, request):
+    def my_orders(self, request, *args, **kwargs):
         queryset = DistributorOrder.objects.filter(cafe=self.cafe).select_related("distributor").prefetch_related("items").order_by("-created_at")
         status_value = request.query_params.get("status")
         if status_value:
             queryset = queryset.filter(status=status_value)
         return Response(DistributorOrderSerializer(queryset, many=True).data)
 
-    def receive(self, request, pk=None):
+    def receive(self, request, pk=None, *args, **kwargs):
         if self.membership.role not in {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}:
             raise PermissionDenied("فقط مدیر یا حسابدار کافه می‌تواند دریافت کالا را تأیید کند.")
         order = get_object_or_404(DistributorOrder, pk=pk, cafe=self.cafe)
@@ -263,7 +263,7 @@ class CafeProcurementViewSet(viewsets.ViewSet):
         return Response(DistributorOrderSerializer(updated).data)
 
     @action(detail=True, methods=["post"], url_path="cancel")
-    def cancel(self, request, pk=None):
+    def cancel(self, request, pk=None, *args, **kwargs):
         order = get_object_or_404(DistributorOrder, pk=pk, cafe=self.cafe)
         if order.status not in {DistributorOrder.Status.PENDING, DistributorOrder.Status.ACCEPTED, DistributorOrder.Status.PROCESSING}:
             return Response({"detail": "این سفارش در وضعیت فعلی قابل لغو نیست."}, status=status.HTTP_400_BAD_REQUEST)
