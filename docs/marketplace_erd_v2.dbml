@@ -1,0 +1,1800 @@
+// ERD پروژه بازار رستری و کافه
+// نسخه به‌روز برای dbdiagram.io — منطبق با مدل‌های واقعی Django تا ۲۰۲۶-۱۲-۱۷
+// شامل اپ‌های accounts، roasteries، cafes، commerce، finance، marketplace و leads (۷۲ جدول).
+// نام جدول‌ها و ستون‌ها انگلیسی و توضیحات فارسی هستند.
+// موارد «پیشنهادی/باز» در Note هر جدول مشخص شده‌اند.
+// جدول‌های Article در کد پیاده نشده‌اند و فعلاً در ERD نیستند.
+
+Project CoffeeMarketplace {
+  database_type: 'PostgreSQL'
+  Note: 'منبع قابل نگهداری ساختار همین DBML است. پس از هر تغییر مدل در Django، این فایل و یادداشت‌های آن باید به‌روز شوند.'
+}
+
+Enum roastery_employee_role {
+  admin
+  employee
+}
+
+Enum cafe_employee_role {
+  cashier
+  manager
+  employee
+  accountant
+}
+
+Enum roast_level {
+  light
+  medium
+  medium_dark
+  dark
+}
+
+Enum roastery_status {
+  pending
+  active
+  rejected
+  suspended
+}
+
+Enum cafe_status {
+  pending
+  active
+  rejected
+  suspended
+}
+
+Enum roastery_variant_unit {
+  gram
+  kilogram
+  milliliter
+  liter
+}
+
+Enum product_publication_status {
+  draft
+  published
+  archived
+}
+
+Enum product_origin_type {
+  single_origin
+  blend
+}
+
+Enum cart_status {
+  active
+  converted
+  abandoned
+}
+
+Enum roastery_order_status {
+  registered
+  processing
+  shipped
+  delivered
+  cancelled
+}
+
+Enum partnership_request_status {
+  pending
+  approved
+  rejected
+}
+
+Enum shipping_method_type {
+  courier
+  post
+}
+
+Enum cafe_product_status {
+  draft
+  published
+  unavailable
+  archived
+}
+
+Enum addon_status {
+  active
+  inactive
+}
+
+Enum cafe_order_status {
+  pending_approval
+  registered
+  preparing
+  served
+  cancelled
+  rejected
+}
+
+Enum digital_menu_theme {
+  minimal
+  classic
+  modern
+  editorial
+}
+
+Enum digital_menu_appearance {
+  light
+  dark
+  system
+}
+
+Enum digital_menu_qr_mode {
+  single
+  per_table
+}
+
+Enum digital_menu_qr_color_mode {
+  black
+  brand
+  custom
+}
+
+Enum digital_menu_qr_background_mode {
+  transparent
+  black
+  white
+  brand
+  custom
+}
+
+Enum invitation_status {
+  pending
+  accepted
+  revoked
+  expired
+}
+
+Enum employee_activity_action {
+  invited
+  invitation_resent
+  invitation_accepted
+  role_changed
+  deactivated
+  reactivated
+  removed
+  sessions_revoked
+}
+
+Enum menu_price_proposal_status {
+  pending
+  reviewed
+  dismissed
+}
+
+Enum catalog_item_kind {
+  ingredient
+  packaged
+  equipment
+  other
+}
+
+Enum catalog_unit {
+  gram
+  kilogram
+  milliliter
+  liter
+  piece
+}
+
+Enum distributor_status {
+  pending
+  active
+  suspended
+  rejected
+}
+
+Enum distributor_employee_role {
+  owner
+  sales
+  warehouse
+  delivery
+}
+
+Enum distributor_order_status {
+  pending
+  accepted
+  processing
+  shipped
+  delivered
+  cancelled
+}
+
+Enum distributor_payment_status {
+  unpaid
+  partial
+  paid
+}
+
+Enum distributor_movement_type {
+  opening
+  adjustment
+  reservation
+  release
+  shipment
+  return
+}
+
+Enum ledger_account_type {
+  asset
+  liability
+  equity
+  revenue
+  expense
+}
+
+Enum journal_entry_status {
+  posted
+  reversed
+}
+
+Enum journal_party_type {
+  supplier
+  customer
+  distributor
+  other
+}
+
+Enum settlement_direction {
+  payable
+  receivable
+}
+
+Enum settlement_payment_method {
+  cash
+  bank
+  card
+  other
+}
+
+Enum cafe_payment_status {
+  unpaid
+  paid
+}
+
+Enum lead_role {
+  cafe
+  supplier
+  roastery
+}
+
+Enum lead_status {
+  new
+  contacted
+  archived
+}
+
+TableGroup "هویت و مجموعه‌ها" [color: #DCEAFF] {
+  CustomUser
+  Customer
+  Roastery
+  RoasteryEmployee
+  RoasteryPartnershipRequest
+  Cafe
+  CafeEmployee
+  CafeEmployeeInvitation
+  CafeEmployeeActivity
+  CafeTable
+  CafePartnershipRequest
+}
+
+TableGroup "بازار و سفارش رستری" [color: #DDF4E5] {
+  RoasteryProduct
+  RoasteryProductVariant
+  RoasteryProductReview
+  RoasteryShippingMethod
+  RoasteryCart
+  RoasteryCartItem
+  RoasteryPurchaseOrder
+  RoasteryPurchaseOrderItem
+}
+
+TableGroup "فروش و سفارش کافه" [color: #FFEAD6] {
+  ProductCategory
+  CafeProduct
+  Addon
+  CafeProductAddon
+  CafeCart
+  CafeCartItem
+  CafeCartItemAddon
+  CafeOrder
+  CafeOrderItem
+  CafeOrderItemAddon
+}
+
+TableGroup "منوی دیجیتال و تنظیمات کافه" [color: #F3E5F5] {
+  DigitalMenuSettings
+  DigitalMenuPublication
+  MenuPriceProposal
+  CafePaymentMethod
+  CafeOperationalSettings
+}
+
+TableGroup "تأمین و توزیع (commerce)" [color: #FFF3CD] {
+  CatalogItem
+  Distributor
+  DistributorEmployee
+  DistributorProduct
+  DistributorPriceHistory
+  DistributorOrder
+  DistributorOrderItem
+  DistributorOrderEvent
+  DistributorInventoryMovement
+}
+
+TableGroup "حسابداری و مالی (finance)" [color: #D1ECF1] {
+  FiscalPeriod
+  LedgerAccount
+  JournalEntry
+  JournalLine
+  FinanceSettlement
+}
+
+TableGroup "قدیمی/موازی" [color: #E8E8E8] {
+  MarketplaceSupplier
+  Category
+  Product
+  Lead
+}
+
+Table CustomUser {
+  id bigint [pk, increment]
+  username varchar(150) [not null, unique]
+  password varchar(128) [not null, note: 'هش رمز عبور؛ هرگز رمز خام ذخیره نشود.']
+  first_name varchar(150)
+  last_name varchar(150)
+  email varchar(254)
+  phone varchar(32) [not null, default: '', note: 'اگر خالی نباشد باید یکتا باشد (قید شرطی uq_user_phone_nonempty). شماره خالی برای حساب کارکنان مجاز است.']
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  Note: 'حساب احراز هویت مشترک برای مشتری، کارمند کافه و کارمند رستری. جدول واقعی: accounts_customuser.'
+}
+
+Table Customer {
+  id bigint [pk, increment]
+  user_id bigint [not null, unique]
+  description text
+  province varchar(120)
+  city varchar(120)
+  postal_code varchar(20)
+  default_address text [note: 'متن نشانی پیش‌فرض مشتری.']
+  created_at timestamp
+  updated_at timestamp
+  Note: 'پروفایل مشتری به حساب مشترک متصل است. مشتری برای خرید مستقیم از رستری باید وارد حساب شود. پروفایل در اولین افزودن به سبد خرید خودکار ساخته می‌شود. جدول واقعی: accounts_customer.'
+}
+
+Table Roastery {
+  id bigint [pk, increment]
+  owner_user_id bigint [not null, note: 'یک کاربر می‌تواند مالک چند رستری باشد؛ مالک هر رستری خودکار عضویت مدیر در همان رستری می‌گیرد.']
+  name varchar(180) [not null]
+  province varchar(120)
+  address_text text
+  city varchar(120)
+  landline_phone varchar(32)
+  mobile_phone varchar(32) [not null, default: '', note: 'در API اجباری است؛ ردیف‌های قدیمی می‌توانند خالی باشند.']
+  bio text
+  slug varchar(180) [not null, unique, note: 'نامک می‌تواند فارسی باشد. نامک فقط‌خواندنی و خودکار است.']
+  status roastery_status [not null, default: 'pending', note: 'تنها ملاک تأیید رستری؛ فیلد is_verified حذف شده است.']
+  avatar varchar(100) [note: 'مسیر فایل آپلودی تصویر پروفایل.']
+  created_at timestamp
+  updated_at timestamp
+  Note: 'مشتریان رستری از طریق سفارش مرتبط می‌شوند؛ فهرست مشتریان یا سفارش‌ها در این جدول ذخیره نمی‌شود. جدول واقعی: roasteries_roastery.'
+}
+
+Table RoasteryEmployee {
+  id bigint [pk, increment]
+  roastery_id bigint [not null]
+  user_id bigint [not null, note: 'یک کاربر می‌تواند در چند رستری عضو باشد؛ یکتایی فقط روی (roastery_id, user_id) است.']
+  role roastery_employee_role [not null, default: 'employee']
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  Note: 'نام کاربری و رمز عبور در CustomUser نگهداری می‌شود. جدول واقعی: roasteries_roasteryemployee.'
+  indexes {
+    (roastery_id, user_id) [unique, name: 'uq_roastery_employee_membership']
+  }
+}
+
+Table RoasteryPartnershipRequest {
+  id bigint [pk, increment]
+  roastery_name varchar(180) [not null]
+  manager_full_name varchar(150) [not null]
+  phone varchar(20) [not null, note: 'موبایل مدیر؛ به قالب ۰۹ یکسان‌سازی می‌شود.']
+  city varchar(120) [not null]
+  status partnership_request_status [not null, default: 'pending']
+  roastery_id bigint [note: 'فقط پس از تأیید مقدار می‌گیرد؛ رستریِ ساخته‌شده از این درخواست.']
+  reviewed_by_user_id bigint [note: 'مدیر سامانه که تصمیم را ثبت کرده است.']
+  reviewed_at timestamp
+  decision_reason text
+  created_at timestamp
+  updated_at timestamp
+  Note: 'درخواست همکاری رستری پیش از ساخت رستری؛ تا پیش از تأیید هیچ رستری و فضای کاری ساخته نمی‌شود. تأیید، رستری فعال و عضویت مدیر مالک را می‌سازد. رستریِ تأییدشده تا وقتی این درخواست به آن اشاره دارد قابل حذف نیست. جدول واقعی: roasteries_roasterypartnershiprequest.'
+  checks {
+    `(status = 'pending' AND roastery_id IS NULL AND reviewed_by_user_id IS NULL AND reviewed_at IS NULL) OR (status = 'rejected' AND roastery_id IS NULL AND reviewed_by_user_id IS NOT NULL AND reviewed_at IS NOT NULL) OR (status = 'approved' AND roastery_id IS NOT NULL AND reviewed_by_user_id IS NOT NULL AND reviewed_at IS NOT NULL)` [name: 'chk_partnership_request_decision_state']
+  }
+  indexes {
+    (status, created_at) [name: 'idx_partnership_status_created']
+  }
+}
+
+Table Cafe {
+  id bigint [pk, increment]
+  name varchar(180) [not null]
+  description text
+  logo varchar(100) [note: 'مسیر فایل آپلودی لوگو (upload_to=cafe-logos/).']
+  brand_color varchar(7) [note: 'رنگ HEX مانند #D4A373؛ اعتبارسنجی با RegexValidator.']
+  slug varchar(180) [not null, unique, note: 'نامک فقط‌خواندنی و خودکار است و می‌تواند فارسی باشد.']
+  address_text text
+  province varchar(120)
+  city varchar(120)
+  landline_phone varchar(32)
+  mobile_phone varchar(32) [not null, default: '', note: 'در API اجباری است.']
+  status cafe_status [not null, default: 'active', note: 'جای is_active را گرفت؛ تصمیم پلتفرم و فقط‌خواندنی.']
+  tax_rate decimal(5,2) [not null, default: 0, note: 'نرخ مالیات فروش به درصد که داخل قیمت محصولات است؛ صفر یعنی بدون مالیات.']
+  created_at timestamp
+  updated_at timestamp
+  checks {
+    `tax_rate >= 0 AND tax_rate <= 100` [name: 'chk_cafe_tax_rate_range']
+  }
+  Note: 'هر شعبه یک رکورد مستقل Cafe است؛ جدول CafeBranch نداریم. کافه فیلد مالک ندارد؛ مدیریت کافه با عضویت CafeEmployee با نقش manager است. تنظیمات منوی دیجیتال و تنظیمات عملیاتی هر کدام رابطهٔ یک‌به‌یک جدا با Cafe دارند. جدول واقعی: cafes_cafe.'
+}
+
+Table CafeEmployee {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  user_id bigint [not null]
+  role cafe_employee_role [not null, default: 'employee']
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  Note: 'یک کاربر می‌تواند در چند کافه کار کند و در هر کافه نقش جداگانه داشته باشد. دعوت‌ها در CafeEmployeeInvitation و سوابق عملیات در CafeEmployeeActivity ثبت می‌شوند. جدول واقعی: cafes_cafeemployee.'
+  indexes {
+    (cafe_id, user_id) [unique, name: 'uq_cafe_employee_membership']
+  }
+}
+
+Table CafeEmployeeInvitation {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  membership_id bigint [not null, note: 'عضویت کارمندی که دعوت برای فعال‌سازی آن ساخته شده است.']
+  token_hash varchar(64) [not null, unique, note: 'هش SHA-256 توکن دعوت؛ توکن خام فقط یک بار در پاسخ API برگردانده می‌شود.']
+  status invitation_status [not null, default: 'pending', note: 'pending، accepted، revoked، expired.']
+  expires_at timestamp [not null, note: 'مهلت پذیرش دعوت؛ پیش‌فرض ۷ روز پس از ساخت.']
+  accepted_at timestamp
+  created_by_id bigint [note: 'مدیر کافهٔ دعوت‌کننده.']
+  created_at timestamp
+  updated_at timestamp
+  Note: 'دعوت نام کاربری موجود به عضویت کافه با توکن فعال‌سازی یک‌بارمصرف؛ پذیرش از مسیر عمومی POST /auth/accept-invite/ انجام می‌شود. جدول واقعی: cafes_cafeemployeeinvitation.'
+  indexes {
+    (membership_id) [unique, name: 'uq_pending_invitation_per_membership', note: 'شرطی: فقط وقتی status = pending']
+  }
+}
+
+Table CafeEmployeeActivity {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  membership_id bigint [not null]
+  actor_id bigint [note: 'کاربر انجام‌دهندهٔ عملیات؛ پذیرش دعوت با کاربر عضو ثبت می‌شود.']
+  action employee_activity_action [not null, note: 'invited، invitation_resent، invitation_accepted، role_changed، deactivated، reactivated، removed، sessions_revoked.']
+  details json [not null, default: '{}']
+  created_at timestamp
+  Note: 'سوابق تغییرات اعضای کافه؛ فهرست فقط برای مدیر کافه در دسترس است. جدول واقعی: cafes_cafeemployeeactivity.'
+}
+
+Table CafeTable {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  name varchar(120)
+  table_number varchar(30) [not null]
+  capacity int
+  qr_token uuid [not null, unique, note: 'پیش‌فرض uuid4؛ غیرقابل ویرایش.']
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  Note: 'QR هر میز در بک‌اند از qr_token ساخته می‌شود و نشانی داخل آن صفحهٔ فرانت <FRONTEND_BASE_URL>/menu/<slug>?tableToken=<qr_token> است؛ توکن تازه با qr-rotate، QR چاپ‌شدهٔ قبلی را باطل می‌کند و فقط مدیر کافه مجاز است؛ منوی مهمان از همین توکن بدون ورود باز می‌شود. جدول واقعی: cafes_cafetable.'
+  indexes {
+    (cafe_id, table_number) [unique, name: 'uq_cafe_table_number']
+  }
+}
+
+Table CafePartnershipRequest {
+  id bigint [pk, increment]
+  cafe_name varchar(180) [not null]
+  manager_full_name varchar(150) [not null]
+  phone varchar(20) [not null, note: 'موبایل مدیر؛ به قالب ۰۹ یکسان‌سازی می‌شود.']
+  city varchar(120) [not null]
+  status partnership_request_status [not null, default: 'pending']
+  cafe_id bigint [note: 'فقط پس از تأیید مقدار می‌گیرد؛ کافهٔ ساخته‌شده از این درخواست.']
+  reviewed_by_user_id bigint [note: 'مدیر سامانه که تصمیم را ثبت کرده است.']
+  reviewed_at timestamp
+  decision_reason text
+  created_at timestamp
+  updated_at timestamp
+  Note: 'درخواست همکاری کافه پیش از ساخت کافه؛ مثل RoasteryPartnershipRequest. تأیید، کافهٔ فعال و عضویت manager را برای نام کاربری داده‌شده می‌سازد. کافهٔ تأییدشده تا وقتی این درخواست به آن اشاره دارد قابل حذف نیست. جدول واقعی: cafes_cafepartnershiprequest.'
+  checks {
+    `(status = 'pending' AND cafe_id IS NULL AND reviewed_by_user_id IS NULL AND reviewed_at IS NULL) OR (status = 'rejected' AND cafe_id IS NULL AND reviewed_by_user_id IS NOT NULL AND reviewed_at IS NOT NULL) OR (status = 'approved' AND cafe_id IS NOT NULL AND reviewed_by_user_id IS NOT NULL AND reviewed_at IS NOT NULL)` [name: 'chk_cafe_partnership_request_decision_state']
+  }
+  indexes {
+    (status, created_at) [name: 'idx_cafe_partnership_status']
+  }
+}
+
+Table RoasteryProduct {
+  id bigint [pk, increment]
+  roastery_id bigint [not null]
+  name varchar(180) [not null]
+  product_code varchar(80) [note: 'اختیاری؛ کد خالی به NULL تبدیل می‌شود تا چند محصول بدون کد با قید یکتایی تداخل نکنند.']
+  coffee_type varchar(100)
+  roast_level roast_level
+  roasted_at date [note: 'تاریخ رست؛ نمی‌تواند بعد از امروز باشد.']
+  description text
+  publication_status product_publication_status [not null, default: 'draft']
+  origin_type product_origin_type
+  tasting_notes text
+  brew_recommendation text
+  origin varchar(180)
+  processing_method varchar(180)
+  image varchar(100) [note: 'مسیر فایل آپلودی تصویر محصول.']
+  created_at timestamp
+  updated_at timestamp
+  Note: 'قیمت و موجودی در سطح محصول اصلی نیستند؛ در RoasteryProductVariant ثبت می‌شوند. امتیاز و نظر در RoasteryProductReview است. جدول واقعی: roasteries_roasteryproduct.'
+  checks {
+    `product_code IS NULL OR product_code <> ''` [name: 'chk_roastery_product_code_not_blank']
+  }
+  indexes {
+    (roastery_id, product_code) [unique, name: 'uq_roastery_product_code']
+    (roastery_id, publication_status) [name: 'idx_roastery_pub_status']
+  }
+}
+
+Table RoasteryProductVariant {
+  id bigint [pk, increment]
+  roastery_product_id bigint [not null]
+  quantity int [not null, note: 'مقدار بسته به واحد پایه؛ کیلوگرم و لیتر پیش از ذخیره به گرم و میلی‌لیتر تبدیل می‌شوند.']
+  unit roastery_variant_unit [not null, default: 'gram', note: 'در پایگاه داده فقط gram و milliliter ذخیره می‌شوند.']
+  price decimal(14,2) [not null]
+  stock_quantity int [not null, default: 0, note: 'تعداد بسته آماده فروش، نه وزن تجمیعی.']
+  catalog_item_id bigint [note: 'اتصال اختیاری این بسته به کالای مرجع commerce.CatalogItem؛ برای تبدیل واحد هنگام خرید کافه و ساخت رسید خرید از سفارش رستری.']
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  Note: 'هر اندازه قیمت و موجودی مستقل دارد و هنگام افزودن به سبد باید انتخاب شود. فعلاً همهٔ بسته‌های یک محصول یک واحد دارند (قاعدهٔ سرویس، نه قید پایگاه داده). حذف محصول دارای بسته مجاز نیست. جدول واقعی: roasteries_roasteryproductvariant.'
+  checks {
+    `price >= 0` [name: 'chk_roastery_variant_price_nonnegative']
+    `stock_quantity >= 0` [name: 'chk_roastery_variant_stock_nonnegative']
+    `unit IN ('gram', 'milliliter')` [name: 'chk_roastery_variant_base_unit']
+  }
+  indexes {
+    (roastery_product_id, quantity, unit) [unique, name: 'uq_product_package_size']
+  }
+}
+
+Table RoasteryProductReview {
+  id bigint [pk, increment]
+  roastery_product_id bigint [not null]
+  user_id bigint [not null]
+  rating int [not null, note: 'محدوده اعتبارسنجی ۱ تا ۵ در بک‌اند/DB.']
+  comment text
+  created_at timestamp
+  updated_at timestamp
+  Note: 'میانگین امتیاز از این جدول محاسبه می‌شود؛ ثبت نظر فقط برای خریداری که سفارش تحویل‌شده از همان محصول دارد مجاز است و هر کاربر برای هر محصول یک نظر دارد. با حذف محصول نظرها هم حذف می‌شوند (CASCADE). جدول واقعی: roasteries_roasteryproductreview.'
+  checks {
+    `rating >= 1 AND rating <= 5` [name: 'chk_roastery_review_rating_range']
+  }
+  indexes {
+    (roastery_product_id, user_id) [unique, name: 'uq_product_review_user']
+  }
+}
+
+Table RoasteryShippingMethod {
+  id bigint [pk, increment]
+  roastery_id bigint [not null]
+  name varchar(120) [not null]
+  method_type shipping_method_type [not null, default: 'courier', note: 'نوع روش ارسال؛ پیک یا پست. در تعریف روش انتخاب می‌شود. خرید حضوری فعلاً خارج از دامنه است.']
+  description text
+  shipping_cost decimal(14,2) [not null, default: 0]
+  estimated_delivery varchar(120)
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  Note: 'خریدار از میان روش‌های فعال همان رستری انتخاب می‌کند. جدول واقعی: roasteries_roasteryshippingmethod.'
+  checks {
+    `shipping_cost >= 0` [name: 'chk_roastery_shipping_cost_nonnegative']
+  }
+}
+
+Table RoasteryCart {
+  id bigint [pk, increment]
+  roastery_id bigint [not null]
+  customer_id bigint [note: 'خریدار شخصی؛ همراه cafe_id قید انحصار متقابل (XOR) دارد.']
+  cafe_id bigint [note: 'خریدار کافه؛ همراه customer_id قید انحصار متقابل (XOR) دارد.']
+  created_by_user_id bigint [not null]
+  status cart_status [not null, default: 'active']
+  created_at timestamp
+  updated_at timestamp
+  Note: 'هر سبد فقط برای یک رستری و دقیقاً یک خریدار (مشتری شخصی یا کافه) است. یکتایی سبد فعال برای مشتری شخصی و کافه با دو قید شرطی جداگانه روی status=active تضمین می‌شود. جدول واقعی: roasteries_roasterycart.'
+  checks {
+    `(customer_id IS NOT NULL AND cafe_id IS NULL) OR (customer_id IS NULL AND cafe_id IS NOT NULL)` [name: 'chk_rcart_buyer_xor']
+  }
+  indexes {
+    (roastery_id, customer_id) [unique, name: 'uq_active_cart_per_roastery_customer', note: 'شرطی: فقط وقتی status = active و customer_id IS NOT NULL']
+    (roastery_id, cafe_id) [unique, name: 'uq_active_cart_roastery_cafe', note: 'شرطی: فقط وقتی status = active و cafe_id IS NOT NULL']
+  }
+}
+
+Table RoasteryCartItem {
+  id bigint [pk, increment]
+  cart_id bigint [not null]
+  roastery_product_variant_id bigint [not null]
+  quantity int [not null]
+  unit_price decimal(14,2) [not null, note: 'قیمت زمان افزودن؛ در نهایی‌سازی سفارش باید دوباره اعتبارسنجی شود.']
+  created_at timestamp
+  updated_at timestamp
+  Note: 'quantity تعداد بسته‌های انتخابی است. جدول واقعی: roasteries_roasterycartitem.'
+  checks {
+    `quantity > 0` [name: 'chk_roastery_cart_item_quantity_positive']
+    `unit_price >= 0` [name: 'chk_roastery_cart_item_price_nonnegative']
+  }
+  indexes {
+    (cart_id, roastery_product_variant_id) [unique, name: 'uq_roastery_cart_variant']
+  }
+}
+
+Table RoasteryPurchaseOrder {
+  id bigint [pk, increment]
+  roastery_id bigint [not null]
+  customer_id bigint [note: 'خریدار شخصی؛ همراه cafe_id قید انحصار متقابل (XOR) دارد.']
+  cafe_id bigint [note: 'خریدار کافه؛ همراه customer_id قید انحصار متقابل (XOR) دارد.']
+  created_by_user_id bigint [not null]
+  order_number varchar(60) [not null]
+  shipping_method_id bigint [not null]
+  shipping_method_name varchar(120) [note: 'Snapshot نام روش ارسال هنگام ثبت سفارش.']
+  shipping_method_type shipping_method_type [note: 'Snapshot نوع روش ارسال هنگام ثبت سفارش؛ تغییر بعدی نوع روش، سفارش‌های ثبت‌شده را عوض نمی‌کند.']
+  shipping_cost decimal(14,2) [not null, default: 0, note: 'Snapshot هزینه ارسال هنگام ثبت سفارش.']
+  recipient_name varchar(180)
+  recipient_phone varchar(32)
+  province varchar(120) [not null, note: 'Snapshot استان؛ در ثبت سفارش اجباری است.']
+  city varchar(120) [not null, note: 'Snapshot شهر؛ در ثبت سفارش اجباری است.']
+  postal_code varchar(20)
+  delivery_address text [not null, note: 'Snapshot آدرس نهایی؛ ویرایش سفارش نباید پروفایل را تغییر دهد.']
+  order_status roastery_order_status [not null, default: 'registered', note: 'سفارش بدون تأیید دستی رستری ثبت می‌شود؛ انتقال‌های مجاز در سرویس کنترل می‌شوند.']
+  payment_status varchar(40) [note: 'عمداً آزاد؛ در این گام هیچ قاعده‌ای ندارد.']
+  payment_method varchar(40) [note: 'عمداً آزاد؛ متن ارسالی خریدار در ثبت سفارش ذخیره می‌شود.']
+  subtotal decimal(14,2) [not null]
+  total_price decimal(14,2) [not null]
+  notes text
+  purchase_receipt_id bigint [unique, note: 'رسید خرید کافه که از این سفارش تحویل‌شده ساخته شده (یک‌به‌یک)؛ اتصال از سمت سرویس رسید خرید انجام می‌شود.']
+  received_at timestamp [note: 'زمان تأیید تحویل سفارش توسط کافه.']
+  received_by_id bigint [note: 'کاربر کافه که تحویل را تأیید کرده است.']
+  inventory_deducted_at timestamp [note: 'ردیابی اجرای یک‌باره کسر موجودی؛ راهکار idempotency باید در سرویس/تراکنش اعمال شود.']
+  inventory_returned_at timestamp [note: 'ردیابی بازگشت یک‌باره موجودی در لغو.']
+  created_at timestamp
+  updated_at timestamp
+  Note: 'پس از ثبت سفارش، تعداد بسته‌ها از Variant کسر می‌شود و در لغو بازمی‌گردد. چرخه وضعیت: registered → processing → shipped → delivered؛ لغو فقط پیش از shipped و تنها یک‌بار. خریدار (مشتری شخصی یا مدیر کافه) فقط در وضعیت registered می‌تواند لغو کند. برای سفارش کافه، پس از تحویل می‌توان رسید خرید متصل به این سفارش ساخت (purchase_receipt_id). جدول واقعی: roasteries_roasterypurchaseorder.'
+  checks {
+    `shipping_cost >= 0 AND subtotal >= 0 AND total_price >= 0` [name: 'chk_roastery_order_amounts_nonnegative']
+    `(customer_id IS NOT NULL AND cafe_id IS NULL) OR (customer_id IS NULL AND cafe_id IS NOT NULL)` [name: 'chk_rorder_buyer_xor']
+  }
+  indexes {
+    (roastery_id, order_number) [unique, name: 'uq_roastery_order_number']
+  }
+}
+
+Table RoasteryPurchaseOrderItem {
+  id bigint [pk, increment]
+  order_id bigint [not null]
+  roastery_product_variant_id bigint [not null]
+  product_name varchar(180) [not null, note: 'Snapshot نام محصول در زمان خرید.']
+  package_size varchar(80) [not null, note: 'Snapshot اندازه بسته (مقدار و واحد) در زمان خرید.']
+  unit_price decimal(14,2) [not null]
+  quantity int [not null, note: 'تعداد بسته.']
+  total_price decimal(14,2) [not null]
+  created_at timestamp
+  checks {
+    `quantity > 0` [name: 'chk_roastery_order_item_quantity_positive']
+    `unit_price >= 0 AND total_price >= 0` [name: 'chk_roastery_order_item_amounts_nonnegative']
+  }
+  Note: 'جدول واقعی: roasteries_roasterypurchaseorderitem.'
+}
+
+Table ProductCategory {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  name varchar(120) [not null]
+  description text
+  sort_order int [not null, default: 0]
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  Note: 'هر دسته‌بندی متعلق به یک کافه است و نام آن در همان کافه یکتا است. دسته‌بندی دارای محصول حذف نمی‌شود. جدول واقعی: cafes_productcategory.'
+  indexes {
+    (cafe_id, name) [unique, name: 'uq_cafe_category_name']
+  }
+}
+
+Table CafeProduct {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  category_id bigint
+  name varchar(180) [not null]
+  description text
+  image varchar(100) [note: 'مسیر فایل آپلودی تصویر (upload_to=cafe-products/).']
+  price decimal(14,2) [not null]
+  status cafe_product_status [not null, default: 'draft', note: 'draft (پیش‌نویس)، published (منتشرشده)، unavailable (موقتاً ناموجود؛ در منوی مشتری دیده می‌شود ولی قابل سفارش نیست)، archived (بایگانی‌شده).']
+  recipe_version int [not null, default: 1, note: 'نسخهٔ دستور تهیه؛ با هر تغییر اقلام رسپی یک واحد افزایش می‌یابد و در ردیف فاکتور snapshot می‌شود.']
+  created_at timestamp
+  updated_at timestamp
+  Note: 'محصول قابل فروش در منو است و با ماده اولیه انبار تفاوت دارد. حذف محصول از طریق API آن را بایگانی می‌کند. اقلام دستور تهیه در ProductRecipeItem و شمارهٔ نسخهٔ آن در recipe_version نگهداری می‌شود. جدول واقعی: cafes_cafeproduct.'
+  checks {
+    `price >= 0` [name: 'chk_cafe_product_price_nonneg']
+  }
+}
+
+Table Addon {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  name varchar(120) [not null]
+  description text
+  price decimal(14,2) [not null, default: 0]
+  status addon_status [not null, default: 'active', note: 'active (فعال؛ در منوی مشتری دیده و انتخاب می‌شود) و inactive (غیرفعال؛ پنهان و غیرقابل انتخاب).']
+  recipe_version int [not null, default: 1, note: 'نسخهٔ دستور تهیهٔ افزودنی؛ با هر تغییر اقلام رسپی افزایش می‌یابد و در ردیف فاکتور snapshot می‌شود.']
+  created_at timestamp
+  updated_at timestamp
+  Note: 'هر افزودنی متعلق به یک کافه است و یک قیمت ثابت دارد؛ قیمت صفر یعنی رایگان. حذف افزودنی از طریق API آن را غیرفعال می‌کند. اقلام دستور تهیه در AddonRecipeItem نگهداری می‌شود. جدول واقعی: cafes_addon.'
+  checks {
+    `price >= 0` [name: 'chk_cafe_addon_price_nonneg']
+  }
+}
+
+Table CafeProductAddon {
+  id bigint [pk, increment]
+  cafe_product_id bigint [not null]
+  addon_id bigint [not null]
+  indexes {
+    (cafe_product_id, addon_id) [unique, name: 'uq_cafe_product_addon']
+  }
+  Note: 'جدول واسط برای اتصال چندبه‌چند محصول منو و افزودنی. محصول و افزودنی باید متعلق به یک کافه باشند؛ این قاعده در سرویس بررسی می‌شود. جدول واقعی: cafes_cafeproductaddon.'
+}
+
+Table CompanionGroup {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  name varchar(150) [not null]
+  min_select smallint [not null, default: 0, note: 'حداقل انتخاب از گروه؛ فعلاً پیش‌فرض و مقدار همهٔ گروه‌ها صفر است (بدون اجبار).']
+  max_select smallint [not null, default: 1, note: 'سقف انتخاب از گروه؛ حداقل ۱.']
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  indexes {
+    (cafe_id, name) [unique, name: 'uq_companion_group_name_per_cafe']
+  }
+  checks {
+    `max_select >= 1` [name: 'chk_companion_group_max_select_positive']
+    `min_select <= max_select` [name: 'chk_companion_group_min_lte_max']
+  }
+  Note: 'گروه همراه‌غذا در سطح کافه مثل انتخاب نوشیدنی؛ گزینه‌ها از افزودنی‌های موجود کافه انتخاب می‌شوند و حذف از API غیرفعال‌سازی است. جدول واقعی: cafes_companiongroup.'
+}
+
+Table CompanionGroupOption {
+  id bigint [pk, increment]
+  group_id bigint [not null]
+  addon_id bigint [not null]
+  created_at timestamp
+  indexes {
+    (group_id, addon_id) [unique, name: 'uq_companion_group_option']
+  }
+  Note: 'افزودنی مجاز به عنوان گزینه یک گروه همراه‌غذا. جدول واقعی: cafes_companiongroupoption.'
+}
+
+Table CafeProductCompanionGroup {
+  id bigint [pk, increment]
+  cafe_product_id bigint [not null]
+  group_id bigint [not null]
+  indexes {
+    (cafe_product_id, group_id) [unique, name: 'uq_cafe_product_companion_group']
+  }
+  Note: 'اتصال گروه همراه‌غذا به محصول منو؛ اعتبارسنجی حداقل/حداکثر انتخاب در سبد، سفارش و فاکتور روی گروه‌های فعال همین جدول اعمال می‌شود. جدول واقعی: cafes_cafeproductcompaniongroup.'
+}
+
+Table CafeCart {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  table_id bigint [not null, note: 'در مدل واقعی اجباری است؛ هر سبد مهمان به یک میز کافه وصل است.']
+  session_token uuid [not null, unique, note: 'پیش‌فرض uuid4؛ غیرقابل ویرایش. هر موبایل سبد خودش را با همین توکن نگه می‌دارد.']
+  status cart_status [not null, default: 'active', note: 'active فعال، converted تبدیل‌شده به سفارش، abandoned رهاشده.']
+  created_at timestamp
+  updated_at timestamp
+  Note: 'سبد سروری مهمان کافه؛ بدون ورود. customer_id در کد فعلی وجود ندارد. هنگام ثبت سفارش (place_cafe_order) وضعیت سبد converted می‌شود و همین session_token در CafeOrder کپی می‌شود تا مهمان بعداً سفارشش را پیدا کند. مایگریشن: cafes/0004. جدول واقعی: cafes_cafecart.'
+}
+
+Table CafeCartItem {
+  id bigint [pk, increment]
+  cart_id bigint [not null]
+  cafe_product_id bigint [not null]
+  quantity int [not null]
+  unit_price decimal(14,2) [not null, note: 'قیمت یک واحد همراه افزودنی‌ها در زمان افزودن؛ هنگام checkout قیمت محصول دوباره بررسی می‌شود.']
+  created_at timestamp
+  updated_at timestamp
+  checks {
+    `quantity > 0` [name: 'chk_cafe_cart_item_quantity_positive']
+  }
+  Note: 'خط سبد شامل محصول و افزودنی‌های انتخابی اوست (CafeCartItemAddon). یکتایی روی (cart_id, cafe_product_id) در این گام وجود ندارد، چون یک محصول با افزودنی متفاوت خط جداست. سقف تعداد در سرویس: CART_MAX_QUANTITY=99. جدول واقعی: cafes_cafecartitem.'
+}
+
+Table CafeCartItemAddon {
+  id bigint [pk, increment]
+  cart_item_id bigint [not null]
+  addon_id bigint [not null]
+  price decimal(14,2) [not null, note: 'قیمت افزودنی در همان لحظه انتخاب.']
+  created_at timestamp
+  indexes {
+    (cart_item_id, addon_id) [unique, name: 'uq_cafe_cart_item_addon']
+  }
+  Note: 'افزودنی انتخاب‌شده برای یک خط سبد، با قیمت همان لحظه (snapshot). جدول تازه در مایگریشن cafes/0004. جدول واقعی: cafes_cafecartitemaddon.'
+}
+
+Table CafeOrder {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  table_id bigint [note: 'در مدل واقعی nullable است (on_delete=PROTECT)؛ ولی در مسیر مهمان فعلی همیشه مقدار دارد چون سفارش از سبد میز ساخته می‌شود.']
+  session_token uuid [not null, note: 'از سبد کپی می‌شود؛ نمایه شده (db_index) ولی یکتا نیست. پیگیری مهمان با همین توکن.']
+  order_number varchar(60) [not null]
+  status cafe_order_status [not null, default: 'pending_approval', note: 'pending_approval در انتظار تأیید صندوق ← registered تأییدشده ← preparing در حال آماده‌سازی ← served سرو‌شده؛ rejected ردشده فقط از pending_approval؛ cancelled لغوشده از registered یا preparing. پرش مرحله ممنوع است.']
+  payment_status cafe_payment_status [not null, default: 'unpaid', note: 'unpaid پرداخت‌نشده، paid پرداخت‌شده. جدا از وضعیت سفارش؛ پرداخت نقدی دستی است (set_cafe_order_payment) و درگاه آنلاین بعدی می‌آید. سفارش لغوشده یا ردشده پرداخت نمی‌گیرد.']
+  subtotal decimal(14,2) [not null]
+  total_price decimal(14,2) [not null]
+  notes text
+  inventory_deducted_at timestamp [note: 'زمان اجرای یک‌بارهٔ کسر خودکار مواد اولیه هنگام ورود به وضعیت preparing.']
+  inventory_returned_at timestamp [note: 'زمان بازگشت یک‌بارهٔ مواد اولیه هنگام لغو سفارش کسرشده.']
+  created_at timestamp
+  updated_at timestamp
+  Note: 'سفارش مهمان میز؛ هر سفارش مستقل است و ابتدا در وضعیت pending_approval ساخته می‌شود. فیلد نوع سفارش، فیلد مهمان، فیلد آدرس و فیلد تخفیف در مدل فعلی وجود ندارند. در ثبت سفارش، نام و قیمت هر خط و افزودنی snapshot می‌شوند. تأیید/رد سفارش و پرداخت با مدیر یا صندوق‌دار کافه است؛ تغییر وضعیت صفتی فقط مدیر کافه. جدول واقعی: cafes_cafeorder.'
+  checks {
+    `subtotal >= 0 AND total_price >= 0` [name: 'chk_cafe_order_totals_nonneg']
+  }
+  indexes {
+    (cafe_id, order_number) [unique, name: 'uq_cafe_order_number']
+    (session_token) [name: 'db_index روی session_token']
+  }
+}
+
+Table CafeOrderItem {
+  id bigint [pk, increment]
+  order_id bigint [not null]
+  cafe_product_id bigint [not null]
+  product_title varchar(180) [not null, note: 'Snapshot نام محصول در زمان خرید.']
+  unit_price decimal(14,2) [not null, note: 'Snapshot قیمت واحد همراه افزودنی‌ها در زمان خرید.']
+  quantity int [not null]
+  total_price decimal(14,2) [not null]
+  notes text
+  created_at timestamp
+  checks {
+    `quantity > 0` [name: 'chk_cafe_order_item_quantity_positive']
+  }
+  Note: 'نام و قیمت خط سفارش snapshot است. جدول واقعی: cafes_cafeorderitem.'
+}
+
+Table CafeOrderItemAddon {
+  id bigint [pk, increment]
+  order_item_id bigint [not null]
+  addon_id bigint [not null]
+  addon_title varchar(120) [not null, note: 'Snapshot نام افزودنی در زمان خرید.']
+  price decimal(14,2) [not null, note: 'Snapshot قیمت افزودنی در زمان خرید.']
+  created_at timestamp
+  indexes {
+    (order_item_id, addon_id) [unique, name: 'uq_cafe_order_item_addon']
+  }
+  Note: 'افزودنی snapshot روی یک خط سفارش. جدول تازه در مایگریشن cafes/0004. جدول واقعی: cafes_cafeorderitemaddon.'
+}
+
+Table CafeInvoice {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  order_id bigint [unique, note: 'هر سفارش حداکثر یک فاکتور دارد؛ فاکتور دستی صندوق order ندارد و null است.']
+  shift_id bigint [note: 'شیفت صندوق‌داری که پرداخت به آن وصل شده؛ اگر شیفت بازی نباشد null.']
+  invoice_number varchar(32) [not null, unique]
+  status varchar(24) [not null, default: 'pending_payment', note: 'pending_payment، paid، cancelled.']
+  payment_method varchar(24) [not null, default: 'cash', note: 'cash (نقدی)، card (کارت‌خوان)، card_to_card (کارت‌به‌کارت)، online (آنلاین).']
+  subtotal decimal(14,2) [not null, default: 0, note: 'جمع ردیف‌ها پیش از تخفیف؛ محاسبه سرور.']
+  discount_type varchar(16) [not null, default: 'none', note: 'none (بدون تخفیف)، percent (درصدی)، amount (مبلغ ثابت).']
+  discount_value decimal(14,2) [not null, default: 0, note: 'درصد ۰ تا ۱۰۰ یا مبلغ ثابت حداکثر جمع ردیف‌ها.']
+  discount_total decimal(14,2) [not null, default: 0, note: 'مبلغ تخفیف محاسبه‌شده در سرور.']
+  tax_total decimal(14,2) [not null, default: 0, note: 'سهم مالیات داخل قیمت‌ها: after_discount × tax_rate ÷ (۱۰۰ + tax_rate) با نرخ مالیات کافه؛ محاسبه سرور.']
+  total_price decimal(14,2) [not null, default: 0, note: 'subtotal - discount_total (قیمت‌ها شامل مالیات‌اند و tax_total فقط سهم مالیات داخل آن است)؛ محاسبه سرور.']
+  notes text
+  created_by_id bigint
+  cancelled_at timestamp
+  cancelled_by_id bigint
+  cancel_reason text
+  inventory_deducted_at timestamp [note: 'زمان کسر یک‌باره انبار برای فاکتور دستی فروش‌شده.']
+  inventory_returned_at timestamp [note: 'زمان بازگشت انبار در ابطال فاکتور؛ جلوگیری از بازگشت دوباره.']
+  created_at timestamp
+  paid_at timestamp
+  updated_at timestamp
+  checks {
+    `subtotal >= 0 AND total_price >= 0 AND discount_value >= 0 AND discount_total >= 0 AND tax_total >= 0` [name: 'chk_cafe_invoice_totals_nonneg']
+    `discount_type <> 'percent' OR discount_value <= 100` [name: 'chk_cafe_invoice_discount_percent_range']
+  }
+  Note: 'فاکتور پایدار صندوق: یا از تأیید سفارش مهمان ساخته می‌شود یا فاکتور باز دستی صندوق بدون سفارش. اقلام فاکتور در CafeInvoiceItem snapshot می‌شوند؛ تخفیف، مالیات داخل قیمت و جمع کل در سرور محاسبه می‌شود. ابطال بدون حذف و مرجوعی سند جدا دارد. فاکتور وابسته به شیفت بسته‌شده قابل تغییر نیست. جدول واقعی: cafes_cafeinvoice.'
+}
+
+Table CafeInvoiceItem {
+  id bigint [pk, increment]
+  invoice_id bigint [not null]
+  order_item_id bigint [unique, note: 'برای فاکتور سفارش مهمان؛ فاکتور دستی null است.']
+  cafe_product_id bigint [not null]
+  product_title varchar(180) [not null, note: 'Snapshot نام محصول در زمان فروش.']
+  unit_price decimal(14,2) [not null, note: 'Snapshot قیمت واحد شامل افزودنی‌ها.']
+  quantity integer [not null]
+  refunded_quantity integer [not null, default: 0, note: 'جمع تعداد مرجوع‌شده این ردیف.']
+  total_price decimal(14,2) [not null]
+  recipe_version int [not null, default: 1, note: 'نسخهٔ دستور تهیهٔ محصول در زمان فروش (snapshot).']
+  notes text
+  created_at timestamp
+  updated_at timestamp
+  checks {
+    `quantity > 0` [name: 'chk_cafe_invoice_item_quantity_positive']
+    `total_price >= 0` [name: 'chk_cafe_invoice_item_total_nonneg']
+    `refunded_quantity >= 0 AND refunded_quantity <= quantity` [name: 'chk_cafe_invoice_item_refunded_range']
+  }
+  Note: 'ردیف snapshot فاکتور صندوق؛ تغییر بعدی منو قیمت/عنوان قدیمی را عوض نمی‌کند. ردیف‌های فاکتور سفارش مهمان از سفارش کپی و قفل‌اند؛ ردیف‌های فاکتور دستی تا پیش از پرداخت قابل ویرایش‌اند. جدول واقعی: cafes_cafeinvoiceitem.'
+}
+
+Table CafeInvoiceItemAddon {
+  id bigint [pk, increment]
+  invoice_item_id bigint [not null]
+  addon_id bigint [not null]
+  addon_title varchar(120) [not null, note: 'Snapshot نام افزودنی.']
+  price decimal(14,2) [not null, note: 'Snapshot قیمت افزودنی.']
+  recipe_version int [not null, default: 1, note: 'نسخهٔ دستور تهیهٔ افزودنی در زمان فروش (snapshot).']
+  created_at timestamp
+  indexes {
+    (invoice_item_id, addon_id) [unique, name: 'uq_cafe_invoice_item_addon']
+  }
+  Note: 'افزودنی snapshot روی ردیف فاکتور. جدول واقعی: cafes_cafeinvoiceitemaddon.'
+}
+
+Table CafeInvoiceItemIngredient {
+  id bigint [pk, increment]
+  invoice_item_id bigint [not null]
+  ingredient_id bigint [not null]
+  quantity decimal(14,3) [not null, note: 'مقدار مصرف کل ردیف (شامل تعداد) در لحظه کسر انبار.']
+  unit_cost decimal(14,4) [not null, default: 0, note: 'بهای واحد ماده (average_cost) در لحظه کسر انبار؛ مبنای بهای تمام‌شدهٔ فروش و سند COGS.']
+  created_at timestamp
+  checks {
+    `quantity > 0` [name: 'chk_cafe_invoice_item_ingredient_positive']
+    `unit_cost >= 0` [name: 'chk_cafe_invoice_item_ingredient_unit_cost_nonneg']
+  }
+  indexes {
+    (invoice_item_id, ingredient_id) [unique, name: 'uq_cafe_invoice_item_ingredient']
+  }
+  Note: 'Snapshot مصرف مواد اولیه هر ردیف فاکتور همراه بهای واحد در زمان کسر موجودی؛ مرجوعی و ابطال از همین مقادیر برمی‌گردانند. جدول واقعی: cafes_cafeinvoiceitemingredient.'
+}
+
+Table CafeInvoiceRefund {
+  id bigint [pk, increment]
+  invoice_id bigint [not null]
+  shift_id bigint [note: 'شیفت باز صندوق در زمان مرجوعی.']
+  payment_method varchar(24) [not null, default: 'cash']
+  amount decimal(14,2) [not null, note: 'مبلغ خالص مرجوعی بر اساس snapshot فروش و تخفیف فاکتور.']
+  reason text
+  created_by_id bigint [note: 'فقط مدیر کافه مجاز به ثبت مرجوعی است.']
+  created_at timestamp
+  checks {
+    `amount >= 0` [name: 'chk_cafe_invoice_refund_amount_nonneg']
+  }
+  Note: 'سند جداگانه مرجوعی کامل/جزئی فاکتور پرداخت‌شده در شیفت باز؛ فاکتور اصلی دست‌نخورده می‌ماند و جمع شیفت/گزارش‌ها خالص می‌شود. جدول واقعی: cafes_cafeinvoicerefund.'
+}
+
+Table CafeInvoiceRefundItem {
+  id bigint [pk, increment]
+  refund_id bigint [not null]
+  invoice_item_id bigint [not null]
+  quantity integer [not null]
+  amount decimal(14,2) [not null]
+  created_at timestamp
+  checks {
+    `quantity > 0` [name: 'chk_cafe_invoice_refund_item_quantity_positive']
+    `amount >= 0` [name: 'chk_cafe_invoice_refund_item_amount_nonneg']
+  }
+  Note: 'جزئیات ردیفی هر سند مرجوعی؛ مجموع تعداد مرجوعی هر ردیف از سقف quantity فاکتور بیشتر نمی‌شود. جدول واقعی: cafes_cafeinvoicerefunditem.'
+}
+
+Table CafeIdempotencyRecord {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  key varchar(128) [not null]
+  action varchar(64) [not null, note: 'شناسه عملیات مانند invoice:checkout، invoice:void، invoice:refund، purchase_receipt:create، purchase_receipt:void.']
+  user_id bigint
+  response_status integer [not null, default: 0]
+  response_data json [not null, default: '{}']
+  created_at timestamp
+  updated_at timestamp
+  indexes {
+    (cafe_id, key) [unique, name: 'uq_cafe_idempotency_key']
+  }
+  Note: 'پاسخ ذخیره‌شده برای سرآیند اختیاری Idempotency-Key در هر کافه؛ تکرار همان کلید همان پاسخ را برمی‌گرداند و کلید قابل استفاده برای عملیات دیگر نیست. جدول واقعی: cafes_cafeidempotencyrecord.'
+}
+
+Table Ingredient {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  name varchar(150) [not null]
+  catalog_item_id bigint [note: 'اتصال اختیاری به کالای مرجع commerce.CatalogItem؛ در این صورت واحد ماده باید با base_unit کالا هم‌بعد باشد و مقدار سفارش توزیع‌کننده هنگام ورود به انبار به واحد همین ماده تبدیل می‌شود.']
+  unit varchar(20) [not null, note: 'واحد ماده که موجودی و مقادیر رسپی به همان واحد است: gram (گرم)، kilogram (کیلوگرم)، milliliter (میلی‌لیتر)، liter (لیتر) یا piece (عدد).']
+  current_stock decimal(14,3) [not null, default: 0, note: 'موجودی فعلی؛ می‌تواند منفی شود تا صف آماده‌سازی کافه متوقف نشود و هشدار کمبود نمایش داده شود.']
+  low_stock_threshold decimal(14,3) [not null, default: 0, note: 'آستانه هشدار کمبود موجودی؛ همواره غیرمنفی.']
+  average_cost decimal(14,4) [not null, default: 0, note: 'بهای تمام‌شدهٔ میانگین موزون از کل ردیف‌های رسیدهای خرید فعال همین ماده؛ با ابطال رسید دوباره محاسبه می‌شود و ورود دستی انبار روی آن اثر ندارد.']
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  checks {
+    `low_stock_threshold >= 0` [name: 'chk_ingredient_low_stock_nonneg']
+    `average_cost >= 0` [name: 'chk_ingredient_average_cost_nonneg']
+  }
+  indexes {
+    (cafe_id, name) [unique, name: 'uq_ingredient_name_per_cafe']
+  }
+  Note: 'ماده اولیه انبار هر کافه. حذف از API ماده را غیرفعال می‌کند (is_active=false). تبدیل واحد استاندارد kg↔g و L↔ml (و رد جرم↔حجم) فقط برای مواد متصل به کالای مرجع اعمال می‌شود. جدول واقعی: cafes_ingredient.'
+}
+
+Table ProductRecipeItem {
+  id bigint [pk, increment]
+  cafe_product_id bigint [not null]
+  ingredient_id bigint [not null]
+  quantity decimal(12,3) [not null, note: 'مقدار مصرف به واحد پایه همان ماده اولیه؛ باید بزرگ‌تر از صفر باشد.']
+  created_at timestamp
+  updated_at timestamp
+  checks {
+    `quantity > 0` [name: 'chk_product_recipe_quantity_positive']
+  }
+  indexes {
+    (cafe_product_id, ingredient_id) [unique, name: 'uq_product_recipe_ingredient']
+  }
+  Note: 'اقلام دستور تهیه هر محصول منو؛ محصول و ماده اولیه باید متعلق به یک کافه باشند. جدول واقعی: cafes_productrecipeitem.'
+}
+
+Table AddonRecipeItem {
+  id bigint [pk, increment]
+  addon_id bigint [not null]
+  ingredient_id bigint [not null]
+  quantity decimal(12,3) [not null, note: 'مقدار مصرف به واحد پایه همان ماده اولیه؛ باید بزرگ‌تر از صفر باشد.']
+  created_at timestamp
+  updated_at timestamp
+  checks {
+    `quantity > 0` [name: 'chk_addon_recipe_quantity_positive']
+  }
+  indexes {
+    (addon_id, ingredient_id) [unique, name: 'uq_addon_recipe_ingredient']
+  }
+  Note: 'اقلام دستور تهیه هر افزودنی منو؛ افزودنی و ماده اولیه باید متعلق به یک کافه باشند. جدول واقعی: cafes_addonrecipeitem.'
+}
+
+Table InventoryTransaction {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  ingredient_id bigint [not null]
+  transaction_type varchar(30) [not null, note: 'purchase (ورود خرید)، purchase_return (بازگشت رسید خرید)، order_deduction (کسر خودکار سفارش)، order_return (بازگشت لغو سفارش)، invoice_deduction (کسر فروش صندوق)، refund_return (بازگشت مرجوعی)، adjustment (اصلاح دستی)، waste (ضایعات).']
+  quantity_delta decimal(14,3) [not null, note: 'تغییر علامت‌دار موجودی (مثبت برای ورود/بازگشت، منفی برای کسر/ضایعات، غیرصفر).']
+  balance_after decimal(14,3) [not null, note: 'مانده موجودی ماده پس از اعمال همین سند.']
+  order_id bigint [note: 'برای order_deduction و order_return به سفارش کافه اشاره دارد؛ در غیر این صورت null.']
+  invoice_id bigint [note: 'فاکتور مرتبط با کسر فروش صندوق یا بازگشت مرجوعی/ابطال.']
+  invoice_item_id bigint [note: 'ردیف فاکتور مبدأ برای بازگشت مرجوعی جزئی.']
+  refund_id bigint [note: 'سند مرجوعی مرتبط با بازگشت موجودی.']
+  purchase_receipt_id bigint [note: 'رسید خرید مرتبط با ورود purchase یا بازگشت purchase_return.']
+  notes text
+  created_by_id bigint [note: 'کاربر ثبت‌کننده در تراکنش‌های دستی یا تغییر وضعیت سفارش.']
+  created_at timestamp
+  checks {
+    `quantity_delta <> 0` [name: 'chk_inv_tx_quantity_nonzero']
+  }
+  Note: 'دفتر کل تغییرناپذیر گردش انبار کافه. با قفل ردیف select_for_update روی مواد اولیه ثبت می‌شود. جدول واقعی: cafes_inventorytransaction.'
+}
+
+Table CafeSupplier {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  name varchar(150) [not null]
+  phone varchar(32) [not null, default: '']
+  contact_name varchar(150) [not null, default: '']
+  notes text
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  indexes {
+    (cafe_id, name) [unique, name: 'uq_supplier_name_per_cafe']
+  }
+  Note: 'تأمین‌کنندهٔ مواد اولیهٔ کافه؛ حذف از API غیرفعال‌سازی است و رسیدهای قبلی حفظ می‌شوند. در ERD برای تفکیک از Supplier قدیمی marketplace، CafeSupplier نامیده شده است. جدول واقعی: cafes_supplier.'
+}
+
+Table PurchaseReceipt {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  supplier_id bigint [note: 'تأمین‌کننده اختیاری؛ در صورت حذف/غیرفعال شدن، رسید حفظ می‌شود.']
+  receipt_number varchar(32) [not null, unique]
+  purchased_at date [not null, note: 'تاریخ خرید.']
+  notes text
+  total_amount decimal(14,2) [not null, default: 0, note: 'جمع مبالغ ردیف‌ها؛ محاسبه سرور.']
+  status varchar(20) [not null, default: 'active', note: 'active یا voided.']
+  created_by_id bigint
+  voided_by_id bigint
+  voided_at timestamp
+  void_reason text
+  created_at timestamp
+  updated_at timestamp
+  checks {
+    `total_amount >= 0` [name: 'chk_purchase_receipt_total_nonneg']
+    `status <> 'voided' OR (voided_at IS NOT NULL AND voided_by_id IS NOT NULL)` [name: 'chk_purchase_receipt_void_audit']
+  }
+  Note: 'رسید خرید دستی تأمین‌کننده؛ ثبت آن اتمیک موجودی را افزایش، گردش purchase ثبت و بهای میانگین ماده را به‌روز می‌کند. رسید پس از ثبت ویرایش نمی‌شود و ابطال فقط سند معکوس purchase_return و بازگشت موجودی می‌سازد. جدول واقعی: cafes_purchasereceipt.'
+}
+
+Table PurchaseReceiptItem {
+  id bigint [pk, increment]
+  receipt_id bigint [not null]
+  ingredient_id bigint [not null]
+  ingredient_name varchar(150) [not null, note: 'Snapshot نام ماده اولیه در زمان خرید.']
+  unit varchar(20) [not null, note: 'Snapshot واحد پایه ماده اولیه.']
+  quantity decimal(14,3) [not null, note: 'مقدار خرید به واحد پایه ثابت ماده.']
+  unit_cost decimal(14,4) [not null, default: 0, note: 'قیمت واحد محاسبه‌شده در سرور: line_total / quantity.']
+  line_total decimal(14,2) [not null, note: 'جمع مبلغ ردیف.']
+  created_at timestamp
+  indexes {
+    (receipt_id, ingredient_id) [unique, name: 'uq_purchase_receipt_ingredient']
+  }
+  checks {
+    `quantity > 0` [name: 'chk_purchase_receipt_item_quantity_positive']
+    `unit_cost >= 0` [name: 'chk_purchase_receipt_item_unit_cost_nonneg']
+    `line_total >= 0` [name: 'chk_purchase_receipt_item_total_nonneg']
+  }
+  Note: 'ردیف snapshot رسید خرید؛ هر ماده اولیه در یک رسید فقط یک بار می‌آید. جدول واقعی: cafes_purchasereceiptitem.'
+}
+
+Table ExpenseCategory {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  name varchar(150) [not null]
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  indexes {
+    (cafe_id, name) [unique, name: 'uq_expense_category_name_per_cafe']
+  }
+  Note: 'دسته‌بندی هزینه‌های جاری کافه؛ حذف از API غیرفعال‌سازی است. جدول واقعی: cafes_expensecategory.'
+}
+
+Table Expense {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  category_id bigint [note: 'دسته هزینه؛ nullable است. حذف دسته ممنوع (PROTECT).']
+  title varchar(180) [not null]
+  amount decimal(14,2) [not null, note: 'مبلغ هزینه؛ همیشه مثبت.']
+  spent_at date [not null, note: 'تاریخ هزینه؛ برای گزارش‌ها بازه نیمه‌باز [from, to) روی تاریخ.']
+  notes text
+  status varchar(20) [not null, default: 'active', note: 'active یا voided. حذف فیزیکی ممنوع.']
+  created_by_id bigint
+  voided_by_id bigint
+  voided_at timestamp
+  created_at timestamp
+  updated_at timestamp
+  checks {
+    `amount > 0` [name: 'chk_expense_amount_positive']
+    `status <> 'voided' OR (voided_at IS NOT NULL AND voided_by_id IS NOT NULL)` [name: 'chk_expense_void_audit']
+  }
+  Note: 'هزینه جاری کافه؛ ویرایش فقط تا پیش از ابطال. ابطال با ثبت voided_at/voided_by و حفظ سند اصلی (بدون حذف فیزیکی). جدول واقعی: cafes_expense.'
+}
+
+Table CafeShift {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  cashier_id bigint [not null]
+  status varchar(20) [not null, default: 'open', note: 'open، closed، finalized. شیفت بسته یا نهایی‌شده تغییرناپذیر است.']
+  register_label varchar(120) [note: 'نام/شناسه دستگاه یا صندوق.']
+  opening_cash decimal(14,2) [not null, default: 0]
+  started_at timestamp [not null]
+  closed_at timestamp
+  closed_by_id bigint
+  counted_cash decimal(14,2)
+  expected_cash decimal(14,2) [note: 'محاسبه سرور: opening_cash + جمع پرداخت‌های نقدی همین شیفت.']
+  cash_variance decimal(14,2) [note: 'counted_cash - expected_cash.']
+  card_batch_total decimal(14,2)
+  card_reference varchar(120)
+  transfer_total decimal(14,2)
+  notes text
+  declaration text
+  finalized_at timestamp
+  finalized_by_id bigint
+  created_at timestamp
+  updated_at timestamp
+  checks {
+    `opening_cash >= 0` [name: 'chk_cafe_shift_opening_cash_nonneg']
+  }
+  indexes {
+    (cafe_id, cashier_id) [unique, name: 'uq_open_shift_per_cafe_cashier', note: 'شرطی: فقط وقتی status = open']
+  }
+  Note: 'شیفت صندوق‌دار. هر صندوق‌دار در هر کافه حداکثر یک شیفت باز دارد. پرداخت فاکتور در صورت وجود شیفت باز به همان شیفت وصل می‌شود. جدول واقعی: cafes_cafeshift.'
+}
+
+Table DigitalMenuSettings {
+  id bigint [pk, increment]
+  cafe_id bigint [not null, unique]
+  active_publication_id bigint [note: 'نسخهٔ منتشرشدهٔ فعال منوی دیجیتال؛ با انتشار یا لغو انتشار به‌روز می‌شود.']
+  theme digital_menu_theme [not null, default: 'minimal']
+  appearance digital_menu_appearance [not null, default: 'light']
+  show_images boolean [not null, default: false]
+  show_prices boolean [not null, default: true]
+  show_unavailable boolean [not null, default: false]
+  is_published boolean [not null, default: false, note: 'فقط با انتشار یا لغو انتشار نسخه‌دار تغییر می‌کند؛ منوی عمومی تا وقتی true نباشد ۴۰۴ می‌دهد.']
+  ordering_enabled boolean [not null, default: false]
+  qr_mode digital_menu_qr_mode [not null, default: 'single', note: 'single (QR عمومی کافه) یا per_table (QR اختصاصی هر میز).']
+  require_table_number boolean [not null, default: true]
+  qr_color_mode digital_menu_qr_color_mode [not null, default: 'brand']
+  qr_custom_color varchar(7) [not null, default: '#202020', note: 'رنگ HEX دلخواه QR؛ اعتبارسنجی RegexValidator.']
+  qr_background_mode digital_menu_qr_background_mode [not null, default: 'white']
+  qr_custom_background varchar(7) [not null, default: '#ffffff']
+  complementary_color varchar(7) [not null, default: '#c9a66b']
+  updated_at timestamp
+  Note: 'تنظیمات ظاهر و QR منوی دیجیتال هر کافه با رابطهٔ یک‌به‌یک با Cafe. جدول واقعی: cafes_digitalmenusettings.'
+}
+
+Table DigitalMenuPublication {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  version int [not null, note: 'شماره نسخهٔ افزایشی در هر کافه؛ از ۱ شروع می‌شود.']
+  published_at timestamp [not null, note: 'زمان انتشار نسخه.']
+  published_by_id bigint [note: 'کاربر منتشرکننده؛ با حذف کاربر null می‌شود (SET_NULL).']
+  note text
+  snapshot json [not null, default: '{}', note: 'Snapshot کامل منوی عمومی (خروجی PublicCafeMenuSerializer) در لحظه انتشار.']
+  scan_count int [not null, default: 0, note: 'شمارنده بازدید نسخه؛ با هر فراخوانی مسیرهای عمومی فعال افزایش می‌یابد.']
+  created_at timestamp
+  Note: 'نسخهٔ تغییرناپذیر منوی دیجیتال؛ مسیرهای عمومی فعال از همین snapshot سرو می‌شوند تا تغییرات زندهٔ منو تا انتشار بعدی دیده نشود. جدول واقعی: cafes_digitalmenupublication.'
+  indexes {
+    (cafe_id, version) [unique, name: 'uq_digital_menu_publication_version']
+  }
+}
+
+Table MenuPriceProposal {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  target_type varchar(20) [not null, note: 'product (محصول) یا addon (افزودنی).']
+  cafe_product_id bigint [note: 'وقتی target_type=product مقدار دارد.']
+  addon_id bigint [note: 'وقتی target_type=addon مقدار دارد.']
+  ingredient_id bigint [not null, note: 'ماده اولیه‌ای که میانگین بهایش در رسید خرید تغییر کرده است.']
+  purchase_receipt_id bigint [not null, note: 'رسید خرید مسبب پیشنهاد.']
+  old_unit_cost decimal(14,4) [not null, default: 0]
+  new_unit_cost decimal(14,4) [not null, default: 0]
+  old_recipe_cost decimal(14,2) [not null, default: 0]
+  new_recipe_cost decimal(14,2) [not null, default: 0]
+  current_price decimal(14,2) [not null, default: 0]
+  suggested_price decimal(14,2) [not null, default: 0]
+  status menu_price_proposal_status [not null, default: 'pending']
+  note text
+  reviewed_by_id bigint
+  reviewed_at timestamp
+  created_at timestamp
+  updated_at timestamp
+  Note: 'پیشنهاد بازبینی قیمت محصول یا افزودنی پس از تغییر میانگین بهای ماده؛ صرفاً پیشنهاد است و قیمت منو را خودکار تغییر نمی‌دهد. بررسی یا رد فقط توسط مدیر کافه. جدول واقعی: cafes_menupriceproposal.'
+  checks {
+    `(target_type = 'product' AND cafe_product_id IS NOT NULL AND addon_id IS NULL) OR (target_type = 'addon' AND addon_id IS NOT NULL AND cafe_product_id IS NULL)` [name: 'chk_menu_price_proposal_target']
+    `old_unit_cost >= 0 AND new_unit_cost >= 0 AND old_recipe_cost >= 0 AND new_recipe_cost >= 0 AND current_price >= 0 AND suggested_price >= 0` [name: 'chk_menu_price_proposal_amounts']
+    `(status = 'pending' AND reviewed_by_id IS NULL AND reviewed_at IS NULL) OR (status IN ('reviewed', 'dismissed') AND reviewed_by_id IS NOT NULL AND reviewed_at IS NOT NULL)` [name: 'chk_menu_price_proposal_review_audit']
+  }
+  indexes {
+    (cafe_id, status) [name: 'idx_menu_price_prop_status']
+    (cafe_id, cafe_product_id, ingredient_id) [unique, name: 'uq_pending_product_price_proposal', note: 'شرطی: status = pending و cafe_product_id IS NOT NULL']
+    (cafe_id, addon_id, ingredient_id) [unique, name: 'uq_pending_addon_price_proposal', note: 'شرطی: status = pending و addon_id IS NOT NULL']
+  }
+}
+
+Table CafePaymentMethod {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  code varchar(24) [not null, note: 'cash، card، card_to_card، online (همان CafeInvoice.PaymentMethod).']
+  is_enabled boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  Note: 'فعال یا غیرفعال بودن هر روش پرداخت ثابت در هر کافه؛ روش غیرفعال در تسویهٔ فاکتور رد می‌شود. جدول واقعی: cafes_cafepaymentmethod.'
+  indexes {
+    (cafe_id, code) [unique, name: 'uq_cafe_payment_method']
+  }
+}
+
+Table CafeOperationalSettings {
+  id bigint [pk, increment]
+  cafe_id bigint [not null, unique]
+  timezone varchar(64) [not null, default: 'Asia/Tehran']
+  allow_negative_stock boolean [not null, default: true]
+  allow_discounts boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  Note: 'سیاست‌های عملیاتی هر کافه: منطقهٔ زمانی گزارش‌ها، اجازهٔ منفی‌شدن موجودی هنگام کسر و اجازهٔ تخفیف در فاکتورها. جدول واقعی: cafes_cafeoperationalsettings.'
+}
+
+Table CatalogItem {
+  id bigint [pk, increment]
+  name varchar(180) [not null]
+  normalized_name varchar(180) [not null, note: 'نام نرمال‌شده (casefold و یکسان‌سازی فاصله‌ها)؛ در save() خودکار محاسبه می‌شود.']
+  sku varchar(80)
+  barcode varchar(80) [note: 'اختیاری؛ اگر خالی نباشد یکتا است.']
+  kind catalog_item_kind [not null, default: 'other', note: 'ingredient، packaged، equipment، other.']
+  category varchar(100)
+  base_unit catalog_unit [not null, default: 'piece', note: 'gram، kilogram، milliliter، liter، piece.']
+  description text
+  image varchar(500) [note: 'نشانی تصویر کالا (URL).']
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  Note: 'کالای مرجع مشترک پلتفرم برای اتصال ماده اولیهٔ کافه، بستهٔ رستری و محصول توزیع‌کننده. جدول واقعی: commerce_catalogitem.'
+  indexes {
+    (normalized_name, base_unit) [unique, name: 'uq_catalog_name_unit']
+    (barcode) [unique, name: 'uq_catalog_barcode', note: 'شرطی: barcode <> خالی']
+  }
+}
+
+Table Distributor {
+  id bigint [pk, increment]
+  owner_user_id bigint [not null, note: 'مالک توزیع‌کننده.']
+  name varchar(180) [not null]
+  slug varchar(180) [not null, unique, note: 'نامک خودکار در save()؛ می‌تواند فارسی باشد.']
+  city varchar(120)
+  province varchar(120)
+  address text
+  phone varchar(32)
+  status distributor_status [not null, default: 'pending']
+  created_at timestamp
+  updated_at timestamp
+  Note: 'توزیع‌کنندهٔ عمده‌فروش تأمین کافه‌ها؛ وضعیت pending/active/suspended/rejected. جدول واقعی: commerce_distributor.'
+}
+
+Table DistributorEmployee {
+  id bigint [pk, increment]
+  distributor_id bigint [not null]
+  user_id bigint [not null]
+  role distributor_employee_role [not null, default: 'sales', note: 'owner، sales، warehouse، delivery.']
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  Note: 'عضویت کاربر در توزیع‌کننده؛ جدول واقعی: commerce_distributoremployee.'
+  indexes {
+    (distributor_id, user_id) [unique, name: 'uq_distributor_member']
+  }
+}
+
+Table DistributorProduct {
+  id bigint [pk, increment]
+  distributor_id bigint [not null]
+  catalog_item_id bigint [not null]
+  sku varchar(80) [not null]
+  package_label varchar(100)
+  base_quantity decimal(14,3) [not null, default: 1, note: 'مقدار کالا در هر بسته به واحد پایه کالای مرجع.']
+  price decimal(14,2) [not null]
+  stock_quantity decimal(14,3) [not null, default: 0]
+  reserved_quantity decimal(14,3) [not null, default: 0]
+  low_stock_threshold decimal(14,3) [not null, default: 0]
+  minimum_order_quantity decimal(14,3) [not null, default: 1]
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  Note: 'عرضهٔ کالای مرجع توسط توزیع‌کننده با قیمت، بسته‌بندی و موجودی؛ موجودی قابل فروش = stock_quantity - reserved_quantity. جدول واقعی: commerce_distributorproduct.'
+  checks {
+    `base_quantity > 0 AND price >= 0 AND stock_quantity >= 0 AND reserved_quantity >= 0 AND low_stock_threshold >= 0 AND minimum_order_quantity > 0` [name: 'chk_distributor_product_amounts']
+    `reserved_quantity <= stock_quantity` [name: 'chk_distributor_reserved_le_stock']
+  }
+  indexes {
+    (distributor_id, sku) [unique, name: 'uq_distributor_product_sku']
+  }
+}
+
+Table DistributorPriceHistory {
+  id bigint [pk, increment]
+  product_id bigint [not null]
+  previous_price decimal(14,2) [not null]
+  new_price decimal(14,2) [not null]
+  effective_at timestamp [not null, note: 'زمان اعمال قیمت جدید.']
+  changed_by_id bigint [not null]
+  note varchar(240)
+  created_at timestamp
+  Note: 'تاریخچهٔ تغییر قیمت هر محصول توزیع‌کننده. جدول واقعی: commerce_distributorpricehistory.'
+  checks {
+    `previous_price >= 0 AND new_price >= 0` [name: 'chk_distributor_price_history_nonnegative']
+  }
+}
+
+Table DistributorOrder {
+  id bigint [pk, increment]
+  distributor_id bigint [not null]
+  cafe_id bigint [not null, note: 'کافهٔ خریدار.']
+  created_by_id bigint [not null]
+  order_number varchar(40) [not null]
+  idempotency_key varchar(100) [note: 'کلید اختیاری جلوگیری از ثبت تکراری سفارش در هر کافه.']
+  status distributor_order_status [not null, default: 'pending']
+  payment_status distributor_payment_status [not null, default: 'unpaid']
+  subtotal decimal(14,2) [not null, default: 0]
+  shipping_fee decimal(14,2) [not null, default: 0]
+  total decimal(14,2) [not null, default: 0]
+  requested_delivery_date date
+  delivery_address text
+  notes text
+  purchase_receipt_id bigint [unique, note: 'رسید خرید کافه که هنگام تأیید تحویل از این سفارش ساخته می‌شود (یک‌به‌یک).']
+  received_at timestamp
+  received_by_id bigint
+  accepted_at timestamp
+  shipped_at timestamp
+  delivered_at timestamp
+  cancelled_at timestamp
+  created_at timestamp
+  updated_at timestamp
+  Note: 'سفارش خرید کافه از توزیع‌کننده با ماشین وضعیت pending → accepted → processing → shipped → delivered و cancelled. جدول واقعی: commerce_distributororder.'
+  checks {
+    `subtotal >= 0 AND shipping_fee >= 0 AND total >= 0` [name: 'chk_distributor_order_totals']
+  }
+  indexes {
+    (distributor_id, order_number) [unique, name: 'uq_distributor_order_number']
+    (cafe_id, idempotency_key) [unique, name: 'uq_cafe_distributor_order_idempotency', note: 'شرطی: idempotency_key <> خالی']
+  }
+}
+
+Table DistributorOrderItem {
+  id bigint [pk, increment]
+  order_id bigint [not null]
+  product_id bigint [not null]
+  product_name varchar(180) [not null, note: 'Snapshot نام محصول در زمان سفارش.']
+  sku varchar(80) [not null]
+  package_label varchar(100)
+  unit_price decimal(14,2) [not null]
+  quantity decimal(14,3) [not null, note: 'تعداد بسته.']
+  line_total decimal(14,2) [not null]
+  Note: 'ردیف snapshot سفارش توزیع‌کننده. جدول واقعی: commerce_distributororderitem.'
+  checks {
+    `unit_price >= 0 AND quantity > 0 AND line_total >= 0` [name: 'chk_distributor_order_item_amounts']
+  }
+  indexes {
+    (order_id, product_id) [unique, name: 'uq_distributor_order_product']
+  }
+}
+
+Table DistributorOrderEvent {
+  id bigint [pk, increment]
+  order_id bigint [not null]
+  from_status varchar(20)
+  to_status varchar(20) [not null]
+  actor_id bigint [not null]
+  note varchar(240)
+  created_at timestamp
+  Note: 'تاریخچهٔ تغییر وضعیت سفارش توزیع‌کننده. جدول واقعی: commerce_distributororderevent.'
+}
+
+Table DistributorInventoryMovement {
+  id bigint [pk, increment]
+  product_id bigint [not null]
+  movement_type distributor_movement_type [not null, note: 'opening، adjustment، reservation، release، shipment، return.']
+  stock_delta decimal(14,3) [not null, default: 0]
+  reserved_delta decimal(14,3) [not null, default: 0]
+  stock_after decimal(14,3) [not null]
+  reserved_after decimal(14,3) [not null]
+  reference varchar(80)
+  note varchar(240)
+  created_by_id bigint [not null]
+  created_at timestamp
+  Note: 'دفتر گردش موجودی محصول توزیع‌کننده؛ دست‌کم یکی از دو تغییر باید غیرصفر باشد. جدول واقعی: commerce_distributorinventorymovement.'
+  checks {
+    `NOT (stock_delta = 0 AND reserved_delta = 0)` [name: 'chk_distributor_movement_nonzero']
+  }
+}
+
+Table FiscalPeriod {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  name varchar(120) [not null]
+  start_date date [not null]
+  end_date date [not null]
+  status varchar(20) [not null, default: 'open', note: 'open یا closed؛ دورهٔ بسته تغییرناپذیر است.']
+  closed_at timestamp
+  closed_by_id bigint
+  created_by_id bigint
+  created_at timestamp
+  Note: 'دورهٔ مالی کافه برای کنترل تاریخ ثبت اسناد؛ بستن دوره فقط-قفل است و سند جدید با تاریخ داخل دورهٔ بسته رد می‌شود. جدول واقعی: finance_fiscalperiod.'
+  checks {
+    `end_date >= start_date` [name: 'chk_fiscal_period_range']
+    `status <> 'closed' OR (closed_at IS NOT NULL AND closed_by_id IS NOT NULL)` [name: 'chk_fiscal_period_close_audit']
+  }
+  indexes {
+    (cafe_id, name) [unique, name: 'uq_fiscal_period_name']
+  }
+}
+
+Table LedgerAccount {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  code varchar(20) [not null]
+  name varchar(120) [not null]
+  account_type ledger_account_type [not null, note: 'asset، liability، equity، revenue، expense.']
+  is_system boolean [not null, default: true]
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  Note: 'سرفصل حساب‌های دفتر کل کافه؛ سرفصل‌های سیستمی هنگام راه‌اندازی/استفاده ساخته می‌شوند. جدول واقعی: finance_ledgeraccount.'
+  indexes {
+    (cafe_id, code) [unique, name: 'uq_ledger_account_code']
+  }
+}
+
+Table JournalEntry {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  entry_number varchar(40) [not null]
+  source_type varchar(32) [not null, note: 'نوع منبع سند: manual، invoice، invoice_cogs، refund، refund_cogs، void_cogs، expense، purchase_receipt، settlement، reversal.']
+  source_id varchar(80) [not null, note: 'شناسه منبع سند؛ برای هر منبع فقط یک سند مجاز است (به‌جز manual).']
+  memo varchar(240) [not null]
+  entry_date date [not null, note: 'تاریخ سند؛ باید داخل دورهٔ مالی باز باشد.']
+  status journal_entry_status [not null, default: 'posted', note: 'posted یا reversed.']
+  reversal_of_id bigint [unique, note: 'سند اصل در صورت معکوس شدن (یک‌به‌یک).']
+  created_by_id bigint
+  created_at timestamp
+  Note: 'سند دفتر کل دوطرفه با خطوط متوازن. جدول واقعی: finance_journalentry.'
+  indexes {
+    (cafe_id, entry_number) [unique, name: 'uq_journal_entry_number']
+    (cafe_id, source_type, source_id) [unique, name: 'uq_journal_source', note: 'شرطی: source_type <> manual']
+  }
+}
+
+Table JournalLine {
+  id bigint [pk, increment]
+  entry_id bigint [not null]
+  account_id bigint [not null]
+  description varchar(240)
+  debit decimal(16,2) [not null, default: 0]
+  credit decimal(16,2) [not null, default: 0]
+  party_type journal_party_type [note: 'supplier، customer، distributor، other.']
+  party_id bigint
+  party_label varchar(180)
+  Note: 'خط سند دفتر کل؛ در هر خط فقط یکی از بدهکار یا بستانکار مثبت است. جدول واقعی: finance_journalline.'
+  checks {
+    `debit >= 0 AND credit >= 0` [name: 'chk_journal_line_nonnegative']
+    `(credit = 0 AND debit > 0) OR (credit > 0 AND debit = 0)` [name: 'chk_journal_line_one_side']
+  }
+}
+
+Table FinanceSettlement {
+  id bigint [pk, increment]
+  cafe_id bigint [not null]
+  direction settlement_direction [not null, note: 'payable (پرداخت به تأمین‌کننده) یا receivable (دریافت از مشتری).']
+  party_type journal_party_type [not null]
+  party_id bigint
+  party_label varchar(180) [not null]
+  amount decimal(16,2) [not null]
+  payment_method settlement_payment_method [not null, default: 'bank', note: 'cash، bank، card، other.']
+  reference varchar(100)
+  note text
+  idempotency_key varchar(100)
+  journal_entry_id bigint [unique, note: 'سند حسابداری ساخته‌شده برای این تسویه (یک‌به‌یک).']
+  settled_at timestamp [not null]
+  created_by_id bigint [not null]
+  created_at timestamp
+  Note: 'تسویهٔ حساب با تأمین‌کننده/مشتری/توزیع‌کننده و سند حسابداری متناظر. جدول واقعی: finance_financesettlement.'
+  checks {
+    `amount > 0` [name: 'chk_settlement_amount_positive']
+  }
+  indexes {
+    (cafe_id, idempotency_key) [unique, name: 'uq_settlement_idempotency', note: 'شرطی: idempotency_key <> خالی']
+  }
+}
+
+Table MarketplaceSupplier {
+  id bigint [pk, increment]
+  name varchar(150) [not null]
+  description text
+  image_url varchar(500)
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  Note: 'اپ قدیمی marketplace؛ فقط خواندن عمومی فعال است (GET /marketplace/suppliers/). در ERD برای تفکیک از CafeSupplier، MarketplaceSupplier نامیده شده است. جدول واقعی: marketplace_supplier.'
+}
+
+Table Category {
+  id bigint [pk, increment]
+  name varchar(100) [not null, unique, note: 'دستهٔ سراسری قدیمی؛ جدا از ProductCategory کافه.']
+  Note: 'اپ قدیمی marketplace. جدول واقعی: marketplace_category.'
+}
+
+Table Product {
+  id bigint [pk, increment]
+  supplier_id bigint [not null]
+  category_id bigint [not null]
+  name varchar(200) [not null]
+  price bigint [not null, note: 'قیمت صحیح به تومان (PositiveBigIntegerField)؛ با Decimal محصول‌های رستری/کافه قاطی نشود.']
+  unit varchar(50) [not null]
+  image_url varchar(500)
+  available boolean [not null, default: true]
+  is_active boolean [not null, default: true]
+  created_at timestamp
+  updated_at timestamp
+  Note: 'اپ قدیمی marketplace (محصول تأمین‌کننده). فقط خواندن عمومی فعال است (GET /marketplace/products/). با CafeProduct و RoasteryProduct هم‌نام مفهومی است ولی جدول جدا دارد. جدول واقعی: marketplace_product.'
+}
+
+Table Lead {
+  id bigint [pk, increment]
+  name varchar(150) [not null]
+  phone varchar(15) [not null]
+  role lead_role [not null, note: 'cafe / supplier / roastery']
+  status lead_status [not null, default: 'new', note: 'new / contacted / archived']
+  created_at timestamp
+  Note: 'فرم لید عمومی: POST /leads/. جدول واقعی: leads_lead.'
+}
+
+// ---------- Foreign-key relationships ----------
+// on_deleteها از روی مدل‌ها: PROTECT به‌جز سطرهای CASCADE که در مدل مشخص شده‌اند.
+Ref: Customer.user_id - CustomUser.id
+Ref: Roastery.owner_user_id > CustomUser.id
+Ref: RoasteryEmployee.roastery_id > Roastery.id
+Ref: RoasteryEmployee.user_id > CustomUser.id
+Ref: RoasteryPartnershipRequest.roastery_id > Roastery.id
+Ref: RoasteryPartnershipRequest.reviewed_by_user_id > CustomUser.id
+Ref: CafeEmployee.cafe_id > Cafe.id
+Ref: CafeEmployee.user_id > CustomUser.id
+Ref: CafeTable.cafe_id > Cafe.id
+Ref: CafePartnershipRequest.cafe_id > Cafe.id
+Ref: CafePartnershipRequest.reviewed_by_user_id > CustomUser.id
+
+Ref: RoasteryProduct.roastery_id > Roastery.id
+Ref: RoasteryProductVariant.roastery_product_id > RoasteryProduct.id
+Ref: RoasteryProductReview.roastery_product_id > RoasteryProduct.id
+Ref: RoasteryProductReview.user_id > CustomUser.id
+Ref: RoasteryShippingMethod.roastery_id > Roastery.id
+Ref: RoasteryCart.roastery_id > Roastery.id
+Ref: RoasteryCart.customer_id > Customer.id
+Ref: RoasteryCart.cafe_id > Cafe.id
+Ref: RoasteryCart.created_by_user_id > CustomUser.id
+Ref: RoasteryCartItem.cart_id > RoasteryCart.id
+Ref: RoasteryCartItem.roastery_product_variant_id > RoasteryProductVariant.id
+Ref: RoasteryPurchaseOrder.roastery_id > Roastery.id
+Ref: RoasteryPurchaseOrder.customer_id > Customer.id
+Ref: RoasteryPurchaseOrder.cafe_id > Cafe.id
+Ref: RoasteryPurchaseOrder.created_by_user_id > CustomUser.id
+Ref: RoasteryPurchaseOrder.shipping_method_id > RoasteryShippingMethod.id
+Ref: RoasteryPurchaseOrderItem.order_id > RoasteryPurchaseOrder.id
+Ref: RoasteryPurchaseOrderItem.roastery_product_variant_id > RoasteryProductVariant.id
+
+Ref: ProductCategory.cafe_id > Cafe.id
+Ref: CafeProduct.cafe_id > Cafe.id
+Ref: CafeProduct.category_id > ProductCategory.id
+Ref: Addon.cafe_id > Cafe.id
+Ref: CafeProductAddon.cafe_product_id > CafeProduct.id
+Ref: CafeProductAddon.addon_id > Addon.id
+Ref: CompanionGroup.cafe_id > Cafe.id
+Ref: CompanionGroupOption.group_id > CompanionGroup.id
+Ref: CompanionGroupOption.addon_id > Addon.id
+Ref: CafeProductCompanionGroup.cafe_product_id > CafeProduct.id
+Ref: CafeProductCompanionGroup.group_id > CompanionGroup.id
+Ref: CafeCart.cafe_id > Cafe.id
+Ref: CafeCart.table_id > CafeTable.id
+Ref: CafeCartItem.cart_id > CafeCart.id
+Ref: CafeCartItem.cafe_product_id > CafeProduct.id
+Ref: CafeCartItemAddon.cart_item_id > CafeCartItem.id
+Ref: CafeCartItemAddon.addon_id > Addon.id
+Ref: CafeOrder.cafe_id > Cafe.id
+Ref: CafeOrder.table_id > CafeTable.id
+Ref: CafeOrderItem.order_id > CafeOrder.id
+Ref: CafeOrderItem.cafe_product_id > CafeProduct.id
+Ref: CafeOrderItemAddon.order_item_id > CafeOrderItem.id
+Ref: CafeOrderItemAddon.addon_id > Addon.id
+Ref: CafeInvoice.cafe_id > Cafe.id
+Ref: CafeInvoice.order_id > CafeOrder.id
+Ref: CafeInvoice.created_by_id > CustomUser.id
+Ref: CafeInvoice.cancelled_by_id > CustomUser.id
+Ref: CafeInvoiceItem.invoice_id > CafeInvoice.id
+Ref: CafeInvoiceItem.order_item_id > CafeOrderItem.id
+Ref: CafeInvoiceItem.cafe_product_id > CafeProduct.id
+Ref: CafeInvoiceItemAddon.invoice_item_id > CafeInvoiceItem.id
+Ref: CafeInvoiceItemAddon.addon_id > Addon.id
+Ref: CafeInvoiceItemIngredient.invoice_item_id > CafeInvoiceItem.id
+Ref: CafeInvoiceItemIngredient.ingredient_id > Ingredient.id
+Ref: CafeInvoiceRefund.invoice_id > CafeInvoice.id
+Ref: CafeInvoiceRefund.shift_id > CafeShift.id
+Ref: CafeInvoiceRefund.created_by_id > CustomUser.id
+Ref: CafeInvoiceRefundItem.refund_id > CafeInvoiceRefund.id
+Ref: CafeInvoiceRefundItem.invoice_item_id > CafeInvoiceItem.id
+Ref: CafeIdempotencyRecord.cafe_id > Cafe.id
+Ref: CafeIdempotencyRecord.user_id > CustomUser.id
+Ref: Ingredient.cafe_id > Cafe.id
+Ref: ProductRecipeItem.cafe_product_id > CafeProduct.id
+Ref: ProductRecipeItem.ingredient_id > Ingredient.id
+Ref: AddonRecipeItem.addon_id > Addon.id
+Ref: AddonRecipeItem.ingredient_id > Ingredient.id
+Ref: InventoryTransaction.cafe_id > Cafe.id
+Ref: InventoryTransaction.ingredient_id > Ingredient.id
+Ref: InventoryTransaction.order_id > CafeOrder.id
+Ref: InventoryTransaction.invoice_id > CafeInvoice.id
+Ref: InventoryTransaction.invoice_item_id > CafeInvoiceItem.id
+Ref: InventoryTransaction.refund_id > CafeInvoiceRefund.id
+Ref: InventoryTransaction.purchase_receipt_id > PurchaseReceipt.id
+Ref: InventoryTransaction.created_by_id > CustomUser.id
+Ref: CafeSupplier.cafe_id > Cafe.id
+Ref: PurchaseReceipt.cafe_id > Cafe.id
+Ref: PurchaseReceipt.supplier_id > CafeSupplier.id
+Ref: PurchaseReceipt.created_by_id > CustomUser.id
+Ref: PurchaseReceipt.voided_by_id > CustomUser.id
+Ref: PurchaseReceiptItem.receipt_id > PurchaseReceipt.id
+Ref: PurchaseReceiptItem.ingredient_id > Ingredient.id
+Ref: ExpenseCategory.cafe_id > Cafe.id
+Ref: Expense.cafe_id > Cafe.id
+Ref: Expense.category_id > ExpenseCategory.id
+Ref: Expense.created_by_id > CustomUser.id
+Ref: Expense.voided_by_id > CustomUser.id
+Ref: CafeShift.cafe_id > Cafe.id
+Ref: CafeShift.cashier_id > CustomUser.id
+Ref: CafeShift.closed_by_id > CustomUser.id
+Ref: CafeShift.finalized_by_id > CustomUser.id
+Ref: CafeInvoice.shift_id > CafeShift.id
+
+// FKهای تازهٔ جدول‌های موجود
+Ref: RoasteryProductVariant.catalog_item_id > CatalogItem.id
+Ref: RoasteryPurchaseOrder.purchase_receipt_id - PurchaseReceipt.id
+Ref: RoasteryPurchaseOrder.received_by_id > CustomUser.id
+Ref: Ingredient.catalog_item_id > CatalogItem.id
+
+// منوی دیجیتال، کارکنان و تنظیمات کافه
+Ref: DigitalMenuSettings.cafe_id - Cafe.id
+Ref: DigitalMenuSettings.active_publication_id > DigitalMenuPublication.id
+Ref: DigitalMenuPublication.cafe_id > Cafe.id
+Ref: DigitalMenuPublication.published_by_id > CustomUser.id
+Ref: CafeEmployeeInvitation.cafe_id > Cafe.id
+Ref: CafeEmployeeInvitation.membership_id > CafeEmployee.id
+Ref: CafeEmployeeInvitation.created_by_id > CustomUser.id
+Ref: CafeEmployeeActivity.cafe_id > Cafe.id
+Ref: CafeEmployeeActivity.membership_id > CafeEmployee.id
+Ref: CafeEmployeeActivity.actor_id > CustomUser.id
+Ref: MenuPriceProposal.cafe_id > Cafe.id
+Ref: MenuPriceProposal.cafe_product_id > CafeProduct.id
+Ref: MenuPriceProposal.addon_id > Addon.id
+Ref: MenuPriceProposal.ingredient_id > Ingredient.id
+Ref: MenuPriceProposal.purchase_receipt_id > PurchaseReceipt.id
+Ref: MenuPriceProposal.reviewed_by_id > CustomUser.id
+Ref: CafePaymentMethod.cafe_id > Cafe.id
+Ref: CafeOperationalSettings.cafe_id - Cafe.id
+
+// تجارت و توزیع (commerce)
+Ref: Distributor.owner_user_id > CustomUser.id
+Ref: DistributorEmployee.distributor_id > Distributor.id
+Ref: DistributorEmployee.user_id > CustomUser.id
+Ref: DistributorProduct.distributor_id > Distributor.id
+Ref: DistributorProduct.catalog_item_id > CatalogItem.id
+Ref: DistributorPriceHistory.product_id > DistributorProduct.id
+Ref: DistributorPriceHistory.changed_by_id > CustomUser.id
+Ref: DistributorOrder.distributor_id > Distributor.id
+Ref: DistributorOrder.cafe_id > Cafe.id
+Ref: DistributorOrder.created_by_id > CustomUser.id
+Ref: DistributorOrder.purchase_receipt_id - PurchaseReceipt.id
+Ref: DistributorOrder.received_by_id > CustomUser.id
+Ref: DistributorOrderItem.order_id > DistributorOrder.id
+Ref: DistributorOrderItem.product_id > DistributorProduct.id
+Ref: DistributorOrderEvent.order_id > DistributorOrder.id
+Ref: DistributorOrderEvent.actor_id > CustomUser.id
+Ref: DistributorInventoryMovement.product_id > DistributorProduct.id
+Ref: DistributorInventoryMovement.created_by_id > CustomUser.id
+
+// حسابداری و مالی (finance)
+Ref: FiscalPeriod.cafe_id > Cafe.id
+Ref: FiscalPeriod.closed_by_id > CustomUser.id
+Ref: FiscalPeriod.created_by_id > CustomUser.id
+Ref: LedgerAccount.cafe_id > Cafe.id
+Ref: JournalEntry.cafe_id > Cafe.id
+Ref: JournalEntry.reversal_of_id - JournalEntry.id
+Ref: JournalEntry.created_by_id > CustomUser.id
+Ref: JournalLine.entry_id > JournalEntry.id
+Ref: JournalLine.account_id > LedgerAccount.id
+Ref: FinanceSettlement.cafe_id > Cafe.id
+Ref: FinanceSettlement.journal_entry_id - JournalEntry.id
+Ref: FinanceSettlement.created_by_id > CustomUser.id
+
+Ref: Product.supplier_id > MarketplaceSupplier.id
+Ref: Product.category_id > Category.id
+
+// حذف‌ها: RoasteryCartItem با حذف سبد (CASCADE)، RoasteryPurchaseOrderItem با حذف سفارش (CASCADE)،
+// RoasteryProductReview با حذف محصول (CASCADE)، CafeProductAddon با حذف محصول/افزودنی (CASCADE)،
+// CafeCartItem با حذف سبد (CASCADE)، CafeCartItemAddon با حذف خط سبد (CASCADE)،
+// CafeOrderItem با حذف سفارش (CASCADE)، CafeOrderItemAddon با حذف خط سفارش (CASCADE)،
+// CafeProductCompanionGroup با حذف محصول/گروه (CASCADE)، CafeEmployeeInvitation با حذف عضویت (CASCADE)،
+// DigitalMenuSettings، DigitalMenuPublication، CafePaymentMethod و CafeOperationalSettings با حذف کافه (CASCADE)،
+// DistributorEmployee با حذف توزیع‌کننده (CASCADE)، DistributorOrderItem با حذف سفارش (CASCADE).
+// SET_NULL: DigitalMenuSettings.active_publication و DigitalMenuPublication.published_by.
+// بقیه FKها PROTECT هستند.

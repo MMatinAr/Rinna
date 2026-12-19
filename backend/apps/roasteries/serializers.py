@@ -1,0 +1,680 @@
+import re
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from rest_framework import serializers
+
+from .models import (
+    Roastery,
+    RoasteryCart,
+    RoasteryCartItem,
+    RoasteryEmployee,
+    RoasteryPartnershipRequest,
+    RoasteryProduct,
+    RoasteryProductReview,
+    RoasteryProductVariant,
+    RoasteryPurchaseOrder,
+    RoasteryPurchaseOrderItem,
+    RoasteryShippingMethod,
+    to_base_unit,
+)
+from apps.commerce.units import units_compatible
+
+from .services import orderable_variants
+
+PERSIAN_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
+ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩"
+IRAN_MOBILE_RE = re.compile(r"^(?:\+98|0098|98|0)?(9\d{9})$")
+POSTAL_CODE_RE = re.compile(r"\d{10}")
+
+
+def normalize_digits(value: str) -> str:
+    for index, digit in enumerate(PERSIAN_DIGITS):
+        value = value.replace(digit, str(index))
+    for index, digit in enumerate(ARABIC_DIGITS):
+        value = value.replace(digit, str(index))
+    return value
+
+
+def normalize_iran_mobile(value: str) -> str:
+    digits = re.sub(r"[\s()\-]", "", normalize_digits(value))
+    match = IRAN_MOBILE_RE.fullmatch(digits)
+    if not match:
+        raise serializers.ValidationError("شماره موبایل معتبر نیست.")
+    return f"0{match.group(1)}"
+
+
+class RoasterySerializer(serializers.ModelSerializer):
+    # Required for new shops, even though old rows carry an empty default.
+    mobile_phone = serializers.CharField(max_length=32)
+
+    class Meta:
+        model = Roastery
+        fields = [
+            "id",
+            "name",
+            "slug",
+            "city",
+            "province",
+            "address_text",
+            "landline_phone",
+            "mobile_phone",
+            "bio",
+            "avatar",
+            "status",
+            "created_at",
+            "updated_at",
+        ]
+        # Status is a platform decision and the slug is generated, not edited.
+        read_only_fields = ["id", "slug", "status", "created_at", "updated_at"]
+
+
+class RoasteryEmployeeSerializer(serializers.ModelSerializer):
+    username = serializers.CharField(source="user.username", read_only=True)
+
+    class Meta:
+        model = RoasteryEmployee
+        fields = ["id", "username", "role", "is_active", "created_at"]
+        read_only_fields = ["id", "username", "created_at"]
+
+
+class RoasteryEmployeeCreateSerializer(serializers.Serializer):
+    username = serializers.CharField(max_length=150)
+    role = serializers.ChoiceField(
+        choices=RoasteryEmployee.Role.choices, default=RoasteryEmployee.Role.EMPLOYEE
+    )
+
+    def validate_username(self, value):
+        user = get_user_model().objects.filter(username__iexact=value.strip()).first()
+        if user is None:
+            raise serializers.ValidationError("کاربری با این نام کاربری یافت نشد.")
+        if RoasteryEmployee.objects.filter(
+            roastery=self.context["roastery"], user=user
+        ).exists():
+            raise serializers.ValidationError("این کاربر پیش‌تر عضو این رستری است.")
+        self.user = user
+        return user.username
+
+    def create(self, validated_data):
+        return RoasteryEmployee.objects.create(
+            roastery=self.context["roastery"],
+            user=self.user,
+            role=validated_data["role"],
+        )
+
+    def to_representation(self, instance):
+        return RoasteryEmployeeSerializer(instance).data
+
+
+class RoasteryProductVariantSerializer(serializers.ModelSerializer):
+    catalog_item_name = serializers.CharField(
+        source="catalog_item.name", read_only=True, allow_null=True
+    )
+    catalog_item_unit = serializers.CharField(
+        source="catalog_item.base_unit", read_only=True, allow_null=True
+    )
+
+    class Meta:
+        model = RoasteryProductVariant
+        fields = [
+            "id",
+            "catalog_item",
+            "catalog_item_name",
+            "catalog_item_unit",
+            "quantity",
+            "unit",
+            "price",
+            "stock_quantity",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "catalog_item_name",
+            "catalog_item_unit",
+            "created_at",
+            "updated_at",
+        ]
+
+    def validate_catalog_item(self, value):
+        if value is not None and not value.is_active:
+            raise serializers.ValidationError("این آیتم کاتالوگ غیرفعال است.")
+        return value
+
+    def validate(self, attrs):
+        product = self.context["roastery_product"]
+        quantity = attrs.get("quantity", getattr(self.instance, "quantity", None))
+        unit = attrs.get("unit", getattr(self.instance, "unit", None))
+        quantity, unit = to_base_unit(quantity, unit)
+        siblings = RoasteryProductVariant.objects.filter(roastery_product=product)
+        if self.instance is not None:
+            siblings = siblings.exclude(pk=self.instance.pk)
+        if siblings.exclude(unit=unit).exists():
+            raise serializers.ValidationError(
+                "همهٔ بسته‌های یک محصول باید یک واحد داشته باشند."
+            )
+        if siblings.filter(quantity=quantity, unit=unit).exists():
+            raise serializers.ValidationError(
+                "این اندازه بسته قبلاً برای این محصول ثبت شده است."
+            )
+        attrs["quantity"] = quantity
+        attrs["unit"] = unit
+        catalog_item = attrs.get("catalog_item", getattr(self.instance, "catalog_item", None))
+        if catalog_item is not None and not units_compatible(
+            catalog_item.base_unit, unit
+        ):
+            raise serializers.ValidationError(
+                {
+                    "catalog_item": (
+                        "واحد کاتالوگ باید با واحد پایه بسته رستری هم‌بعد باشد "
+                        "(مثل گرم و کیلوگرم یا میلی‌لیتر و لیتر)."
+                    )
+                }
+            )
+        return attrs
+
+
+class RoasteryProductSerializer(serializers.ModelSerializer):
+    variants = RoasteryProductVariantSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = RoasteryProduct
+        fields = [
+            "id",
+            "name",
+            "product_code",
+            "coffee_type",
+            "roast_level",
+            "roasted_at",
+            "description",
+            "publication_status",
+            "origin_type",
+            "tasting_notes",
+            "brew_recommendation",
+            "origin",
+            "processing_method",
+            "image",
+            "variants",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "variants", "created_at", "updated_at"]
+
+    def validate_product_code(self, value):
+        # The unique pair (roastery, product_code) allows many NULL codes but
+        # only one empty string, so a blank code has to become NULL.
+        return (value or "").strip() or None
+
+    def validate_publication_status(self, value):
+        roastery = self.context["roastery"]
+        if (
+            value == RoasteryProduct.PublicationStatus.PUBLISHED
+            and roastery.status != Roastery.Status.ACTIVE
+        ):
+            raise serializers.ValidationError("تا تأیید رستری، انتشار محصول مجاز نیست.")
+        return value
+
+    def validate(self, attrs):
+        roastery = self.context["roastery"]
+        code = attrs.get("product_code", getattr(self.instance, "product_code", None))
+        if code:
+            duplicate = RoasteryProduct.objects.filter(
+                roastery=roastery, product_code=code
+            )
+            if self.instance is not None:
+                duplicate = duplicate.exclude(pk=self.instance.pk)
+            if duplicate.exists():
+                raise serializers.ValidationError(
+                    {"product_code": "این کد محصول قبلاً در این رستری ثبت شده است."}
+                )
+        return attrs
+
+
+class RoasteryShippingMethodSerializer(serializers.ModelSerializer):
+    method_type = serializers.ChoiceField(
+        choices=RoasteryShippingMethod.MethodType.choices
+    )
+
+    class Meta:
+        model = RoasteryShippingMethod
+        fields = [
+            "id",
+            "name",
+            "method_type",
+            "description",
+            "shipping_cost",
+            "estimated_delivery",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+
+class PublicRoasterySummarySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Roastery
+        fields = ["id", "name", "slug", "city"]
+
+
+class RatingSummaryField(serializers.SerializerMethodField):
+    """Reads the rating annotations the public querysets add."""
+
+    def to_representation(self, value):
+        return {"average": value.rating_average, "count": value.rating_count}
+
+
+class PublicRoasterySerializer(serializers.ModelSerializer):
+    product_count = serializers.IntegerField(read_only=True)
+    rating = RatingSummaryField()
+
+    class Meta:
+        model = Roastery
+        fields = [
+            "id",
+            "name",
+            "slug",
+            "city",
+            "bio",
+            "avatar",
+            "product_count",
+            "rating",
+        ]
+
+
+class PublicRoasteryDetailSerializer(PublicRoasterySerializer):
+    class Meta(PublicRoasterySerializer.Meta):
+        fields = PublicRoasterySerializer.Meta.fields + [
+            "landline_phone",
+            "mobile_phone",
+        ]
+
+
+class PublicRoasteryProductVariantSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = RoasteryProductVariant
+        fields = ["id", "quantity", "unit", "price", "stock_quantity"]
+
+
+class PublicRoasteryProductSerializer(serializers.ModelSerializer):
+    roastery = PublicRoasterySummarySerializer(read_only=True)
+    variants = PublicRoasteryProductVariantSerializer(
+        many=True, read_only=True, source="active_variants"
+    )
+    rating = RatingSummaryField()
+
+    class Meta:
+        model = RoasteryProduct
+        fields = [
+            "id",
+            "name",
+            "coffee_type",
+            "roast_level",
+            "roasted_at",
+            "description",
+            "origin_type",
+            "tasting_notes",
+            "brew_recommendation",
+            "origin",
+            "processing_method",
+            "image",
+            "roastery",
+            "variants",
+            "rating",
+        ]
+
+
+class PublicRoasteryShippingMethodSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = RoasteryShippingMethod
+        fields = [
+            "id",
+            "name",
+            "method_type",
+            "description",
+            "shipping_cost",
+            "estimated_delivery",
+        ]
+
+
+class RoasteryPartnershipRequestCreateSerializer(serializers.ModelSerializer):
+    phone = serializers.CharField(max_length=20)
+
+    class Meta:
+        model = RoasteryPartnershipRequest
+        fields = ["roastery_name", "manager_full_name", "phone", "city"]
+
+    def validate_roastery_name(self, value):
+        value = value.strip()
+        if len(value) < 2:
+            raise serializers.ValidationError("نام رستری را کامل وارد کنید.")
+        return value
+
+    def validate_manager_full_name(self, value):
+        value = value.strip()
+        if len(value) < 3:
+            raise serializers.ValidationError("نام و نام خانوادگی مدیر را کامل وارد کنید.")
+        return value
+
+    def validate_city(self, value):
+        value = value.strip()
+        if len(value) < 2:
+            raise serializers.ValidationError("شهر محل فعالیت را وارد کنید.")
+        return value
+
+    def validate_phone(self, value):
+        return normalize_iran_mobile(value)
+
+
+class RoasteryPartnershipRequestSerializer(serializers.ModelSerializer):
+    reviewed_by = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RoasteryPartnershipRequest
+        fields = [
+            "id",
+            "roastery_name",
+            "manager_full_name",
+            "phone",
+            "city",
+            "status",
+            "roastery",
+            "reviewed_by",
+            "reviewed_at",
+            "decision_reason",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_reviewed_by(self, obj):
+        return obj.reviewed_by.username if obj.reviewed_by else None
+
+
+class RoasteryPartnershipRequestApproveSerializer(serializers.Serializer):
+    username = serializers.CharField(max_length=150)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class RoasteryPartnershipRequestRejectSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class CartItemVariantSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source="roastery_product.name", read_only=True)
+    package_size = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RoasteryProductVariant
+        fields = ["id", "product_name", "package_size", "price", "stock_quantity"]
+
+    def get_package_size(self, obj):
+        return f"{obj.quantity} {obj.get_unit_display()}"
+
+
+class RoasteryCartItemSerializer(serializers.ModelSerializer):
+    variant = CartItemVariantSerializer(
+        source="roastery_product_variant", read_only=True
+    )
+    line_total = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RoasteryCartItem
+        fields = ["id", "variant", "quantity", "unit_price", "line_total"]
+        read_only_fields = fields
+
+    def get_line_total(self, obj):
+        return f"{obj.unit_price * obj.quantity:.2f}"
+
+
+class RoasteryCartSerializer(serializers.ModelSerializer):
+    roastery = PublicRoasterySummarySerializer(read_only=True)
+    items = RoasteryCartItemSerializer(many=True, read_only=True)
+    subtotal = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RoasteryCart
+        fields = [
+            "id",
+            "roastery",
+            "cafe",
+            "status",
+            "items",
+            "subtotal",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_subtotal(self, obj):
+        total = sum(
+            (item.unit_price * item.quantity for item in obj.items.all()),
+            Decimal("0.00"),
+        )
+        return f"{total:.2f}"
+
+
+class CartItemCreateSerializer(serializers.Serializer):
+    roastery_product_variant = serializers.IntegerField()
+    quantity = serializers.IntegerField(min_value=1)
+
+    def validate_roastery_product_variant(self, value):
+        variant = orderable_variants().filter(pk=value).first()
+        if variant is None:
+            raise serializers.ValidationError("این بسته برای خرید در دسترس نیست.")
+        return variant
+
+
+class CartItemUpdateSerializer(serializers.Serializer):
+    quantity = serializers.IntegerField(min_value=1)
+
+
+class RoasteryPurchaseOrderItemSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = RoasteryPurchaseOrderItem
+        fields = [
+            "id",
+            "roastery_product_variant",
+            "product_name",
+            "package_size",
+            "unit_price",
+            "quantity",
+            "total_price",
+        ]
+        read_only_fields = fields
+
+
+class RoasteryPurchaseOrderSerializer(serializers.ModelSerializer):
+    roastery = PublicRoasterySummarySerializer(read_only=True)
+    items = RoasteryPurchaseOrderItemSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = RoasteryPurchaseOrder
+        fields = [
+            "id",
+            "order_number",
+            "roastery",
+            "customer",
+            "cafe",
+            "order_status",
+            "payment_status",
+            "payment_method",
+            "shipping_method",
+            "shipping_method_name",
+            "shipping_method_type",
+            "shipping_cost",
+            "recipient_name",
+            "recipient_phone",
+            "province",
+            "city",
+            "postal_code",
+            "delivery_address",
+            "notes",
+            "subtotal",
+            "total_price",
+            "purchase_receipt",
+            "received_at",
+            "items",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class RoasteryOrderCreateSerializer(serializers.Serializer):
+    cart = serializers.IntegerField()
+    shipping_method = serializers.IntegerField()
+    recipient_name = serializers.CharField(max_length=180)
+    recipient_phone = serializers.CharField(max_length=32)
+    province = serializers.CharField(max_length=120)
+    city = serializers.CharField(max_length=120)
+    postal_code = serializers.CharField(
+        max_length=20, required=False, allow_blank=True, default=""
+    )
+    delivery_address = serializers.CharField()
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+    payment_method = serializers.CharField(
+        max_length=40, required=False, allow_blank=True, default=""
+    )
+
+    def validate_cart(self, value):
+        cart = RoasteryCart.objects.filter(
+            pk=value,
+            customer__user=self.context["request"].user,
+            status=RoasteryCart.Status.ACTIVE,
+        ).first()
+        if cart is None:
+            raise serializers.ValidationError("سبد خرید فعالی با این شناسه یافت نشد.")
+        return cart
+
+    def validate_shipping_method(self, value):
+        method = RoasteryShippingMethod.objects.filter(pk=value).first()
+        if method is None:
+            raise serializers.ValidationError("روش ارسال انتخاب‌شده معتبر نیست.")
+        return method
+
+    def validate_recipient_phone(self, value):
+        return normalize_iran_mobile(value)
+
+    def validate_postal_code(self, value):
+        value = re.sub(r"[\s\-]", "", normalize_digits(value))
+        if value and not POSTAL_CODE_RE.fullmatch(value):
+            raise serializers.ValidationError("کد پستی باید ۱۰ رقم باشد.")
+        return value
+
+
+class CafeRoasteryOrderCreateSerializer(serializers.Serializer):
+    """Checkout for a cafe buying from a roastery; defaults come from the cafe profile."""
+
+    cart = serializers.IntegerField()
+    shipping_method = serializers.IntegerField()
+    recipient_name = serializers.CharField(
+        max_length=180, required=False, allow_blank=True, default=""
+    )
+    recipient_phone = serializers.CharField(
+        max_length=32, required=False, allow_blank=True, default=""
+    )
+    province = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    city = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    postal_code = serializers.CharField(
+        max_length=20, required=False, allow_blank=True, default=""
+    )
+    delivery_address = serializers.CharField(
+        required=False, allow_blank=True, default=""
+    )
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+    payment_method = serializers.CharField(
+        max_length=40, required=False, allow_blank=True, default=""
+    )
+
+    def validate_cart(self, value):
+        cart = RoasteryCart.objects.filter(
+            pk=value,
+            cafe=self.context["cafe"],
+            status=RoasteryCart.Status.ACTIVE,
+        ).first()
+        if cart is None:
+            raise serializers.ValidationError("سبد خرید فعالی با این شناسه یافت نشد.")
+        return cart
+
+    def validate_shipping_method(self, value):
+        method = RoasteryShippingMethod.objects.filter(pk=value).first()
+        if method is None:
+            raise serializers.ValidationError("روش ارسال انتخاب‌شده معتبر نیست.")
+        return method
+
+    def validate_postal_code(self, value):
+        value = re.sub(r"[\s\-]", "", normalize_digits(value))
+        if value and not POSTAL_CODE_RE.fullmatch(value):
+            raise serializers.ValidationError("کد پستی باید ۱۰ رقم باشد.")
+        return value
+
+    def validate(self, attrs):
+        cafe = self.context["cafe"]
+        recipient_name = (attrs.get("recipient_name") or "").strip() or cafe.name.strip()
+        recipient_phone = (
+            attrs.get("recipient_phone") or ""
+        ).strip() or cafe.mobile_phone.strip()
+        province = (attrs.get("province") or "").strip() or cafe.province.strip()
+        city = (attrs.get("city") or "").strip() or cafe.city.strip()
+        delivery_address = (
+            attrs.get("delivery_address") or ""
+        ).strip() or cafe.address_text.strip()
+
+        errors = {}
+        if not recipient_name:
+            errors["recipient_name"] = "نام گیرنده را وارد کنید."
+        if not recipient_phone:
+            errors["recipient_phone"] = "شماره تماس گیرنده را وارد کنید."
+        else:
+            try:
+                recipient_phone = normalize_iran_mobile(recipient_phone)
+            except serializers.ValidationError as exc:
+                errors["recipient_phone"] = exc.detail[0]
+        if not province:
+            errors["province"] = "استان تحویل را وارد کنید یا در پروفایل کافه ثبت کنید."
+        if not city:
+            errors["city"] = "شهر تحویل را وارد کنید یا در پروفایل کافه ثبت کنید."
+        if not delivery_address:
+            errors["delivery_address"] = (
+                "نشانی تحویل را وارد کنید یا در پروفایل کافه ثبت کنید."
+            )
+        if errors:
+            raise serializers.ValidationError(errors)
+
+        attrs["recipient_name"] = recipient_name
+        attrs["recipient_phone"] = recipient_phone
+        attrs["province"] = province
+        attrs["city"] = city
+        attrs["delivery_address"] = delivery_address
+        return attrs
+
+
+class RoasteryOrderStatusSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=RoasteryPurchaseOrder.Status.choices)
+
+
+class RoasteryProductReviewSerializer(serializers.ModelSerializer):
+    author = serializers.CharField(source="user.username", read_only=True)
+
+    class Meta:
+        model = RoasteryProductReview
+        fields = ["id", "author", "rating", "comment", "created_at", "updated_at"]
+        read_only_fields = fields
+
+
+class RoasteryProductReviewWriteSerializer(serializers.Serializer):
+    rating = serializers.IntegerField(
+        min_value=1,
+        max_value=5,
+        error_messages={
+            "min_value": "امتیاز باید عددی بین ۱ تا ۵ باشد.",
+            "max_value": "امتیاز باید عددی بین ۱ تا ۵ باشد.",
+            "invalid": "امتیاز باید عدد صحیح باشد.",
+        },
+    )
+    comment = serializers.CharField(required=False, allow_blank=True, default="")
