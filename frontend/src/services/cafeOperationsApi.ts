@@ -1,4 +1,4 @@
-import type { CafeAddon, CafeMenuItem } from "../data/cafeCatalog";
+import type { CafeAddon, CafeIngredient, CafeMenuItem } from "../data/cafeCatalog";
 import { cafeApiFetch, cafeApiGetAll, cafeApiJson, cafeApiMutation, cafeMediaUrl, readApiError } from "./cafeApiClient";
 
 export type BackendTable = {
@@ -160,37 +160,112 @@ type BackendProductRow = {
 };
 type BackendAddonRow = { id: number; name: string; description?: string; price: string | number; status: string };
 
+export type BackendRecipeRow = {
+  id: number; cafe_product?: number; addon?: number; ingredient: number;
+  ingredient_name: string; ingredient_unit: string; quantity: string | number;
+};
+
+export const fetchProductRecipe = (slug: string, productId: number) =>
+  cafeApiGetAll<BackendRecipeRow>(cafePath(slug, `/menu/products/${productId}/recipe/`));
+
+export const fetchAddonRecipe = (slug: string, addonId: number) =>
+  cafeApiGetAll<BackendRecipeRow>(cafePath(slug, `/menu/addons/${addonId}/recipe/`));
+
+const BACKEND_UNIT_BASE_FACTOR: Record<string, number> = {
+  gram: 1, kilogram: 1000, milliliter: 1, liter: 1000, piece: 1
+};
+
+/** How many grams, milliliters or pieces one recipe unit equals. */
+function recipeUnitBaseFactor(unit: string): number {
+  const value = unit.trim().toLocaleLowerCase("fa-IR");
+  if (value === "کیلوگرم" || value === "کیلو" || value === "kg") return 1000;
+  if (value === "لیتر" || value === "l" || value === "liter") return 1000;
+  return 1;
+}
+
+/** Backend ingredient unit that matches a recipe unit when the material is created from the recipe editor. */
+function backendUnitForRecipeUnit(unit: string): string {
+  const value = unit.trim().toLocaleLowerCase("fa-IR");
+  if (value === "ml" || value === "میلی‌لیتر" || value === "میلی لیتر") return "milliliter";
+  if (value === "l" || value === "لیتر") return "liter";
+  if (value === "گرم" || value === "g") return "gram";
+  if (value === "کیلوگرم" || value === "کیلو" || value === "kg") return "kilogram";
+  return "piece";
+}
+
+/** Recipe unit shown in the menu editor for a backend ingredient unit. */
+function displayRecipeUnit(backendUnit: string): string {
+  if (backendUnit === "kilogram" || backendUnit === "gram") return "g";
+  if (backendUnit === "liter" || backendUnit === "milliliter") return "ml";
+  if (backendUnit === "piece") return "عدد";
+  return "g";
+}
+
+/** Converts a quantity from a recipe unit (g/ml/عدد/کیلوگرم/لیتر) into the ingredient's backend unit. */
+export function toBackendRecipeQuantity(amount: number, recipeUnit: string, backendUnit: string): number {
+  const base = amount * recipeUnitBaseFactor(recipeUnit);
+  const ingredientFactor = BACKEND_UNIT_BASE_FACTOR[backendUnit] || 1;
+  return Number((base / ingredientFactor).toFixed(3));
+}
+
+function mapBackendRecipeRow(row: BackendRecipeRow, ingredient?: BackendIngredient): CafeIngredient {
+  const backendUnit = row.ingredient_unit || ingredient?.unit || "gram";
+  const unit = displayRecipeUnit(backendUnit);
+  const ingredientFactor = BACKEND_UNIT_BASE_FACTOR[backendUnit] || 1;
+  const recipeFactor = recipeUnitBaseFactor(unit);
+  const perRecipeUnit = ingredientFactor / recipeFactor;
+  const averageCost = Number(ingredient?.average_cost || 0);
+  return {
+    name: row.ingredient_name,
+    amount: Number(((Number(row.quantity) * ingredientFactor) / recipeFactor).toFixed(3)),
+    unit,
+    unitCost: averageCost / perRecipeUnit,
+    backendId: row.ingredient,
+    inventoryItemId: String(row.ingredient),
+    inventoryUnit: fromBackendUnit(backendUnit)
+  };
+}
+
 export type BackendMenuSnapshot = { items: CafeMenuItem[]; addons: CafeAddon[] };
 
-/** Reads the cafe's real menu (products with linked add-ons) so POS and menu screens use server ids. */
+/** Reads the cafe's real menu (products, linked add-ons and recipes) so POS and menu screens use server ids. */
 export async function fetchBackendMenu(slug: string): Promise<BackendMenuSnapshot> {
-  const [products, addonRows] = await Promise.all([
+  const [products, addonRows, ingredientRows] = await Promise.all([
     cafeApiGetAll<BackendProductRow>(cafePath(slug, "/menu/products/")),
-    cafeApiGetAll<BackendAddonRow>(cafePath(slug, "/menu/addons/"))
+    cafeApiGetAll<BackendAddonRow>(cafePath(slug, "/menu/addons/")),
+    fetchCafeIngredients(slug)
   ]);
-  const addons: CafeAddon[] = addonRows.map(row => ({
+  const ingredientById = new Map(ingredientRows.map(row => [row.id, row]));
+  const [productRecipes, addonRecipes] = await Promise.all([
+    Promise.all(products.map(row => fetchProductRecipe(slug, row.id).catch(() => [] as BackendRecipeRow[]))),
+    Promise.all(addonRows.map(row => fetchAddonRecipe(slug, row.id).catch(() => [] as BackendRecipeRow[])))
+  ]);
+  const addons: CafeAddon[] = addonRows.map((row, index) => ({
     id: `backend-addon-${row.id}`,
     backendId: row.id,
     name: row.name,
     price: Number(row.price),
-    ingredients: [],
+    ingredients: (addonRecipes[index] || []).map(line => mapBackendRecipeRow(line, ingredientById.get(line.ingredient))),
     active: row.status === "active"
   }));
   const addonByBackendId = new Map(addons.map(addon => [addon.backendId as number, addon]));
-  const items: CafeMenuItem[] = products.map(row => ({
-    id: `backend-product-${row.id}`,
-    backendId: row.id,
-    name: row.name,
-    category: row.category_name || "",
-    price: Number(row.price),
-    cost: 0,
-    description: row.description || "",
-    active: row.status === "published",
-    imageUrl: cafeMediaUrl(row.image) || undefined,
-    ingredients: [],
-    addons: (row.addons || []).map(link => addonByBackendId.get(link.addon)).filter((addon): addon is CafeAddon => Boolean(addon)),
-    source: "custom"
-  }));
+  const items: CafeMenuItem[] = products.map((row, index) => {
+    const ingredients = (productRecipes[index] || []).map(line => mapBackendRecipeRow(line, ingredientById.get(line.ingredient)));
+    return {
+      id: `backend-product-${row.id}`,
+      backendId: row.id,
+      name: row.name,
+      category: row.category_name || "",
+      price: Number(row.price),
+      cost: ingredients.reduce((sum, entry) => sum + entry.amount * entry.unitCost, 0),
+      description: row.description || "",
+      active: row.status === "published",
+      imageUrl: cafeMediaUrl(row.image) || undefined,
+      ingredients,
+      addons: (row.addons || []).map(link => addonByBackendId.get(link.addon)).filter((addon): addon is CafeAddon => Boolean(addon)),
+      source: "custom"
+    };
+  });
   return { items, addons };
 }
 
@@ -398,6 +473,69 @@ export const createPurchaseReceipt = (slug: string, input: { supplier_id?: numbe
 
 export const voidPurchaseReceipt = (slug: string, id: number, reason = "") =>
   cafeApiMutation<BackendPurchaseReceipt>(cafePath(slug, `/purchase-receipts/${id}/void/`), "POST", { reason }, "ابطال رسید خرید در سرور ناموفق بود.");
+
+// ---- Menu recipes ----
+
+export type BackendRecipeTarget = { type: "product" | "addon"; id: number };
+
+async function replaceBackendRecipe(slug: string, target: BackendRecipeTarget, quantities: Map<number, number>, label: string): Promise<void> {
+  const base = target.type === "product" ? `/menu/products/${target.id}/recipe/` : `/menu/addons/${target.id}/recipe/`;
+  const current = await cafeApiGetAll<BackendRecipeRow>(cafePath(slug, base));
+  const existingByIngredient = new Map(current.map(row => [row.ingredient, row]));
+  for (const row of current) {
+    if (quantities.has(row.ingredient)) continue;
+    await cafeApiMutation<unknown>(cafePath(slug, `${base}${row.id}/`), "DELETE", undefined, `حذف ماده از رسپی «${label}» ناموفق بود.`);
+  }
+  for (const [ingredientId, quantity] of quantities) {
+    const rounded = roundQty(quantity);
+    if (rounded <= 0) throw new Error(`مقدار مصرف یک ماده در رسپی «${label}» بسیار کم است و در سرور ذخیره نمی‌شود.`);
+    const existing = existingByIngredient.get(ingredientId);
+    if (existing) {
+      if (roundQty(Number(existing.quantity)) === rounded) continue;
+      await cafeApiMutation<BackendRecipeRow>(cafePath(slug, `${base}${existing.id}/`), "PATCH", { quantity: String(rounded) }, `ویرایش رسپی «${label}» در سرور ناموفق بود.`);
+    } else {
+      await cafeApiMutation<BackendRecipeRow>(cafePath(slug, base), "POST", { ingredient: ingredientId, quantity: String(rounded) }, `ثبت رسپی «${label}» در سرور ناموفق بود.`);
+    }
+  }
+}
+
+/** Sends product and add-on recipes to the server, creating missing ingredients (and their opening purchase) when needed. */
+export async function syncCafeRecipes(
+  slug: string,
+  targets: { target: BackendRecipeTarget; label: string; ingredients: CafeIngredient[] }[]
+): Promise<{ createdIngredients: number; syncedRecipes: number }> {
+  if (!targets.length) return { createdIngredients: 0, syncedRecipes: 0 };
+  const ingredientRows = await fetchCafeIngredients(slug);
+  const byId = new Map(ingredientRows.map(row => [row.id, row]));
+  const byName = new Map(ingredientRows.map(row => [row.name.trim().toLocaleLowerCase("fa-IR"), row]));
+  let createdIngredients = 0;
+  for (const { target, label, ingredients } of targets) {
+    const quantities = new Map<number, number>();
+    for (const entry of ingredients) {
+      const name = entry.name.trim();
+      const amount = Number(entry.amount);
+      if (!name || !(amount > 0) || !Number.isFinite(amount)) continue;
+      let ingredient = (entry.backendId ? byId.get(entry.backendId) : undefined) || byName.get(name.toLocaleLowerCase("fa-IR"));
+      if (!ingredient) {
+        const backendUnit = entry.inventoryUnit ? toBackendUnit(entry.inventoryUnit) : backendUnitForRecipeUnit(entry.unit);
+        const created = await createCafeIngredient(slug, { name, unit: fromBackendUnit(backendUnit), min: 0 });
+        createdIngredients += 1;
+        ingredient = created;
+        byId.set(created.id, created);
+        byName.set(created.name.trim().toLocaleLowerCase("fa-IR"), created);
+        const purchaseQty = Number(entry.inventoryPurchaseQty || 0);
+        const purchaseTotal = Number(entry.inventoryPurchaseTotal || 0);
+        if (purchaseQty > 0 && Number.isFinite(purchaseQty) && purchaseTotal >= 0 && Number.isFinite(purchaseTotal)) {
+          await createPurchaseReceipt(slug, { notes: `موجودی اولیه ماده «${name}»`, lines: [{ ingredient: created.id, quantity: purchaseQty, line_total: purchaseTotal }] });
+        }
+      }
+      const backendQuantity = toBackendRecipeQuantity(amount, entry.unit, ingredient.unit);
+      quantities.set(ingredient.id, (quantities.get(ingredient.id) || 0) + backendQuantity);
+    }
+    await replaceBackendRecipe(slug, target, quantities, label);
+  }
+  return { createdIngredients, syncedRecipes: targets.length };
+}
 
 // ---- Supply orders (roastery + distributor) ----
 

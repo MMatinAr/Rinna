@@ -209,7 +209,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
         const match = remoteAddons.find(remote => (addon.backendId && remote.backendId === addon.backendId) || remote.name.trim() === addon.name.trim());
         if (!match) return addon;
         used.add(match.id);
-        return { ...addon, backendId: match.backendId };
+        return { ...addon, backendId: match.backendId, ...(match.ingredients.length ? { ingredients: match.ingredients } : {}) };
       });
       return [...merged, ...remoteAddons.filter(remote => !used.has(remote.id))];
     });
@@ -219,9 +219,13 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
         const remote = remoteItems.find(candidate => (item.backendId && candidate.backendId === item.backendId) || candidate.name.trim().toLowerCase() === item.name.trim().toLowerCase());
         if (!remote) return item;
         used.add(remote.id);
+        const ingredients = remote.ingredients.length ? remote.ingredients : item.ingredients;
+        const cost = ingredients.reduce((sum, entry) => sum + entry.amount * entry.unitCost, 0);
         return {
           ...item,
           backendId: remote.backendId,
+          ingredients,
+          cost: ingredients.length ? cost : item.cost,
           addons: item.addons.map(addon => {
             const remoteAddon = remote.addons.find(candidate => candidate.name.trim() === addon.name.trim());
             const catalogAddon = remoteAddons.find(candidate => candidate.name.trim() === addon.name.trim());
@@ -435,6 +439,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
           inventoryItems={inventorySnapshot}
           onRecipeSave={registerRecipeMaterials}
           toast={setToast}
+          onSynced={refreshBackend}
           onScanMenu={() => fileInput.current?.click()}
           materialsContent={<InventoryPage query={inventoryQuery} setQuery={setInventoryQuery} canEdit={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={scopedKey("inventory")} syncBackend={backendMode} cafeSlug={backendSlug} onStockChange={setInventorySnapshot}/>}
         />}

@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { cafeCategories, cafeStarterCatalog, type CafeAddon, type CafeIngredient, type CafeMenuItem } from "../data/cafeCatalog";
 import { cafeApiFetch, cafeApiGetAll, getBackendAuthSession } from "../services/cafeApiClient";
+import { syncCafeRecipes } from "../services/cafeOperationsApi";
 import "./CafeMenuManagement.css";
 
 type StockItem = { id?: string; name: string; unit: string; qty: number; min: number; unitPrice?: number };
@@ -178,11 +179,12 @@ function RecipeEditor({ title, name, setName, ingredients, setIngredients, inven
   </div>;
 }
 
-export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddons, inventoryItems, onRecipeSave, toast, materialsContent, onScanMenu }: {
+export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddons, inventoryItems, onRecipeSave, toast, materialsContent, onScanMenu, onSynced }: {
   cafeSlug: string; items: CafeMenuItem[]; setItems: Dispatch<SetStateAction<CafeMenuItem[]>>;
   addons: CafeAddon[]; setAddons: Dispatch<SetStateAction<CafeAddon[]>>;
   inventoryItems: StockItem[]; onRecipeSave: (ingredients: CafeIngredient[]) => CafeIngredient[];
   toast: (message: string) => void; materialsContent: ReactNode; onScanMenu: () => void;
+  onSynced?: () => void | Promise<void>;
 }) {
   const [tab, setTab] = useState<Tab>("products");
   const [search, setSearch] = useState("");
@@ -302,7 +304,21 @@ export function CafeMenuManagement({ cafeSlug, items, setItems, addons, setAddon
       }
 
       setItems(current=>current.map(item=>backendIds.has(item.id)?{...item,backendId:backendIds.get(item.id),imageRemoved:false,addons:item.addons.map(addon=>addonBackendIds.has(addon.id)?{...addon,backendId:addonBackendIds.get(addon.id)}:addon)}:item));
-      toast(`${number(backendIds.size)} محصول و ${number(addonBackendIds.size)} افزودنی، همراه با قیمت، وضعیت انتشار، تصاویر و اتصال‌های محصول همگام شدند.`);
+
+      const recipeTargets: { target: { type: "product" | "addon"; id: number }; label: string; ingredients: CafeIngredient[] }[] = [];
+      for (const addon of addonCatalog) {
+        const addonId = addonBackendIds.get(addon.id) ?? addon.backendId;
+        if (addonId) recipeTargets.push({ target: { type: "addon", id: addonId }, label: addon.name, ingredients: addon.ingredients });
+      }
+      for (const item of products) {
+        const productId = backendIds.get(item.id);
+        if (productId) recipeTargets.push({ target: { type: "product", id: productId }, label: item.name, ingredients: item.ingredients });
+      }
+      const recipeResult = await syncCafeRecipes(cafeSlug, recipeTargets);
+      const recipeNote = recipeResult.createdIngredients > 0 ? ` و ${number(recipeResult.createdIngredients)} ماده تازه در انبار ساخته شد` : "";
+
+      toast(`${number(backendIds.size)} محصول و ${number(addonBackendIds.size)} افزودنی، همراه با ${number(recipeResult.syncedRecipes)} رسپی همگام شدند${recipeNote}.`);
+      void onSynced?.();
     } catch (error) {
       toast(error instanceof Error?error.message:"همگام‌سازی منوی آنلاین انجام نشد.");
     } finally {

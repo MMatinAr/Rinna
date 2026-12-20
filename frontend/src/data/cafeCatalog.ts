@@ -1,4 +1,4 @@
-export type CafeIngredient = { name: string; amount: number; unit: string; unitCost: number; inventoryItemId?: string; inventoryUnit?: string; inventoryPurchaseQty?: number; inventoryPurchaseTotal?: number; note?: string };
+export type CafeIngredient = { name: string; amount: number; unit: string; unitCost: number; inventoryItemId?: string; inventoryUnit?: string; inventoryPurchaseQty?: number; inventoryPurchaseTotal?: number; note?: string; backendId?: number };
 export type CafeAddon = { id: string; name: string; price: number; ingredients: CafeIngredient[]; active?: boolean; backendId?: number; profitMultiplier?: number; unit?: string };
 export type CafeMenuItem = {
   id: string; name: string; category: string; price: number; cost: number; imageUrl?: string; backendId?: number; imageRemoved?: boolean;
