@@ -3,13 +3,17 @@ import type { FormEvent } from "react";
 import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowUpRight, BarChart3, Bell, Boxes, Building2,
   CalendarDays, CheckCircle2, ChevronLeft, CircleDollarSign, ClipboardList, Clock3, Database,
-  Download, FileText, Filter, Globe2, Headphones, LayoutDashboard, LockKeyhole, LogOut, MapPin,
+  Download, FileText, Globe2, Headphones, LayoutDashboard, LockKeyhole, LogOut, MapPin,
   Megaphone, Package, Search, Settings, ShieldCheck, ShoppingCart, Store, Truck, Users, Wallet,
   X, Zap
 } from "lucide-react";
 import { backendLogin, backendLogout, cafeApiFetch, cafeApiGetAll, clearBackendAuthSession, getBackendAuthSession } from "../services/cafeApiClient";
-import { readDemoNetwork, writeDemoNetwork, type DemoNetwork } from "../data/demoNetwork";
-import { createInvitationPreview, readInvitationPreviews, revokeInvitationPreview } from "../data/invitations";
+import {
+  adminCreateBusiness, adminFetchBusinesses, adminFetchDistributors, adminFetchOrders,
+  adminFetchProducts, adminFetchReviews, adminOrderAction, adminUpdateBusiness,
+  adminUpdateDistributor, adminUpdateProduct,
+  type ApiBusiness, type ApiBusinessInput, type ApiDistributor, type ApiOrder, type ApiProduct, type ApiReview
+} from "../services/wholesaleApi";
 import { confirmAction, notifyError, notifyMessage, notifySuccess } from "../utils/alerts";
 import CafeAdminRequests from "./CafeAdminRequests";
 import RoasteryAdminRequests from "./RoasteryAdminRequests";
@@ -25,7 +29,7 @@ const modules: ModuleItem[] = [
   {id:"sellers",label:"فروشندگان",group:"تجارت و تأمین",icon:Store,description:"مدیریت فروشندگان شرکتی و محلی"},
   {id:"cafe-requests",label:"درخواست همکاری کافه",group:"تجارت و تأمین",icon:Bell,description:"بررسی درخواست‌های کافه‌دارها و ساخت دستی حساب صاحب کافه"},
   {id:"roastery-requests",label:"درخواست همکاری رستری",group:"تجارت و تأمین",icon:Store,description:"بررسی درخواست‌های همکاری رستری‌ها"},
-  {id:"business-onboarding",label:"ثبت کسب‌وکار و دعوت",group:"تجارت و تأمین",icon:Building2,description:"ثبت دستی مشخصات کسب‌وکار و آماده‌سازی دعوت مدیر آن"},
+  {id:"business-onboarding",label:"ثبت کسب‌وکار و دعوت",group:"تجارت و تأمین",icon:Building2,description:"ثبت دستی مشخصات کسب‌وکار و اتصال آن به حساب مدیر"},
   {id:"seller-verify",label:"احراز هویت فروشندگان",group:"تجارت و تأمین",icon:ShieldCheck,description:"بررسی مدارک و تأیید حساب فروشنده"},
   {id:"seller-rating",label:"اعتبار و امتیاز فروشنده",group:"تجارت و تأمین",icon:Activity,description:"کیفیت، امتیازها، شکایت‌ها و عملکرد فروشندگان"},
   {id:"products",label:"کاتالوگ محصولات",group:"تجارت و تأمین",icon:Package,description:"مدیریت محصولات، دسته‌بندی و وضعیت انتشار"},
@@ -82,28 +86,34 @@ const modules: ModuleItem[] = [
 ];
 
 const fa = (n:number) => new Intl.NumberFormat("fa-IR").format(n);
-const toman = (n:number) => fa(n)+" تومان";
-const readJson = (key:string, fallback:any) => { try { const value=JSON.parse(localStorage.getItem(key)||"null"); return value ?? fallback; } catch { return fallback; } };
-const storeKeys = ["rinna-wholesale-v1","rinna-selected-city","rinna-distributor-v1","rinna-distributor-v1:SUP-1","rinna-distributor-v1:SUP-2","rinna-distributor-v1:SUP-3"];
+const toman = (n:number) => fa(Math.round(n))+" تومان";
+const splitList = (value:string) => value.split(/[،,\n]/).map(v=>v.trim()).filter(Boolean);
+const businessStatusLabel:Record<string,string> = { pending:"در انتظار بررسی", approved:"تأییدشده", rejected:"ردشده", suspended:"تعلیق‌شده" };
+const distributorStatusLabel:Record<string,string> = { active:"فعال", pending:"در انتظار تأیید", suspended:"تعلیق‌شده", rejected:"ردشده" };
+const emptyBusinessDraft = {name:"",type:"corporate" as "corporate"|"local",ownerUsername:"",ownerName:"",phone:"",email:"",registrationNumber:"",nationalId:"",city:"تهران",serviceCities:"تهران",areas:"",address:"",website:"",description:"",deliveryMode:"network" as "network"|"self"|"courier"};
+
+type RowAction = { id:string|number; name:string; type:string; city:string; status:string; price?:string; actionLabel?:string; action?:()=>void };
 
 export default function AdminDashboard(){
-  const [network,setNetwork]=useState<DemoNetwork>(()=>readDemoNetwork());
   const [section,setSection]=useState("overview");
   const [query,setQuery]=useState("");
   const [notice,setNotice]=useState("");
-  const [revision,setRevision]=useState(0);
-  const [maintenance,setMaintenance]=useState(()=>localStorage.getItem("rinna-admin-maintenance")==="true");
   const [showAll,setShowAll]=useState(false);
   const [showBusinessForm,setShowBusinessForm]=useState(false);
-  const [businessDraft,setBusinessDraft]=useState({name:"",type:"corporate" as "corporate"|"local",ownerName:"",phone:"",email:"",registrationNumber:"",nationalId:"",city:"تهران",serviceCities:"تهران",areas:"",address:"",website:"",description:"",deliveryMode:"network" as "network"|"self"|"courier"});
-  const [businessInviteLink,setBusinessInviteLink]=useState("");
-  const [invitationRevision,setInvitationRevision]=useState(0);
+  const [businessDraft,setBusinessDraft]=useState(emptyBusinessDraft);
+  const [businesses,setBusinesses]=useState<ApiBusiness[]>([]);
+  const [products,setProducts]=useState<ApiProduct[]>([]);
+  const [orders,setOrders]=useState<ApiOrder[]>([]);
+  const [reviews,setReviews]=useState<ApiReview[]>([]);
+  const [distributors,setDistributors]=useState<ApiDistributor[]>([]);
   const [adminState,setAdminState]=useState<"checking"|"login"|"ready">("checking");
   const [loginForm,setLoginForm]=useState({username:"",password:""});
   const [loginError,setLoginError]=useState("");
   const [loginBusy,setLoginBusy]=useState(false);
   const [pendingCafeRequests,setPendingCafeRequests]=useState(0);
   const [pendingRoasteryRequests,setPendingRoasteryRequests]=useState(0);
+  const [dataBusy,setDataBusy]=useState(false);
+
   const refreshPendingCounts=useCallback(async()=>{
     try{
       const [cafeRows,roasteryRows]=await Promise.all([
@@ -113,6 +123,16 @@ export default function AdminDashboard(){
       setPendingCafeRequests(cafeRows.filter(x=>x.status==="pending").length);
       setPendingRoasteryRequests(roasteryRows.filter(x=>x.status==="pending").length);
     }catch{/* the counts refresh again once the admin session is valid */}
+  },[]);
+  const refreshData=useCallback(async()=>{
+    setDataBusy(true);
+    try{
+      const [businessRows,productRows,orderRows,reviewRows,distributorRows]=await Promise.all([
+        adminFetchBusinesses(),adminFetchProducts(),adminFetchOrders(),adminFetchReviews(),adminFetchDistributors()
+      ]);
+      setBusinesses(businessRows);setProducts(productRows);setOrders(orderRows);setReviews(reviewRows);setDistributors(distributorRows);
+    }catch(error){void notifyError("دریافت اطلاعات مدیریت ناموفق بود",error instanceof Error?error.message:"");}
+    finally{setDataBusy(false);}
   },[]);
   useEffect(()=>{
     let active=true;
@@ -132,12 +152,12 @@ export default function AdminDashboard(){
   useEffect(()=>{
     if(adminState!=="ready")return;
     void refreshPendingCounts();
-    const sync=()=>{setNetwork(readDemoNetwork());setRevision(v=>v+1);void refreshPendingCounts();};
-    window.addEventListener("storage",sync);window.addEventListener("rinna-demo-network-updated",sync);
+    void refreshData();
+    const sync=()=>{void refreshPendingCounts();void refreshData();};
     window.addEventListener(ONBOARDING_EVENT,sync);window.addEventListener("rinna-business-request-updated",sync);
     window.addEventListener("rinna-admin-requests-updated",sync);
-    return()=>{window.removeEventListener("storage",sync);window.removeEventListener("rinna-demo-network-updated",sync);window.removeEventListener(ONBOARDING_EVENT,sync);window.removeEventListener("rinna-business-request-updated",sync);window.removeEventListener("rinna-admin-requests-updated",sync);};
-  },[adminState,refreshPendingCounts]);
+    return()=>{window.removeEventListener(ONBOARDING_EVENT,sync);window.removeEventListener("rinna-business-request-updated",sync);window.removeEventListener("rinna-admin-requests-updated",sync);};
+  },[adminState,refreshPendingCounts,refreshData]);
   const adminLogin=async(event:FormEvent)=>{
     event.preventDefault();
     if(!loginForm.username.trim()||!loginForm.password){setLoginError("نام کاربری و رمز عبور را وارد کن.");return;}
@@ -156,60 +176,110 @@ export default function AdminDashboard(){
     finally{setLoginBusy(false);}
   };
   const adminLogout=async()=>{await backendLogout();setAdminState("login");setSection("overview");};
-  const commerce=useMemo(()=>readJson("rinna-wholesale-v1",{cart:[],favorites:[],orders:[],reviews:[]}),[revision]);
-  const orders=Array.isArray(commerce.orders)?commerce.orders:[];
-  const reviews=Array.isArray(commerce.reviews)?commerce.reviews:[];
-  const activeSellers=network.sellers.filter(x=>x.active).length;
-  const invitationPreviews=useMemo(()=>readInvitationPreviews(),[invitationRevision]);
-  const activeProducts=network.products.filter(x=>x.active).length;
-  const activeDistributors=network.distributors.filter(x=>x.active).length;
-  const totalSales=orders.filter((x:any)=>x.status!=="cancelled").reduce((sum:number,x:any)=>sum+(Number(x.total)||0),0);
+
+  const activeSellers=businesses.filter(x=>x.active&&x.status==="approved").length;
+  const activeProducts=products.filter(x=>x.active).length;
+  const activeDistributors=distributors.filter(x=>x.status==="active").length;
+  const totalSales=orders.filter(x=>x.status!=="cancelled").reduce((sum,x)=>sum+(Number(x.total)||0),0);
   const selected=modules.find(x=>x.id===section)||modules[0];
   const grouped=modules.reduce<Record<string,ModuleItem[]>>((acc,item)=>{(acc[item.group] ||= []).push(item);return acc;},{});
   const visibleModules=modules.filter(item=>item.label.includes(query.trim())||item.description.includes(query.trim())||item.group.includes(query.trim()));
   const announce=(s:string)=>{setNotice("");void notifyMessage(s);};
-  const saveBusiness=()=>{
-    if(!businessDraft.name.trim()||!businessDraft.phone.trim()||!businessDraft.city.trim()){announce("نام کسب‌وکار، شماره تماس و شهر را وارد کن.");return;}
-    const id="SELL-MANUAL-"+Date.now();
-    const seller={id,name:businessDraft.name.trim(),type:businessDraft.type,city:businessDraft.city.trim(),serviceCities:businessDraft.serviceCities.split(/[،,]/).map(v=>v.trim()).filter(Boolean),areas:businessDraft.areas.split(/[،,]/).map(v=>v.trim()).filter(Boolean),active:true,description:businessDraft.description.trim(),deliveryMode:businessDraft.type==="corporate"?"network":businessDraft.deliveryMode,phone:businessDraft.phone.trim(),ownerName:businessDraft.ownerName.trim(),contactEmail:businessDraft.email.trim(),registrationNumber:businessDraft.registrationNumber.trim(),nationalId:businessDraft.nationalId.trim(),address:businessDraft.address.trim(),website:businessDraft.website.trim(),createdAt:new Date().toISOString()};
-    const next={...network,sellers:[seller,...network.sellers]};
-    writeDemoNetwork(next);setNetwork(next);
-    try{const invite=createInvitationPreview("business-owner",id,seller.name);setBusinessInviteLink(invite.url);setInvitationRevision(v=>v+1);announce("کسب‌وکار ثبت شد؛ لینک دعوت نمایشی آماده است.");}
-    catch{announce("کسب‌وکار ثبت شد؛ تولید لینک در این مرورگر در دسترس نیست.");}
-    setBusinessDraft({name:"",type:"corporate",ownerName:"",phone:"",email:"",registrationNumber:"",nationalId:"",city:"تهران",serviceCities:"تهران",areas:"",address:"",website:"",description:"",deliveryMode:"network"});
-    setShowBusinessForm(false);
+  const businessStatus=(b:ApiBusiness)=>!b.active?"غیرفعال":b.status==="approved"?"فعال":businessStatusLabel[b.status]||b.status;
+
+  const saveBusiness=async()=>{
+    if(!businessDraft.name.trim()||!businessDraft.phone.trim()||!businessDraft.city.trim()||!businessDraft.ownerUsername.trim()){announce("نام کسب‌وکار، نام کاربری مدیر، شماره تماس و شهر را وارد کن.");return;}
+    const input:ApiBusinessInput&{owner_username:string}={
+      owner_username:businessDraft.ownerUsername.trim(),name:businessDraft.name.trim(),type:businessDraft.type,status:"pending",
+      city:businessDraft.city.trim(),service_cities:splitList(businessDraft.serviceCities),areas:splitList(businessDraft.areas),
+      description:businessDraft.description.trim(),delivery_mode:businessDraft.type==="corporate"?"network":businessDraft.deliveryMode,
+      phone:businessDraft.phone.trim(),owner_name:businessDraft.ownerName.trim(),contact_email:businessDraft.email.trim(),
+      registration_number:businessDraft.registrationNumber.trim(),national_id:businessDraft.nationalId.trim(),
+      address:businessDraft.address.trim(),website:businessDraft.website.trim()
+    };
+    setDataBusy(true);
+    try{
+      await adminCreateBusiness(input);
+      setBusinessDraft(emptyBusinessDraft);setShowBusinessForm(false);
+      await refreshData();void notifySuccess("کسب‌وکار ثبت شد","کسب‌وکار به حساب مدیر واردشده متصل شد و پس از تأیید در بازار نمایش داده می‌شود.");
+    }catch(error){void notifyError("ثبت کسب‌وکار ناموفق بود",error instanceof Error?error.message:"");}
+    finally{setDataBusy(false);}
   };
-  const createBusinessInvite=(seller:any)=>{
-    try{const invite=createInvitationPreview("business-owner",seller.id,seller.name);setBusinessInviteLink(invite.url);setInvitationRevision(v=>v+1);announce("لینک دعوت نمایشی ساخته شد.");}
-    catch{announce("تولید لینک در این مرورگر در دسترس نیست.");}
+  const updateBusinessRecord=async(business:ApiBusiness,input:ApiBusinessInput,successText:string)=>{
+    setDataBusy(true);
+    try{await adminUpdateBusiness(business.id,input);await refreshData();announce(successText);}
+    catch(error){void notifyError("تغییر وضعیت کسب‌وکار ناموفق بود",error instanceof Error?error.message:"");}
+    finally{setDataBusy(false);}
   };
-  const copyBusinessInvite=async()=>{try{await navigator.clipboard.writeText(businessInviteLink);void notifySuccess("لینک کپی شد","حالا می‌توانی آن را برای مدیر کسب‌وکار ارسال کنی.");}catch{void notifyError("کپی لینک انجام نشد","دسترسی مرورگر به کلیپ‌بورد ممکن نیست؛ لینک را دستی انتخاب و کپی کن.");}};
-  const revokeBusinessInvite=async(invitation:any)=>{
-    const confirmed=await confirmAction({title:"فسخ لینک دعوت؟",text:"لینک دعوت برای «"+invitation.targetName+"» غیرفعال می‌شود و در پیش‌نمایش دیگر معتبر نخواهد بود. این کار را انجام می‌دهی؟",confirmText:"بله، فسخ کن",danger:true});
-    if(!confirmed)return;
-    const revoked=revokeInvitationPreview(invitation.id);
-    if(!revoked){announce("این دعوت قبلاً استفاده یا فسخ شده است.");return;}
-    setInvitationRevision(v=>v+1);
-    if(businessInviteLink.includes(invitation.token))setBusinessInviteLink("");
-    void notifySuccess("لینک دعوت فسخ شد","این تغییر فعلاً در داده‌های همین مرورگر ثبت شده است.");
+  const toggleSeller=async(business:ApiBusiness)=>{
+    if(business.active&&!await confirmAction({title:"غیرفعال‌کردن فروشنده؟",text:"فروشگاه «"+business.name+"» از نمایش و دریافت سفارش جدید خارج می‌شود.",confirmText:"بله، غیرفعال کن",danger:true}))return;
+    await updateBusinessRecord(business,{active:!business.active},business.active?"فروشنده غیرفعال شد.":"فروشنده دوباره فعال شد.");
   };
-  const toggleSeller=async(id:string)=>{const current=network.sellers.find(x=>x.id===id);if(!current)return;if(current.active&&!await confirmAction({title:"غیرفعال‌کردن فروشنده؟",text:"فروشگاه «"+current.name+"» از نمایش و دریافت سفارش جدید خارج می‌شود.",confirmText:"بله، غیرفعال کن",danger:true}))return;const next={...network,sellers:network.sellers.map(x=>x.id===id?{...x,active:!x.active}:x)};writeDemoNetwork(next);setNetwork(next);announce(current.active?"فروشنده غیرفعال شد.":"فروشنده دوباره فعال شد.");};
-  const toggleProduct=async(id:string)=>{const current=network.products.find(x=>x.id===id);if(!current)return;if(current.active&&!await confirmAction({title:"غیرفعال‌کردن محصول؟",text:"محصول «"+current.name+"» از بازار پنهان می‌شود و سفارش جدیدی برای آن ثبت نخواهد شد.",confirmText:"بله، غیرفعال کن",danger:true}))return;const next={...network,products:network.products.map(x=>x.id===id?{...x,active:!x.active}:x)};writeDemoNetwork(next);setNetwork(next);announce(current.active?"محصول غیرفعال شد.":"محصول دوباره فعال شد.");};
-  const toggleDistributor=async(id:string)=>{const current=network.distributors.find(x=>x.id===id);if(!current)return;if(current.active&&!await confirmAction({title:"غیرفعال‌کردن پخش‌کننده؟",text:"«"+current.name+"» دیگر به‌عنوان پخش‌کننده فعال انتخاب نمی‌شود.",confirmText:"بله، غیرفعال کن",danger:true}))return;const next={...network,distributors:network.distributors.map(x=>x.id===id?{...x,active:!x.active}:x)};writeDemoNetwork(next);setNetwork(next);announce(current.active?"پخش‌کننده غیرفعال شد.":"پخش‌کننده دوباره فعال شد.");};
-  const updateOrder=async(id:string,status:string)=>{const order=orders.find((x:any)=>x.id===id);if(!order)return;if((status==="cancelled"||status==="لغوشده")&&!await confirmAction({title:"لغو سفارش؟",text:"سفارش "+id+" لغو می‌شود. این تغییر را تأیید می‌کنی؟",confirmText:"بله، لغو سفارش",danger:true}))return;const next={...commerce,orders:orders.map((x:any)=>x.id===id?{...x,status}:x)};localStorage.setItem("rinna-wholesale-v1",JSON.stringify(next));setRevision(v=>v+1);announce(status==="cancelled"||status==="لغوشده"?"سفارش لغو شد.":"وضعیت سفارش ذخیره شد.");};
-  const exportData=(format:"json"|"csv")=>{const payload={exportedAt:new Date().toISOString(),network,commerce,platform:{selectedCity:localStorage.getItem("rinna-selected-city"),distributorWorkspaces:Object.fromEntries(storeKeys.slice(2).map(k=>[k,readJson(k,null)]))}};const body=format==="json"?JSON.stringify(payload,null,2):["type,id,name,status,city,price","seller,"+network.sellers.map(x=>[x.id,x.name,x.active?"active":"inactive",x.city,""].join(",")).join("\nseller,"),"product,"+network.products.map(x=>[x.id,x.name,x.active?"active":"inactive","",x.basePrice].join(",")).join("\nproduct,"),"order,"+orders.map((x:any)=>[x.id,x.buyer,x.status,x.city||"",x.total].join(",")).join("\norder,")].join("\n");const blob=new Blob([body],{type:format==="json"?"application/json":"text/csv;charset=utf-8"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="rinna-admin-export."+format;a.click();URL.revokeObjectURL(url);announce("خروجی اطلاعات آماده شد.");};
-  const contentRows = section==="sellers"||section==="seller-verify"||section==="seller-rating"||section==="seller-report"
-    ? network.sellers.map(x=>({id:x.id,name:x.name,type:x.type==="corporate"?"شرکتی":"محلی",city:x.city,status:x.active?"فعال":"غیرفعال",action:()=>toggleSeller(x.id),actionLabel:x.active?"تعلیق":"فعال‌سازی"}))
+  const approveBusiness=async(business:ApiBusiness)=>{
+    const extra=business.delivery_mode==="network"&&!business.distributor_ids.length?" برای ارسال با شبکه پخش، حداقل یک شرکت پخش فعال باید متصل باشد.":"";
+    if(!await confirmAction({title:"تأیید کسب‌وکار؟",text:"«"+business.name+"» تأیید و در بازار عمده فعال می‌شود."+extra,confirmText:"بله، تأیید کن"}))return;
+    await updateBusinessRecord(business,{status:"approved",active:true},"کسب‌وکار تأیید و فعال شد.");
+  };
+  const rejectBusiness=async(business:ApiBusiness)=>{
+    if(!await confirmAction({title:"رد کسب‌وکار؟",text:"«"+business.name+"» رد می‌شود و در بازار عمده نمایش داده نمی‌شود.",confirmText:"بله، رد کن",danger:true}))return;
+    await updateBusinessRecord(business,{status:"rejected",active:false},"کسب‌وکار رد شد.");
+  };
+  const suspendBusiness=async(business:ApiBusiness)=>{
+    if(!await confirmAction({title:"تعلیق کسب‌وکار؟",text:"«"+business.name+"» تعلیق می‌شود و تا تأیید مجدد در بازار دیده نمی‌شود.",confirmText:"بله، تعلیق کن",danger:true}))return;
+    await updateBusinessRecord(business,{status:"suspended",active:false},"کسب‌وکار تعلیق شد.");
+  };
+  const toggleProduct=async(product:ApiProduct)=>{
+    if(product.active&&!await confirmAction({title:"غیرفعال‌کردن محصول؟",text:"محصول «"+product.name+"» از بازار پنهان می‌شود و سفارش جدیدی برای آن ثبت نخواهد شد.",confirmText:"بله، غیرفعال کن",danger:true}))return;
+    setDataBusy(true);
+    try{await adminUpdateProduct(product.id,{active:!product.active});await refreshData();announce(product.active?"محصول غیرفعال شد.":"محصول دوباره فعال شد.");}
+    catch(error){void notifyError("تغییر وضعیت محصول ناموفق بود",error instanceof Error?error.message:"");}
+    finally{setDataBusy(false);}
+  };
+  const toggleDistributor=async(distributor:ApiDistributor)=>{
+    const isActive=distributor.status==="active";
+    if(isActive&&!await confirmAction({title:"غیرفعال‌کردن پخش‌کننده؟",text:"«"+distributor.name+"» دیگر به‌عنوان پخش‌کننده فعال انتخاب نمی‌شود.",confirmText:"بله، غیرفعال کن",danger:true}))return;
+    setDataBusy(true);
+    try{await adminUpdateDistributor(distributor.id,{status:isActive?"suspended":"active"});await refreshData();announce(isActive?"پخش‌کننده غیرفعال شد.":"پخش‌کننده دوباره فعال شد.");}
+    catch(error){void notifyError("تغییر وضعیت پخش‌کننده ناموفق بود",error instanceof Error?error.message:"");}
+    finally{setDataBusy(false);}
+  };
+  const updateOrder=async(order:ApiOrder,action:"cancel"|"restore")=>{
+    if(action==="cancel"&&!await confirmAction({title:"لغو سفارش؟",text:"سفارش "+order.order_number+" لغو می‌شود و موجودی کالاها برمی‌گردد.",confirmText:"بله، لغو سفارش",danger:true}))return;
+    setDataBusy(true);
+    try{await adminOrderAction(order.id,action);await refreshData();announce(action==="cancel"?"سفارش لغو شد.":"سفارش به انتظار تأیید برگشت.");}
+    catch(error){void notifyError("تغییر وضعیت سفارش ناموفق بود",error instanceof Error?error.message:"");}
+    finally{setDataBusy(false);}
+  };
+  const exportData=(format:"json"|"csv")=>{
+    const payload={exportedAt:new Date().toISOString(),businesses,products,orders,reviews,distributors};
+    const csvRow=(cols:(string|number)[])=>cols.map(v=>`"${String(v??"").replace(/"/g,'""')}"`).join(",");
+    const body=format==="json"?JSON.stringify(payload,null,2):[
+      csvRow(["type","id","name","status","city","extra"]),
+      ...businesses.map(b=>csvRow(["business",b.id,b.name,businessStatus(b),b.city,b.owner_username])),
+      ...products.map(p=>csvRow(["product",p.id,p.name,p.active?"active":"inactive",p.business_city,p.base_price])),
+      ...orders.map(o=>csvRow(["order",o.order_number,o.buyer_name,o.status,o.city,o.total])),
+      ...reviews.map(r=>csvRow(["review",r.id,r.business_name||"",r.rating+" از ۵","",r.comment])),
+      ...distributors.map(d=>csvRow(["distributor",d.id,d.name,d.status,d.city,d.province]))
+    ].join("\n");
+    const blob=new Blob([body],{type:format==="json"?"application/json":"text/csv;charset=utf-8"});
+    const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="rinna-admin-export."+format;a.click();URL.revokeObjectURL(url);
+    announce("خروجی اطلاعات آماده شد.");
+  };
+
+  const contentRows:RowAction[] = section==="sellers"||section==="seller-verify"||section==="seller-rating"||section==="seller-report"
+    ? businesses.map(x=>({id:x.id,name:x.name,type:x.type==="corporate"?"شرکتی":"محلی",city:x.city,status:businessStatus(x),action:()=>void toggleSeller(x),actionLabel:x.active?"تعلیق":"فعال‌سازی"}))
     : section==="products"||section==="categories"||section==="pricing"||section==="stock"||section==="discounts"
-    ? network.products.map(x=>({id:x.id,name:x.name,type:x.category,city:x.pack,status:x.active?"فعال":"غیرفعال",price:toman(x.basePrice),action:()=>toggleProduct(x.id),actionLabel:x.active?"غیرفعال‌سازی":"فعال‌سازی"}))
+    ? products.map(x=>({id:x.id,name:x.name,type:x.category,city:x.business_name+" · "+x.unit,status:x.active?"فعال":"غیرفعال",price:toman(x.base_price),action:()=>void toggleProduct(x),actionLabel:x.active?"غیرفعال‌سازی":"فعال‌سازی"}))
     : section==="distributors"||section==="coverage"||section==="delivery"
-    ? network.distributors.map(x=>({id:x.id,name:x.name,type:x.areas.join("، "),city:x.city,status:x.active?"فعال":"غیرفعال",action:()=>toggleDistributor(x.id),actionLabel:x.active?"غیرفعال‌سازی":"فعال‌سازی"}))
+    ? distributors.map(x=>({id:x.id,name:x.name,type:x.province||"—",city:x.city,status:distributorStatusLabel[x.status]||x.status,action:()=>void toggleDistributor(x),actionLabel:x.status==="active"?"غیرفعال‌سازی":"فعال‌سازی"}))
     : section==="orders"||section==="returns"||section==="invoices"||section==="refunds"
-    ? orders.map((x:any)=>({id:x.id,name:x.buyer||"خریدار",type:x.sellerName||"—",city:x.city||"—",status:x.status||"نامشخص",price:toman(Number(x.total)||0),action:()=>updateOrder(x.id,x.status==="cancelled"?"pending":"cancelled"),actionLabel:x.status==="cancelled"?"بازگردانی به انتظار":"لغو سفارش"}))
-    : section==="reviews"||section==="seller-rating"||section==="reports"
-    ? reviews.map((x:any)=>({id:x.id,name:x.sellerName||"فروشنده",type:x.comment||"بدون متن",city:x.rating+" از ۵",status:"ثبت‌شده",action:()=>announce("حذف نظر فقط پس از اتصال API امن فعال می‌شود."),actionLabel:"بررسی"}))
+    ? orders.map(x=>({id:x.order_number,name:x.buyer_name||"خریدار",type:x.business_name||"—",city:x.city||"—",status:x.status_label||x.status,price:toman(Number(x.total)||0),
+        action:x.status==="cancelled"?()=>void updateOrder(x,"restore"):x.status==="delivered"?undefined:()=>void updateOrder(x,"cancel"),
+        actionLabel:x.status==="cancelled"?"بازگردانی به انتظار":x.status==="delivered"?"": "لغو سفارش"}))
+    : section==="reviews"||section==="reports"
+    ? reviews.map(x=>({id:x.id,name:x.business_name||x.buyer_username||"فروشنده",type:x.comment||"بدون متن",city:x.rating+" از ۵",status:"ثبت‌شده",price:"—"}))
     : [];
-  const rows=contentRows.filter((x:any)=>[x.id,x.name,x.type,x.city,x.status].join(" ").toLowerCase().includes(query.toLowerCase()));
+  const rows=contentRows.filter((x)=>[x.id,x.name,x.type,x.city,x.status].join(" ").toLowerCase().includes(query.toLowerCase()));
   const quickStats=[{label:"فروشندگان فعال",value:activeSellers,icon:Store},{label:"محصولات فعال",value:activeProducts,icon:Package},{label:"پخش‌کننده‌های فعال",value:activeDistributors,icon:Truck},{label:"سفارش‌های ثبت‌شده",value:orders.length,icon:ShoppingCart},{label:"مجموع ارزش سفارش‌ها",value:toman(totalSales),icon:Wallet},{label:"نظرات ثبت‌شده",value:reviews.length,icon:Activity}];
   if(adminState!=="ready") return <div className="rinna-admin" dir="rtl"><div className="admin-shell"><main className="admin-main">
     {adminState==="checking"?<section className="admin-panel" style={{maxWidth:420,margin:"70px auto",textAlign:"center"}}><h3>در حال بررسی دسترسی مدیر…</h3><p>نشست فعلی از سرور بررسی می‌شود.</p></section>:<section className="admin-panel" style={{maxWidth:420,margin:"70px auto"}}>
@@ -236,20 +306,35 @@ export default function AdminDashboard(){
       <main className="admin-main">
         <header className="admin-topbar"><div><small>RINNA / CONTROL CENTER</small><h1>{selected.label}</h1><p>{selected.description}</p></div><div className="admin-top-actions"><span className="admin-status"><span/> نشست مدیر فعال</span><button onClick={()=>exportData("json")}><Download size={15}/> خروجی کامل</button><button onClick={()=>void adminLogout()}><LogOut size={15}/> خروج</button></div></header>
         {section==="overview"?<>
-          <div className="admin-welcome"><div><span>CONTROL ROOM / 01</span><h2>همه‌چیز زیر نظر توئه.</h2><p>نمای زنده از داده‌هایی که در نسخه فعلی RINNA روی این مرورگر ذخیره شده‌اند.</p></div><div className="admin-welcome-art"><Activity size={72}/><b>RINNA</b><small>OPERATIONS CORE</small></div></div>
-          <div className="admin-stat-grid">{quickStats.map((s,i)=><article key={s.label}><span className="admin-stat-icon"><s.icon size={18}/></span><small>{s.label}</small><strong>{s.value}</strong><em>{i===4?"جمع سفارش‌های غیرلغوشده":"مقدار خوانده‌شده از داده محلی"}</em></article>)}</div>
-          <div className="admin-overview-grid"><section className="admin-panel admin-wide"><div className="admin-panel-head"><div><h3>دسترسی سریع</h3><p>عملیات پرتکرار مدیریتی</p></div><Zap size={18}/></div><div className="admin-shortcuts">{[["orders","بررسی سفارش‌ها"],["sellers","مدیریت فروشندگان"],["products","مدیریت محصولات"],["distributors","شبکه پخش"],["reviews","نظرات کاربران"],["analytics","تحلیل عملکرد"],["database","خروجی داده‌ها"],["security","امنیت پلتفرم"]].map(([id,label])=><button key={id} onClick={()=>setSection(id)}><ArrowUpRight size={15}/>{label}<ChevronLeft size={14}/></button>)}</div></section><section className="admin-panel"><div className="admin-panel-head"><div><h3>وضعیت سامانه</h3><p>کنترل‌های محیط فعلی</p></div><Activity size={18}/></div><div className="admin-health-row"><span>ذخیره‌سازی مرورگر</span><b className="ok">در دسترس</b></div><div className="admin-health-row"><span>اتصال بک‌اند</span><b className="ok">متصل</b></div><div className="admin-health-row"><span>احراز هویت مدیر</span><b className="ok">فعال (JWT)</b></div><div className="admin-health-row"><span>همگام‌سازی درخواست‌ها</span><b>از سرور</b></div></section></div>
+          <div className="admin-welcome"><div><span>CONTROL ROOM / 01</span><h2>همه‌چیز زیر نظر توئه.</h2><p>نمای زنده از کسب‌وکارها، محصولات، سفارش‌ها و پخش‌کننده‌های ثبت‌شده در سرور.</p></div><div className="admin-welcome-art"><Activity size={72}/><b>RINNA</b><small>OPERATIONS CORE</small></div></div>
+          <div className="admin-stat-grid">{quickStats.map((s,i)=><article key={s.label}><span className="admin-stat-icon"><s.icon size={18}/></span><small>{s.label}</small><strong>{s.value}</strong><em>{i===4?"جمع سفارش‌های غیرلغوشده":"خوانده‌شده از سرور"}</em></article>)}</div>
+          <div className="admin-overview-grid"><section className="admin-panel admin-wide"><div className="admin-panel-head"><div><h3>دسترسی سریع</h3><p>عملیات پرتکرار مدیریتی</p></div><Zap size={18}/></div><div className="admin-shortcuts">{[["orders","بررسی سفارش‌ها"],["sellers","مدیریت فروشندگان"],["products","مدیریت محصولات"],["distributors","شبکه پخش"],["reviews","نظرات کاربران"],["business-onboarding","ثبت کسب‌وکار"],["database","خروجی داده‌ها"],["security","امنیت پلتفرم"]].map(([id,label])=><button key={id} onClick={()=>setSection(id)}><ArrowUpRight size={15}/>{label}<ChevronLeft size={14}/></button>)}</div></section><section className="admin-panel"><div className="admin-panel-head"><div><h3>وضعیت سامانه</h3><p>کنترل‌های محیط فعلی</p></div><Activity size={18}/></div><div className="admin-health-row"><span>داده‌های بازار عمده</span><b className="ok">از سرور</b></div><div className="admin-health-row"><span>اتصال بک‌اند</span><b className="ok">متصل</b></div><div className="admin-health-row"><span>احراز هویت مدیر</span><b className="ok">فعال (JWT)</b></div><div className="admin-health-row"><span>وضعیت دریافت داده</span><b>{dataBusy?"در حال دریافت":"به‌روز"}</b></div></section></div>
           <section className="admin-panel admin-module-directory"><div className="admin-panel-head"><div><h3>کتابخانه قابلیت‌ها</h3><p>{fa(modules.length)} ابزار و بخش مدیریتی در {fa(Object.keys(grouped).length)} گروه</p></div><span className="admin-count-pill">{fa(modules.length)} MODULES</span></div><div className="admin-module-grid">{modules.filter(x=>x.id!=="overview").map(item=><button key={item.id} onClick={()=>setSection(item.id)}><item.icon size={17}/><span>{item.label}</span><ChevronLeft size={14}/></button>)}</div></section>
         </>:<>
-          <div className="admin-module-banner"><div className="admin-module-icon"><selected.icon size={24}/></div><div><h2>{selected.label}</h2><p>{selected.description}</p></div><span>{fa(modules.length)} ابزار فعال در پنل</span></div>
+          <div className="admin-module-banner"><div className="admin-module-icon"><selected.icon size={24}/></div><div><h2>{selected.label}</h2><p>{selected.description}</p></div><span>{dataBusy?"در حال دریافت داده…":fa(modules.length)+" ابزار فعال در پنل"}</span></div>
           {section==="cafe-requests"?<CafeAdminRequests/>:section==="roastery-requests"?<RoasteryAdminRequests/>:section==="business-onboarding"?<div className="admin-onboarding-layout">
             <section className="admin-panel admin-data-panel">
-              <div className="admin-panel-head"><div><h3>کسب‌وکارهای ثبت‌شده</h3><p>{fa(network.sellers.length)} کسب‌وکار در شبکه فعلی</p></div><button className="admin-export-btn" onClick={()=>{setShowBusinessForm(v=>!v);setBusinessInviteLink("");}}><Building2 size={14}/>{showBusinessForm?"بستن فرم":"ثبت کسب‌وکار جدید"}</button></div>
-              <div className="admin-table-wrap"><table><thead><tr><th>نام کسب‌وکار</th><th>نوع</th><th>شهر</th><th>مسئول</th><th>شماره تماس</th><th>وضعیت</th><th>دعوت مدیر</th><th>فضای کاری</th></tr></thead><tbody>{network.sellers.map((seller:any)=><tr key={seller.id}><td>{seller.name}</td><td>{seller.type==="corporate"?"کارخانه / شرکتی":"فروشنده محلی"}</td><td>{seller.city}</td><td>{seller.ownerName||"—"}</td><td>{seller.phone||"—"}</td><td><span className={seller.active?"admin-pill-ok":"admin-pill-muted"}>{seller.active?"فعال":"غیرفعال"}</span></td><td><button className="admin-row-action" onClick={()=>createBusinessInvite(seller)}>ساخت لینک دعوت</button></td><td><a className="admin-row-action" href={"/business/"+seller.id}>مشاهده پنل</a></td></tr>)}</tbody></table></div>
+              <div className="admin-panel-head"><div><h3>کسب‌وکارهای ثبت‌شده</h3><p>{fa(businesses.length)} کسب‌وکار در سامانه</p></div><button className="admin-export-btn" disabled={dataBusy} onClick={()=>setShowBusinessForm(v=>!v)}><Building2 size={14}/>{showBusinessForm?"بستن فرم":"ثبت کسب‌وکار جدید"}</button></div>
+              <div className="admin-table-wrap"><table><thead><tr><th>نام کسب‌وکار</th><th>نوع</th><th>شهر</th><th>مدیر</th><th>شماره تماس</th><th>وضعیت</th><th>عملیات</th><th>فضای کاری</th></tr></thead><tbody>{businesses.map(business=><tr key={business.id}>
+                <td>{business.name}{business.products_count>0&&<small> · {fa(business.products_count)} محصول فعال</small>}</td>
+                <td>{business.type==="corporate"?"کارخانه / شرکتی":"فروشنده محلی"}</td>
+                <td>{business.city}</td>
+                <td>{business.owner_name||"—"}<small dir="ltr">{business.owner_username}</small></td>
+                <td>{business.phone||"—"}</td>
+                <td><span className={business.active&&business.status==="approved"?"admin-pill-ok":"admin-pill-muted"}>{businessStatus(business)}</span></td>
+                <td style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+                  {business.status==="pending"&&<><button className="admin-row-action" disabled={dataBusy} onClick={()=>void approveBusiness(business)}>تأیید</button><button className="admin-row-action danger" disabled={dataBusy} onClick={()=>void rejectBusiness(business)}>رد</button></>}
+                  {business.status==="approved"&&<button className="admin-row-action danger" disabled={dataBusy} onClick={()=>void suspendBusiness(business)}>تعلیق</button>}
+                  {(business.status==="suspended"||business.status==="rejected")&&<button className="admin-row-action" disabled={dataBusy} onClick={()=>void approveBusiness(business)}>تأیید مجدد</button>}
+                  <button className="admin-row-action" disabled={dataBusy} onClick={()=>void toggleSeller(business)}>{business.active?"غیرفعال‌سازی":"فعال‌سازی"}</button>
+                </td>
+                <td><a className="admin-row-action" href={"/business/"+business.id}>مشاهده پنل</a></td>
+              </tr>)}</tbody></table>{!businesses.length&&!dataBusy&&<div className="admin-empty"><Database size={25}/><b>هنوز کسب‌وکاری ثبت نشده است</b><span>با دکمه «ثبت کسب‌وکار جدید» اولین کسب‌وکار را به یک حساب کاربری وصل کن.</span></div>}</div>
             </section>
             {showBusinessForm&&<section className="admin-panel admin-business-form">
-              <div className="admin-panel-head"><div><h3>ثبت مشخصات کسب‌وکار</h3><p>اطلاعات پایه و اطلاعات تماس مدیر کسب‌وکار</p></div></div>
+              <div className="admin-panel-head"><div><h3>ثبت مشخصات کسب‌وکار</h3><p>اطلاعات پایه و حساب کاربری مدیر کسب‌وکار</p></div></div>
               <div className="admin-business-grid">
+                <label>نام کاربری مدیر کسب‌وکار *<input dir="ltr" value={businessDraft.ownerUsername} onChange={e=>setBusinessDraft(v=>({...v,ownerUsername:e.target.value}))} placeholder="username" /></label>
                 <label>نام کسب‌وکار *<input value={businessDraft.name} onChange={e=>setBusinessDraft(v=>({...v,name:e.target.value}))} placeholder="مثلاً شرکت پخش یا کارخانه..." /></label>
                 <label>نوع کسب‌وکار<select value={businessDraft.type} onChange={e=>setBusinessDraft(v=>({...v,type:e.target.value as "corporate"|"local",deliveryMode:e.target.value==="corporate"?"network":v.deliveryMode}))}><option value="corporate">کارخانه / فروشنده شرکتی</option><option value="local">فروشنده محلی</option></select></label>
                 <label>نام صاحب کسب‌وکار / مدیر<input value={businessDraft.ownerName} onChange={e=>setBusinessDraft(v=>({...v,ownerName:e.target.value}))} placeholder="نام و نام خانوادگی" /></label>
@@ -265,13 +350,12 @@ export default function AdminDashboard(){
                 <label className="wide">نشانی کامل<input value={businessDraft.address} onChange={e=>setBusinessDraft(v=>({...v,address:e.target.value}))} placeholder="استان، شهر، خیابان..." /></label>
                 <label className="wide">توضیحات کسب‌وکار<textarea value={businessDraft.description} onChange={e=>setBusinessDraft(v=>({...v,description:e.target.value}))} rows={3} placeholder="زمینه فعالیت، معرفی و توضیحات..." /></label>
               </div>
-              <div className="admin-business-actions"><button className="admin-export-btn" onClick={saveBusiness}>ثبت کسب‌وکار و آماده‌سازی دعوت</button><small>فیلدهای ستاره‌دار الزامی‌اند.</small></div>
+              <div className="admin-business-actions"><button className="admin-export-btn" disabled={dataBusy} onClick={()=>void saveBusiness()}>ثبت کسب‌وکار</button><small>نام کاربری مدیر باید قبلاً در سامانه حساب داشته باشد. کسب‌وکار جدید در وضعیت «در انتظار بررسی» ثبت می‌شود.</small></div>
             </section>}
-            {businessInviteLink&&<section className="admin-panel admin-invite-result"><div><h3>لینک دعوت آماده شد (پیش‌نمایش فرانت‌اند)</h3><p>برای ارسال آزمایشی می‌توانی لینک را کپی کنی. ورود واقعی و محدودیت یک‌بارمصرف پس از اتصال API فعال می‌شود.</p><code>{businessInviteLink}</code></div><button className="admin-export-btn" onClick={()=>void copyBusinessInvite()}>کپی لینک</button></section>}
-            <section className="admin-panel admin-data-panel"><div className="admin-panel-head"><div><h3>دعوت‌های آماده‌شده</h3><p>{fa(invitationPreviews.length)} دعوت کسب‌وکار و شبکه پخش · پیش‌نمایش محلی</p></div></div><div className="admin-table-wrap"><table><thead><tr><th>کسب‌وکار</th><th>شناسه دعوت</th><th>تاریخ ایجاد</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>{invitationPreviews.map(x=><tr key={x.id}><td>{x.targetName}<small>{x.targetType==="business-owner"?"مدیر کسب‌وکار":"مدیر پخش‌کننده"}</small></td><td>{x.id}</td><td>{new Date(x.createdAt).toLocaleString("fa-IR")}</td><td><span className={x.status==="revoked"?"admin-pill-muted":x.status==="used"?"admin-pill-ok":"admin-pill-muted"}>{x.status==="revoked"?"فسخ‌شده":x.status==="used"?"استفاده‌شده":"در انتظار اتصال بک‌اند"}</span></td><td>{x.status==="pending-backend"?<button className="admin-row-action danger" onClick={()=>void revokeBusinessInvite(x)}>فسخ لینک</button>:<span className="admin-muted">—</span>}</td></tr>)}</tbody></table></div></section>
-          </div>:contentRows.length>0?<section className="admin-panel admin-data-panel"><div className="admin-panel-head"><div><h3>اطلاعات ثبت‌شده</h3><p>{fa(rows.length)} نتیجه از داده‌های محلی</p></div><button className="admin-export-btn" onClick={()=>exportData("csv")}><Download size={14}/> خروجی CSV</button></div><div className="admin-table-wrap"><table><thead><tr><th>شناسه</th><th>عنوان</th><th>جزئیات</th><th>شهر / مشخصات</th><th>وضعیت</th><th>مبلغ</th><th>عملیات</th></tr></thead><tbody>{rows.map((row:any)=><tr key={row.id}><td>{row.id}</td><td>{row.name}</td><td>{row.type}</td><td>{row.city}</td><td><span className={row.status==="فعال"||row.status==="ثبت‌شده"?"admin-pill-ok":"admin-pill-muted"}>{row.status}</span></td><td>{row.price||"—"}</td><td><button className="admin-row-action" onClick={row.action}>{row.actionLabel}</button></td></tr>)}</tbody></table>{rows.length===0&&<div className="admin-empty"><Database size={25}/><b>داده‌ای برای نمایش وجود ندارد</b><span>با ثبت اطلاعات در بخش مربوطه، اینجا به‌روزرسانی می‌شود.</span></div>}</div></section>:<section className="admin-panel admin-placeholder"><div className="admin-placeholder-icon"><selected.icon size={28}/></div><h3>فضای مدیریت {selected.label}</h3><p>{selected.description}</p><div className="admin-placeholder-note"><AlertTriangle size={16}/> این ماژول در حال حاضر به داده یا API مستقل متصل نیست. ساختار دسترسی و جایگاه آن آماده است، اما برای عملیات واقعی باید سرویس بک‌اند مربوطه پیاده‌سازی شود.</div><button onClick={()=>exportData("json")}><Download size={15}/> دریافت داده‌های موجود</button></section>}
+            <section className="admin-panel admin-data-panel"><div className="admin-panel-head"><div><h3>راهنمای اتصال حساب مدیر</h3><p>مدیریت کاربران از بخش «مدیریت کاربران» انجام می‌شود</p></div></div><p style={{fontSize:12,lineHeight:1.9}}>برای اینکه یک کسب‌وکار بتواند وارد پنل خود شود، ابتدا حساب کاربری مدیر آن را ایجاد کن و سپس در فرم «ثبت کسب‌وکار جدید» نام کاربری همان حساب را وارد کن. پس از تأیید کسب‌وکار، مدیر با ورود به همان حساب از نشانی <code dir="ltr">/business/&lt;شناسه&gt;</code> به پنل دسترسی دارد.</p></section>
+          </div>:contentRows.length>0?<section className="admin-panel admin-data-panel"><div className="admin-panel-head"><div><h3>اطلاعات ثبت‌شده</h3><p>{fa(rows.length)} نتیجه از داده‌های سرور</p></div><button className="admin-export-btn" onClick={()=>exportData("csv")}><Download size={14}/> خروجی CSV</button></div><div className="admin-table-wrap"><table><thead><tr><th>شناسه</th><th>عنوان</th><th>جزئیات</th><th>شهر / مشخصات</th><th>وضعیت</th><th>مبلغ</th><th>عملیات</th></tr></thead><tbody>{rows.map((row)=><tr key={String(row.id)}><td>{row.id}</td><td>{row.name}</td><td>{row.type}</td><td>{row.city}</td><td><span className={row.status==="فعال"||row.status==="ثبت‌شده"||row.status==="تأییدشده"||row.status==="تأیید شده"||row.status==="تحویل شده"?"admin-pill-ok":"admin-pill-muted"}>{row.status}</span></td><td>{row.price||"—"}</td><td>{row.action&&row.actionLabel?<button className="admin-row-action" disabled={dataBusy} onClick={row.action}>{row.actionLabel}</button>:<span className="admin-muted">—</span>}</td></tr>)}</tbody></table>{rows.length===0&&<div className="admin-empty"><Database size={25}/><b>داده‌ای برای نمایش وجود ندارد</b><span>با ثبت اطلاعات در بخش مربوطه، اینجا به‌روزرسانی می‌شود.</span></div>}</div></section>:<section className="admin-panel admin-placeholder"><div className="admin-placeholder-icon"><selected.icon size={28}/></div><h3>فضای مدیریت {selected.label}</h3><p>{selected.description}</p><div className="admin-placeholder-note"><AlertTriangle size={16}/> این ماژول در حال حاضر به داده یا API مستقل متصل نیست. ساختار دسترسی و جایگاه آن آماده است، اما برای عملیات واقعی باید سرویس بک‌اند مربوطه پیاده‌سازی شود.</div><button onClick={()=>exportData("json")}><Download size={15}/> دریافت داده‌های موجود</button></section>}
         </>}
-        <footer className="admin-footer"><span>RINNA CONTROL CENTER</span><span>نسخه مدیریتی نمایشی · {fa(modules.length)} قابلیت تعریف‌شده</span></footer>
+        <footer className="admin-footer"><span>RINNA CONTROL CENTER</span><span>نسخه مدیریتی · {fa(modules.length)} قابلیت تعریف‌شده</span></footer>
       </main>
     </div>
     {notice&&<div className="admin-toast"><CheckCircle2 size={17}/>{notice}<button onClick={()=>setNotice("")}><X size={14}/></button></div>}
