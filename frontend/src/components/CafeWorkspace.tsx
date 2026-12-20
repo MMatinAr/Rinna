@@ -21,15 +21,17 @@ import DigitalMenuStudio from "./DigitalMenuStudio";
 import { cafeApiFetch, getBackendAuthSession } from "../services/cafeApiClient";
 import {
   addCafeInvoiceItem, cancelSupplyOrder, checkoutCafeInvoice, closeCafeShift, confirmSupplyOrderDelivery,
-  createCafeIngredient, createCafeInvoice, createCafeSupplier, createCafeTable, createInventoryTransaction,
-  createPurchaseReceipt, deleteCafeTable, downloadReportCsv, errorText, fetchBackendMenu, fetchCafeExpenses,
+  createCafeEmployee, createCafeIngredient, createCafeInvoice, createCafeSupplier, createCafeTable, createInventoryTransaction,
+  createPurchaseReceipt, deleteCafeTable, downloadReportCsv, errorText, fetchBackendMenu, fetchCafeEmployees, fetchCafeExpenses,
   fetchCafeIngredients, fetchCafeInvoices, fetchCafeProfile, fetchCafeShifts, fetchCafeSuppliers, fetchCafeTables,
   fetchExpensesReport, fetchMenuPriceProposals, fetchProductsReport, fetchPurchaseReceipts, fetchSalesReport,
   fetchShiftsReport, fetchSupplyOrders, finalizeCafeShift, fromBackendPaymentMethod, fromBackendUnit,
   INVENTORY_UNIT_OPTIONS, mapBackendExpense, mapBackendIngredient, mapBackendInvoiceToSale,
   mapBackendPurchaseReceipt, mapBackendShift, mapBackendTable, openCafeShift, patchCafeProfile, payCafeOrder,
-  removeCafeInvoiceItem, reviewMenuPriceProposal, toBackendPaymentMethod, updateCafeInvoice,
-  type BackendExpensesReport, type BackendPriceProposal, type BackendProductsReport, type BackendSalesReport,
+  removeCafeInvoiceItem, resendCafeEmployeeInvite, reviewMenuPriceProposal, revokeCafeEmployeeSessions, toBackendPaymentMethod,
+  updateCafeEmployee, updateCafeInvoice,
+  type BackendEmployee, type BackendEmployeeRole, type BackendExpensesReport, type BackendPriceProposal,
+  type BackendProductsReport, type BackendSalesReport,
   type BackendShiftsReport, type BackendSupplyOrder, type CafeInventoryRow, type CafePurchaseRecord
 } from "../services/cafeOperationsApi";
 import type { CafeAccount, CafeStaffAccount } from "../data/cafeOnboarding";
@@ -244,23 +246,25 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
     void mergeBackendMenu().catch(error => setToast(errorText(error, "دریافت منوی سرور ناموفق بود.")));
   }, [backendMode, backendSlug, refreshBackend, mergeBackendMenu]);
 
+  // Theme and brand stay in the browser as display preferences so the portal shows them before the server responds.
   useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-theme"), dark ? "dark" : "light"); }, [dark]);
   useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-brand"), brandColor); }, [brandColor]);
-  useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-menu-v2"), JSON.stringify(items)); }, [items]);
-  useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-addons"), JSON.stringify(addonCatalog)); }, [addonCatalog]);
-  useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-staff"), JSON.stringify(staff)); }, [staff]);
-  useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-name"), cafeName); }, [cafeName]);
-  useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-sales"), JSON.stringify(transactions)); }, [transactions]);
-  useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-expenses"), JSON.stringify(expenses)); }, [expenses]);
-  useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-tables"), JSON.stringify(tables)); }, [tables]);
-  useEffect(() => { localStorage.setItem(scopedKey("rinna-cafe-shifts"), JSON.stringify(shifts)); }, [shifts]);
+  // Server mode keeps its data on the server; these browser copies are only for the local demo workspace.
+  useEffect(() => { if (!backendMode) localStorage.setItem(scopedKey("rinna-cafe-menu-v2"), JSON.stringify(items)); }, [items, backendMode]);
+  useEffect(() => { if (!backendMode) localStorage.setItem(scopedKey("rinna-cafe-addons"), JSON.stringify(addonCatalog)); }, [addonCatalog, backendMode]);
+  useEffect(() => { if (!backendMode) localStorage.setItem(scopedKey("rinna-cafe-staff"), JSON.stringify(staff)); }, [staff, backendMode]);
+  useEffect(() => { if (!backendMode) localStorage.setItem(scopedKey("rinna-cafe-name"), cafeName); }, [cafeName, backendMode]);
+  useEffect(() => { if (!backendMode) localStorage.setItem(scopedKey("rinna-cafe-sales"), JSON.stringify(transactions)); }, [transactions, backendMode]);
+  useEffect(() => { if (!backendMode) localStorage.setItem(scopedKey("rinna-cafe-expenses"), JSON.stringify(expenses)); }, [expenses, backendMode]);
+  useEffect(() => { if (!backendMode) localStorage.setItem(scopedKey("rinna-cafe-tables"), JSON.stringify(tables)); }, [tables, backendMode]);
+  useEffect(() => { if (!backendMode) localStorage.setItem(scopedKey("rinna-cafe-shifts"), JSON.stringify(shifts)); }, [shifts, backendMode]);
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(""), 2600);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const availableNav = navItems.filter((item) => item.roles.includes(role) && !(tenantMode && item.id === "users"));
+  const availableNav = navItems.filter((item) => item.roles.includes(role) && !(tenantMode && !backendMode && item.id === "users"));
   const filteredItems = useMemo(() => items.filter((item) =>
     (category === "all" || item.category === category) &&
     (menuStatusFilter === "all" || (menuStatusFilter === "active" ? item.active : !item.active)) &&
@@ -268,13 +272,17 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   ), [items, category, search, menuStatusFilter]);
 
   const registerRecipeMaterials = (recipes:CafeIngredient[]):CafeIngredient[] => {
+    const normalized=(value:string)=>value.trim().toLocaleLowerCase("fa-IR").replace(/\s+/g," ");
+    if(backendMode){
+      // In server mode the ingredients live on the server; only link to the current server snapshot.
+      return recipes.map(recipe=>{const match=inventorySnapshot.find(entry=>normalized(entry.name)===normalized(recipe.name));return match?.id?{...recipe,inventoryItemId:match.id}:recipe;});
+    }
     const key=scopedKey("inventory");
     const purchaseKey=key+":purchases";
     let stock:{id?:string;name:string;unit:string;qty:number;min:number;unitPrice?:number}[]=[];
     let purchases:{id:string;name:string;quantity:number;unit:string;unitPrice:number;supplier:string;createdAt:string}[]=[];
     try{stock=JSON.parse(localStorage.getItem(key)||"[]");}catch{stock=[];}
     try{purchases=JSON.parse(localStorage.getItem(purchaseKey)||"[]");}catch{purchases=[];}
-    const normalized=(value:string)=>value.trim().toLocaleLowerCase("fa-IR").replace(/\s+/g," ");
     let changed=false;
     stock=stock.map((entry,index)=>{if(entry.id)return entry;changed=true;return {...entry,id:`material-${Date.now()}-${index}`};});
     for(const recipe of recipes){
@@ -444,7 +452,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
           materialsContent={<InventoryPage query={inventoryQuery} setQuery={setInventoryQuery} canEdit={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={scopedKey("inventory")} syncBackend={backendMode} cafeSlug={backendSlug} onStockChange={setInventorySnapshot}/>}
         />}
         {page === "inventory" && <InventoryPage query={inventoryQuery} setQuery={setInventoryQuery} canEdit={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={scopedKey("inventory")} syncBackend={backendMode} cafeSlug={backendSlug} onStockChange={setInventorySnapshot}/>}
-        {page === "users" && <UsersPage staff={staff} setStaff={setStaff} cafeName={cafeName} toast={setToast}/>}
+        {page === "users" && (backendMode ? <BackendUsersPage cafeSlug={backendSlug} toast={setToast}/> : <UsersPage staff={staff} setStaff={setStaff} cafeName={cafeName} toast={setToast}/>)}
         {page === "digital" && <DigitalMenuStudio brandColor={brandColor} cafeName={cafeName} cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} storageKey={scopedKey("digital-menu-settings")} toast={setToast} onManageMenu={()=>changePage("menu")} onManageTables={()=>changePage("settings")}/>}
         {page === "orders" && <OrdersPage canUpdate={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={tenantMode ? scopedKey("orders") : undefined} priceProposalStorageKey={tenantMode ? scopedKey("rinna-cafe-price-proposals") : undefined} syncBackend={backendMode} cafeSlug={backendSlug} onSynced={refreshBackend}/>}
         {page === "procurement" && <CafeProcurementPage cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} onToast={setToast}/>}
@@ -776,6 +784,175 @@ function UsersPage({staff,setStaff,cafeName,toast}:{staff:CafeStaff[];setStaff:D
  <div className="cw-panel cw-permission-panel"><h2>مجوزهای پیش‌فرض</h2><p>کنترل واقعی نقش‌ها باید سمت سرور اعمال شود.</p><div className="cw-permission-row"><span>صندوقدار: ثبت فروش و مشاهده فاکتورهای خودش</span><span className="cw-status active">محدود</span></div><div className="cw-permission-row"><span>حسابدار: مشاهده دفتر فروش، هزینه و تسویه</span><span className="cw-status active">مالی</span></div><div className="cw-permission-row"><span>ویرایش منو و قیمت‌ها</span><span className="cw-status inactive">فقط مالک</span></div></div>
  {editing&&<div className="cw-modal-backdrop" onMouseDown={()=>setEditing(null)}><div className="cw-modal cw-staff-edit-modal" onMouseDown={e=>e.stopPropagation()}><div className="cw-modal-head"><div><h2>ویرایش اطلاعات کارمند</h2><p>شناسه حساب ثابت می‌ماند.</p></div><button className="cw-icon-button" onClick={()=>setEditing(null)}><X size={18}/></button></div><label className="cw-field-label">نام و نام خانوادگی</label><input className="cw-input" value={editing.name} onChange={e=>setEditing(v=>v?{...v,name:e.target.value}:v)}/><label className="cw-field-label">ایمیل</label><input className="cw-input" type="email" value={editing.email} onChange={e=>setEditing(v=>v?{...v,email:e.target.value}:v)}/><label className="cw-field-label">نقش</label><CustomSelect value={editing.role} onChange={v=>setEditing(x=>x?{...x,role:v as "cashier"|"accountant"}:x)} options={[{label:"صندوق‌دار",value:"cashier"},{label:"حسابدار",value:"accountant"}]}/><label className="cw-toggle-row"><span>حساب فعال باشد</span><input type="checkbox" checked={editing.active} onChange={e=>setEditing(v=>v?{...v,active:e.target.checked}:v)}/></label><div className="cw-modal-actions"><button className="cw-button cw-button-soft" onClick={()=>setEditing(null)}>انصراف</button><button className="cw-button cw-button-primary" onClick={saveEdit}>ذخیره تغییرات</button></div></div></div>}
  </section>;
+}
+
+const backendEmployeeRoleLabels: Record<BackendEmployeeRole, string> = {
+  manager: "مدیر",
+  accountant: "حسابدار",
+  cashier: "صندوق‌دار",
+  employee: "کارمند"
+};
+const backendEmployeeRoleOptions: MenuOption[] = [
+  { label: "صندوق‌دار", value: "cashier" },
+  { label: "حسابدار", value: "accountant" },
+  { label: "کارمند", value: "employee" }
+];
+const backendEmployeeEditRoleOptions: MenuOption[] = [
+  ...backendEmployeeRoleOptions,
+  { label: "مدیر", value: "manager" }
+];
+const backendEmployeeLabel = (employee: BackendEmployee) => employee.username || employee.phone || `کارمند ${employee.id}`;
+
+function BackendUsersPage({ cafeSlug, toast }: { cafeSlug: string; toast: (message: string) => void }) {
+  const [rows, setRows] = useState<BackendEmployee[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [mode, setMode] = useState<"username" | "phone">("username");
+  const [identifier, setIdentifier] = useState("");
+  const [role, setRole] = useState<Exclude<BackendEmployeeRole, "manager">>("cashier");
+  const [editing, setEditing] = useState<BackendEmployee | null>(null);
+  const [inviteLink, setInviteLink] = useState("");
+
+  const load = useCallback(async () => {
+    if (!cafeSlug) return;
+    setLoading(true);
+    try {
+      setRows(await fetchCafeEmployees(cafeSlug));
+    } catch (error) {
+      toast(errorText(error, "دریافت کارکنان از سرور ناموفق بود."));
+    } finally {
+      setLoading(false);
+    }
+  }, [cafeSlug, toast]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const copy = async (value: string) => {
+    try { await navigator.clipboard.writeText(value); toast("لینک دعوت کپی شد."); }
+    catch { toast("کپی لینک ممکن نشد."); }
+  };
+
+  const create = async () => {
+    const value = identifier.trim();
+    if (!value) { toast(mode === "username" ? "نام کاربری را وارد کنید." : "شماره موبایل را وارد کنید."); return; }
+    setBusy(true);
+    try {
+      const created = await createCafeEmployee(cafeSlug, mode === "username" ? { username: value, role } : { phone: value, role });
+      setIdentifier("");
+      setShowForm(false);
+      setInviteLink(created.invitation_token ? `${window.location.origin}/invite/${created.invitation_token}` : "");
+      toast(created.invitation_token ? "دعوت‌نامه ساخته شد؛ لینک دعوت را برای کارمند بفرستید." : "کارمند به کافه اضافه شد.");
+      await load();
+    } catch (error) {
+      toast(errorText(error, "افزودن کارمند در سرور ناموفق بود."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleActive = async (employee: BackendEmployee) => {
+    const next = !employee.is_active;
+    if (!next && !window.confirm(`حساب ${backendEmployeeLabel(employee)} غیرفعال شود؟ نشست‌های فعالش هم باطل می‌شود.`)) return;
+    setBusy(true);
+    try {
+      await updateCafeEmployee(cafeSlug, employee.id, { is_active: next });
+      toast(next ? "حساب کارمند فعال شد." : "حساب کارمند غیرفعال و نشست‌هایش باطل شد.");
+      await load();
+    } catch (error) {
+      toast(errorText(error, "تغییر وضعیت کارمند ناموفق بود."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveEdit = async () => {
+    if (!editing) return;
+    setBusy(true);
+    try {
+      await updateCafeEmployee(cafeSlug, editing.id, { role: editing.role, is_active: editing.is_active });
+      setEditing(null);
+      toast("اطلاعات کارمند در سرور ذخیره شد.");
+      await load();
+    } catch (error) {
+      toast(errorText(error, "ویرایش کارمند در سرور ناموفق بود."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resend = async (employee: BackendEmployee) => {
+    setBusy(true);
+    try {
+      const data = await resendCafeEmployeeInvite(cafeSlug, employee.id);
+      setInviteLink(data?.invitation_token ? `${window.location.origin}/invite/${data.invitation_token}` : "");
+      toast(data?.invitation_token ? "دعوت‌نامه تازه ساخته شد." : "دعوت‌نامه دوباره ارسال شد.");
+      await load();
+    } catch (error) {
+      toast(errorText(error, "ارسال مجدد دعوت‌نامه ناموفق بود."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revoke = async (employee: BackendEmployee) => {
+    if (!window.confirm(`نشست‌های فعال ${backendEmployeeLabel(employee)} باطل شود؟`)) return;
+    setBusy(true);
+    try {
+      await revokeCafeEmployeeSessions(cafeSlug, employee.id);
+      toast("نشست‌های کارمند باطل شد.");
+    } catch (error) {
+      toast(errorText(error, "باطل کردن نشست‌ها ناموفق بود."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return <section className="cw-page">
+    <div className="cw-page-heading">
+      <div><span className="cw-eyebrow">TEAM ACCESS</span><h1>کاربران کافه</h1><p>اطلاعات، نقش و وضعیت حساب‌های کارکنان مستقیماً از سرور خوانده و در سرور ذخیره می‌شود.</p></div>
+      <button className="cw-button cw-button-primary" onClick={() => { setShowForm(value => !value); setInviteLink(""); }} disabled={busy}><Plus size={17}/> افزودن کارمند</button>
+    </div>
+    <div className="cw-demo-banner"><ShieldCheck size={16}/> دسترسی‌ها در سرور کنترل می‌شود؛ فقط مدیر کافه می‌تواند کارکنان را اضافه یا ویرایش کند.</div>
+    {showForm && <div className="cw-panel">
+      <div className="cw-panel-heading"><div><h2>افزودن کارمند</h2><p>با نام کاربریِ حساب موجود، یا با شماره موبایل و دعوت‌نامه یک‌بارمصرف اضافه کنید.</p></div><button className="cw-icon-button" onClick={() => setShowForm(false)}><X size={17}/></button></div>
+      <div className="cw-addon-create">
+        <CustomSelect value={mode} onChange={value => { setMode(value as "username" | "phone"); setIdentifier(""); }} options={[{ label: "نام کاربریِ حساب موجود", value: "username" }, { label: "شماره موبایل (دعوت‌نامه)", value: "phone" }]}/>
+        <input className="cw-input" dir="ltr" value={identifier} onChange={event => setIdentifier(event.target.value)} placeholder={mode === "username" ? "نام کاربری" : "شماره موبایل مثل 09120000000"}/>
+        <CustomSelect value={role} onChange={value => setRole(value as Exclude<BackendEmployeeRole, "manager">)} options={backendEmployeeRoleOptions}/>
+      </div>
+      <div className="cw-modal-actions"><button className="cw-button cw-button-primary" onClick={() => void create()} disabled={busy}>{busy ? "در حال ذخیره..." : mode === "phone" ? "ساخت دعوت‌نامه" : "افزودن کارمند"}</button></div>
+    </div>}
+    {inviteLink && <div className="cw-panel">
+      <div className="cw-panel-heading"><div><h2>لینک دعوت‌نامه</h2><p>این لینک تا ۷ روز معتبر است و فقط یک بار قابل استفاده است.</p></div><button className="cw-icon-button" onClick={() => setInviteLink("")}><X size={17}/></button></div>
+      <div className="cw-addon-create"><input className="cw-input" dir="ltr" readOnly value={inviteLink}/><button className="cw-button cw-button-primary" onClick={() => void copy(inviteLink)}>کپی لینک</button></div>
+    </div>}
+    <div className="cw-panel cw-team-panel">
+      {loading ? <div className="cw-empty cw-empty-compact"><Activity className="cw-spin" size={20}/><b>در حال دریافت کارکنان...</b></div> : rows.map(employee => <div className="cw-team-row" key={employee.id}>
+        <span className="cw-team-avatar">{backendEmployeeLabel(employee).slice(0, 1)}</span>
+        <div>
+          <b>{backendEmployeeLabel(employee)}</b>
+          <small>{employee.username && employee.phone ? `${employee.username} · ${employee.phone}` : employee.role === "manager" ? "مدیر کافه" : `شناسه کارمند ${employee.id}`}</small>
+          {employee.invitation_status === "pending" && <small>دعوت‌نامه در انتظار پذیرش است</small>}
+        </div>
+        <span className="cw-category-pill">{backendEmployeeRoleLabels[employee.role] || employee.role}</span>
+        <span className={"cw-status " + (employee.is_active ? "active" : "inactive")}>{employee.is_active ? "فعال" : "غیرفعال"}</span>
+        {employee.invitation_status === "pending" && <button className="cw-button cw-button-soft" onClick={() => void resend(employee)} disabled={busy}>ارسال مجدد دعوت</button>}
+        <button className="cw-icon-button" title="ویرایش کارمند" onClick={() => setEditing({ ...employee })} disabled={busy}><Pencil size={16}/></button>
+        <button className="cw-icon-button" title="باطل کردن نشست‌ها" onClick={() => void revoke(employee)} disabled={busy}><LogOut size={16}/></button>
+        <button className="cw-icon-button" title={employee.is_active ? "غیرفعال کردن" : "فعال کردن"} aria-label={employee.is_active ? "غیرفعال کردن" : "فعال کردن"} onClick={() => void toggleActive(employee)} disabled={busy}><ShieldCheck size={16}/></button>
+      </div>)}
+      {!loading && rows.length === 0 && <div className="cw-empty cw-empty-compact"><Users size={22}/><b>هنوز کارمندی ثبت نشده است</b><span>از دکمه افزودن کارمند شروع کنید.</span></div>}
+    </div>
+    <div className="cw-panel cw-permission-panel"><h2>نقش‌های سرور</h2><p>کنترل دسترسی‌ها سمت سرور اعمال می‌شود و این بخش فقط راهنماست.</p><div className="cw-permission-row"><span>مدیر: مدیریت کامل منو، موجودی، کارکنان و تنظیمات</span><span className="cw-status active">کامل</span></div><div className="cw-permission-row"><span>حسابدار: دفتر فروش، هزینه‌ها و گزارش‌ها</span><span className="cw-status active">مالی</span></div><div className="cw-permission-row"><span>صندوق‌دار و کارمند: ثبت فروش و مشاهده فاکتورهای خودش</span><span className="cw-status active">محدود</span></div></div>
+    {editing && <div className="cw-modal-backdrop" onMouseDown={() => setEditing(null)}><div className="cw-modal cw-staff-edit-modal" onMouseDown={event => event.stopPropagation()}>
+      <div className="cw-modal-head"><div><h2>ویرایش کارمند</h2><p>نام کاربری و شماره موبایل از حساب کاربری خوانده می‌شود.</p></div><button className="cw-icon-button" onClick={() => setEditing(null)}><X size={18}/></button></div>
+      <label className="cw-field-label">نام کاربری یا موبایل</label><input className="cw-input" dir="ltr" readOnly value={editing.username || editing.phone || `کارمند ${editing.id}`}/>
+      <label className="cw-field-label">نقش</label><CustomSelect value={editing.role} onChange={value => setEditing(current => current ? { ...current, role: value as BackendEmployeeRole } : current)} options={backendEmployeeEditRoleOptions}/>
+      <label className="cw-toggle-row"><span>حساب فعال باشد</span><input type="checkbox" checked={editing.is_active} onChange={event => setEditing(current => current ? { ...current, is_active: event.target.checked } : current)}/></label>
+      <div className="cw-modal-actions"><button className="cw-button cw-button-soft" onClick={() => setEditing(null)}>انصراف</button><button className="cw-button cw-button-primary" onClick={() => void saveEdit()} disabled={busy}>ذخیره تغییرات</button></div>
+    </div></div>}
+  </section>;
 }
 
 export default CafeWorkspace;

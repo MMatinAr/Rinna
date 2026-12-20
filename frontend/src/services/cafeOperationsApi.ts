@@ -354,6 +354,30 @@ export const fetchCafeProfile = (slug: string) =>
 export const patchCafeProfile = (slug: string, input: { name?: string; brand_color?: string }) =>
   cafeApiMutation<{ id: number; name: string; brand_color: string }>(cafePath(slug, "/me/"), "PATCH", input, "ذخیره تنظیمات کافه در سرور ناموفق بود.");
 
+// ---- Employees ----
+
+export type BackendEmployeeRole = "manager" | "accountant" | "cashier" | "employee";
+export type BackendEmployee = {
+  id: number; username: string; phone: string; role: BackendEmployeeRole; is_active: boolean;
+  invitation_status: string | null; created_at: string;
+  invitation_token?: string; invitation_expires_at?: string | null;
+};
+
+export const fetchCafeEmployees = (slug: string) =>
+  cafeApiGetAll<BackendEmployee>(cafePath(slug, "/employees/"));
+
+export const createCafeEmployee = (slug: string, input: { username?: string; phone?: string; role: BackendEmployeeRole }) =>
+  cafeApiMutation<BackendEmployee>(cafePath(slug, "/employees/"), "POST", input, "افزودن کارمند در سرور ناموفق بود.");
+
+export const updateCafeEmployee = (slug: string, id: number, input: { role?: BackendEmployeeRole; is_active?: boolean }) =>
+  cafeApiMutation<BackendEmployee>(cafePath(slug, `/employees/${id}/`), "PATCH", input, "ویرایش کارمند در سرور ناموفق بود.");
+
+export const resendCafeEmployeeInvite = (slug: string, id: number) =>
+  cafeApiMutation<{ invitation_token?: string; expires_at?: string }>(cafePath(slug, `/employees/${id}/resend-invite/`), "POST", {}, "ارسال مجدد دعوت‌نامه ناموفق بود.");
+
+export const revokeCafeEmployeeSessions = (slug: string, id: number) =>
+  cafeApiMutation<{ revoked: number }>(cafePath(slug, `/employees/${id}/revoke-sessions/`), "POST", {}, "باطل کردن نشست‌های کارمند ناموفق بود.");
+
 // ---- Inventory: ingredients & ledger ----
 
 export type BackendIngredient = {
