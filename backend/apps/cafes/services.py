@@ -1413,6 +1413,7 @@ def _ensure_stock_sufficient(*, cafe: Cafe, required, locked_ingredients) -> Non
             )
 
 
+@transaction.atomic
 def record_inventory_transaction(
     *,
     cafe: Cafe,

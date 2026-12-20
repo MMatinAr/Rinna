@@ -1,5 +1,5 @@
 import type { CafeAddon, CafeMenuItem } from "../data/cafeCatalog";
-import { cafeApiFetch, cafeApiGetAll, cafeApiJson, cafeApiMutation, cafeMediaUrl } from "./cafeApiClient";
+import { cafeApiFetch, cafeApiGetAll, cafeApiJson, cafeApiMutation, cafeMediaUrl, readApiError } from "./cafeApiClient";
 
 export type BackendTable = {
   id: number; name: string; table_number: number | string; is_active: boolean; capacity?: number | null;
@@ -278,6 +278,252 @@ export const fetchCafeProfile = (slug: string) =>
 
 export const patchCafeProfile = (slug: string, input: { name?: string; brand_color?: string }) =>
   cafeApiMutation<{ id: number; name: string; brand_color: string }>(cafePath(slug, "/me/"), "PATCH", input, "ذخیره تنظیمات کافه در سرور ناموفق بود.");
+
+// ---- Inventory: ingredients & ledger ----
+
+export type BackendIngredient = {
+  id: number; name: string; catalog_item: number | null; unit: string;
+  current_stock: string | number; low_stock_threshold: string | number;
+  average_cost: string | number; is_low_stock: boolean; is_active: boolean;
+};
+export type CafeInventoryRow = {
+  id?: string; backendId?: number; name: string; unit: string; qty: number; min: number; unitPrice?: number;
+};
+
+const UNIT_LABELS: Record<string, string> = {
+  gram: "گرم", kilogram: "کیلوگرم", milliliter: "میلی‌لیتر", liter: "لیتر", piece: "عدد"
+};
+const UNIT_CODES: Record<string, string> = {
+  "گرم": "gram", "کیلوگرم": "kilogram", "میلی‌لیتر": "milliliter", "لیتر": "liter", "عدد": "piece"
+};
+
+/** Persian inventory label for a backend unit code. */
+export function fromBackendUnit(code?: string | null): string {
+  return code ? UNIT_LABELS[code] || code : "";
+}
+
+/** Backend unit code for a Persian inventory label (falls back to "kilogram"). */
+export function toBackendUnit(label: string): string {
+  return UNIT_CODES[label.trim()] || "kilogram";
+}
+
+export const INVENTORY_UNIT_OPTIONS = ["کیلوگرم", "گرم", "لیتر", "میلی‌لیتر", "عدد"];
+
+const roundQty = (value: number) => Number(Number(value).toFixed(3));
+
+export function mapBackendIngredient(row: BackendIngredient): CafeInventoryRow {
+  return {
+    id: String(row.id), backendId: row.id, name: row.name, unit: fromBackendUnit(row.unit),
+    qty: Number(row.current_stock), min: Number(row.low_stock_threshold), unitPrice: Number(row.average_cost)
+  };
+}
+
+export const fetchCafeIngredients = (slug: string) =>
+  cafeApiGetAll<BackendIngredient>(cafePath(slug, "/inventory/ingredients/?active=true"));
+
+export const createCafeIngredient = (slug: string, input: { name: string; unit: string; min?: number }) =>
+  cafeApiMutation<BackendIngredient>(cafePath(slug, "/inventory/ingredients/"), "POST", {
+    name: input.name.trim(), unit: toBackendUnit(input.unit),
+    low_stock_threshold: String(Math.max(0, Number(input.min || 0)))
+  }, "ثبت ماده اولیه در سرور ناموفق بود.");
+
+export const updateCafeIngredient = (slug: string, id: number, input: { name?: string; unit?: string; low_stock_threshold?: number }) =>
+  cafeApiMutation<BackendIngredient>(cafePath(slug, `/inventory/ingredients/${id}/`), "PATCH", {
+    ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+    ...(input.unit !== undefined ? { unit: toBackendUnit(input.unit) } : {}),
+    ...(input.low_stock_threshold !== undefined ? { low_stock_threshold: String(input.low_stock_threshold) } : {})
+  }, "ویرایش ماده اولیه در سرور ناموفق بود.");
+
+export const deactivateCafeIngredient = (slug: string, id: number) =>
+  cafeApiMutation<void>(cafePath(slug, `/inventory/ingredients/${id}/`), "DELETE", undefined, "حذف ماده اولیه از سرور ناموفق بود.");
+
+export const createInventoryTransaction = (slug: string, input: { ingredient: number; type: "purchase" | "waste" | "adjustment"; quantity: number; notes?: string }) =>
+  cafeApiMutation<unknown>(cafePath(slug, "/inventory/transactions/"), "POST", {
+    ingredient: input.ingredient, transaction_type: input.type, quantity: String(roundQty(input.quantity)), notes: input.notes || ""
+  }, "ثبت گردش انبار در سرور ناموفق بود.");
+
+// ---- Suppliers & purchase receipts ----
+
+export type BackendSupplier = { id: number; name: string; phone?: string; contact_name?: string; notes?: string; is_active: boolean };
+export type BackendPurchaseReceiptItem = {
+  id: number; ingredient: number; ingredient_name: string; unit: string;
+  quantity: string | number; rejected_quantity?: string | number; discrepancy_note?: string;
+  unit_cost: string | number; line_total: string | number; created_at?: string;
+};
+export type BackendPurchaseReceipt = {
+  id: number; receipt_number: string; status: "active" | "voided"; supplier: number | null; supplier_name: string | null;
+  purchased_at: string; due_date: string | null; notes: string; total_amount: string | number;
+  items: BackendPurchaseReceiptItem[]; created_at: string; voided_at?: string | null; void_reason?: string;
+};
+export type CafePurchaseRecord = {
+  id: string; backendId?: number; name: string; quantity: number; unit: string; unitPrice: number;
+  supplier: string; createdAt: string; total?: number; status?: string; itemsText?: string;
+};
+
+export function mapBackendPurchaseReceipt(row: BackendPurchaseReceipt): CafePurchaseRecord {
+  const items = row.items || [];
+  const totalQty = items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+  return {
+    id: row.receipt_number, backendId: row.id,
+    name: items.map(item => item.ingredient_name).join("، ") || "رسید خرید",
+    quantity: totalQty,
+    unit: items[0] ? fromBackendUnit(items[0].unit) : "",
+    unitPrice: totalQty > 0 ? Number(row.total_amount) / totalQty : 0,
+    supplier: row.supplier_name || "",
+    createdAt: row.purchased_at || row.created_at,
+    total: Number(row.total_amount), status: row.status,
+    itemsText: items.map(item => `${item.ingredient_name}: ${Number(item.quantity)} ${fromBackendUnit(item.unit)}`).join("، ")
+  };
+}
+
+export const fetchCafeSuppliers = (slug: string) =>
+  cafeApiGetAll<BackendSupplier>(cafePath(slug, "/suppliers/?active=true"));
+
+export const createCafeSupplier = (slug: string, input: { name: string; phone?: string }) =>
+  cafeApiMutation<BackendSupplier>(cafePath(slug, "/suppliers/"), "POST", {
+    name: input.name.trim(), phone: input.phone || ""
+  }, "ثبت تأمین‌کننده در سرور ناموفق بود.");
+
+export const fetchPurchaseReceipts = (slug: string) =>
+  cafeApiGetAll<BackendPurchaseReceipt>(cafePath(slug, "/purchase-receipts/"));
+
+export const createPurchaseReceipt = (slug: string, input: { supplier_id?: number | null; notes?: string; lines: { ingredient: number; quantity: number; line_total: number }[] }) =>
+  cafeApiMutation<BackendPurchaseReceipt>(cafePath(slug, "/purchase-receipts/"), "POST", {
+    ...(input.supplier_id ? { supplier_id: input.supplier_id } : {}),
+    notes: input.notes || "",
+    lines: input.lines.map(line => ({
+      ingredient: line.ingredient, quantity: String(roundQty(line.quantity)), line_total: String(Number(line.line_total.toFixed(2)))
+    }))
+  }, "ثبت رسید خرید در سرور ناموفق بود.");
+
+export const voidPurchaseReceipt = (slug: string, id: number, reason = "") =>
+  cafeApiMutation<BackendPurchaseReceipt>(cafePath(slug, `/purchase-receipts/${id}/void/`), "POST", { reason }, "ابطال رسید خرید در سرور ناموفق بود.");
+
+// ---- Supply orders (roastery + distributor) ----
+
+export type BackendSupplyOrderItem = {
+  id: number; name: string; package_label: string; quantity: number;
+  received_quantity: number | null; rejected_quantity: number; shortfall_quantity: number | null;
+  discrepancy_note: string; unit_price: string | number; line_total: string | number;
+};
+export type BackendSupplyOrder = {
+  id: string; source: "roastery" | "distributor"; source_order_id: number; order_number: string;
+  supplier_id: number; supplier_name: string; status: string; status_display: string;
+  payment_status: string; subtotal: string | number; shipping_cost: string | number;
+  total: string | number; item_count: number; purchase_receipt_id: number | null;
+  purchase_receipt_number: string | null; received_at: string | null;
+  has_discrepancy: boolean; can_confirm_delivery: boolean; can_cancel: boolean;
+  items: BackendSupplyOrderItem[]; created_at: string; updated_at: string;
+};
+
+export const fetchSupplyOrders = (slug: string, params?: { status?: string; source?: string }) => {
+  const query = new URLSearchParams();
+  if (params?.status) query.set("status", params.status);
+  if (params?.source) query.set("source", params.source);
+  const suffix = query.toString();
+  return cafeApiGetAll<BackendSupplyOrder>(cafePath(slug, `/supply-orders/${suffix ? `?${suffix}` : ""}`));
+};
+
+export const confirmSupplyOrderDelivery = (
+  slug: string, orderId: string,
+  items?: { item_id: number; received_quantity: number; rejected_quantity?: number; discrepancy_note?: string }[]
+) =>
+  cafeApiMutation<BackendSupplyOrder>(cafePath(slug, `/supply-orders/${encodeURIComponent(orderId)}/confirm-delivery/`), "POST",
+    items ? { items: items.map(item => ({
+      item_id: item.item_id, received_quantity: String(roundQty(item.received_quantity)),
+      rejected_quantity: String(roundQty(item.rejected_quantity || 0)), discrepancy_note: item.discrepancy_note || ""
+    })) } : {},
+    "تأیید تحویل سفارش در سرور ناموفق بود.");
+
+export const cancelSupplyOrder = (slug: string, orderId: string) =>
+  cafeApiMutation<BackendSupplyOrder>(cafePath(slug, `/supply-orders/${encodeURIComponent(orderId)}/cancel/`), "POST", {}, "لغو سفارش در سرور ناموفق بود.");
+
+// ---- Menu price proposals ----
+
+export type BackendPriceProposal = {
+  id: number; target_type: string; target_id: number | null; target_name: string | null;
+  ingredient_name?: string; ingredient_unit?: string; purchase_receipt_number?: string | null;
+  old_unit_cost: string | number; new_unit_cost: string | number;
+  old_recipe_cost: string | number; new_recipe_cost: string | number;
+  current_price: string | number; suggested_price: string | number;
+  status: "pending" | "reviewed" | "dismissed"; note?: string; created_at: string;
+};
+
+export const fetchMenuPriceProposals = (slug: string, status?: "pending" | "reviewed" | "dismissed") =>
+  cafeApiGetAll<BackendPriceProposal>(cafePath(slug, `/menu-price-proposals/${status ? `?status=${status}` : ""}`));
+
+export const reviewMenuPriceProposal = (slug: string, id: number, action: "reviewed" | "dismissed") =>
+  cafeApiMutation<BackendPriceProposal>(cafePath(slug, `/menu-price-proposals/${id}/review/`), "POST", { action, note: "" }, "ثبت نتیجه بررسی پیشنهاد قیمت ناموفق بود.");
+
+// ---- Reports ----
+
+export type BackendSalesReport = {
+  from: string; to: string; group_by: string;
+  revenue: string | number; expense_total: string | number; net_profit: string | number; invoice_count: number;
+  payment_breakdown: BackendPaymentBreakdown;
+  buckets: { period: string; revenue: string | number; invoice_count: number }[];
+  invoices: { id: number; invoice_number: string; total_price: string | number; paid_at: string | null; payment_method: string }[];
+};
+export type BackendProductsReport = {
+  from: string; to: string; sort: string;
+  products: { cafe_product_id: number | null; product_title: string; quantity: number; revenue: string | number }[];
+};
+export type BackendInventoryReport = {
+  from: string; to: string; low_stock_count: number;
+  items: {
+    ingredient_id: number; name: string; unit: string; current_stock: string | number;
+    low_stock_threshold: string | number; average_cost: string | number; is_low_stock: boolean;
+    is_active: boolean; total_in: string | number; total_out: string | number; net_change: string | number;
+  }[];
+};
+export type BackendShiftsReport = {
+  from: string; to: string; totals: { total_sales: string | number; invoice_count: number; cash_variance: string | number };
+  shifts: {
+    id: number; cashier_id: number; cashier_name: string; status: string; register_label: string;
+    opening_cash: string | number; started_at: string; closed_at: string | null;
+    expected_cash: string | number | null; counted_cash: string | number | null; cash_variance: string | number | null;
+    total_sales: string | number; invoice_count: number; payment_breakdown: BackendPaymentBreakdown;
+  }[];
+};
+export type BackendExpensesReport = {
+  from: string; to: string; total: string | number;
+  categories: { category_id: number | null; category_name: string; total: string | number; count: number }[];
+};
+
+type ReportParams = Record<string, string | undefined>;
+
+const reportPath = (slug: string, name: string, params: ReportParams) => {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value) query.set(key, value);
+  const suffix = query.toString();
+  return cafePath(slug, `/reports/${name}/${suffix ? `?${suffix}` : ""}`);
+};
+
+export const fetchSalesReport = (slug: string, params: { from?: string; to?: string; groupBy?: string }) =>
+  cafeApiJson<BackendSalesReport>(reportPath(slug, "sales", { from: params.from, to: params.to, groupBy: params.groupBy }), {}, "دریافت گزارش فروش از سرور ناموفق بود.");
+
+export const fetchProductsReport = (slug: string, params: { from?: string; to?: string; sort?: string }) =>
+  cafeApiJson<BackendProductsReport>(reportPath(slug, "products", { from: params.from, to: params.to, sort: params.sort }), {}, "دریافت گزارش محصولات از سرور ناموفق بود.");
+
+export const fetchInventoryReport = (slug: string, params: { from?: string; to?: string }) =>
+  cafeApiJson<BackendInventoryReport>(reportPath(slug, "inventory", { from: params.from, to: params.to }), {}, "دریافت گزارش موجودی از سرور ناموفق بود.");
+
+export const fetchShiftsReport = (slug: string, params: { from?: string; to?: string }) =>
+  cafeApiJson<BackendShiftsReport>(reportPath(slug, "shifts", { from: params.from, to: params.to }), {}, "دریافت گزارش شیفت‌ها از سرور ناموفق بود.");
+
+export const fetchExpensesReport = (slug: string, params: { from?: string; to?: string }) =>
+  cafeApiJson<BackendExpensesReport>(reportPath(slug, "expenses", { from: params.from, to: params.to }), {}, "دریافت گزارش هزینه‌ها از سرور ناموفق بود.");
+
+export const fetchProfitabilityReport = (slug: string, params: { from?: string; to?: string; sort?: string }) =>
+  cafeApiJson<{ from: string; to: string; revenue: string | number; cogs_total: string | number; gross_profit: string | number; gross_margin_percent: string | number; invoice_count: number }>(
+    reportPath(slug, "profitability", { from: params.from, to: params.to, sort: params.sort }), {}, "دریافت گزارش سوددهی از سرور ناموفق بود.");
+
+/** Downloads a server-generated CSV report with the auth header attached. */
+export async function downloadReportCsv(slug: string, name: string, params: ReportParams): Promise<Blob> {
+  const response = await cafeApiFetch(reportPath(slug, name, { ...params, export: "csv" }));
+  if (!response.ok) throw new Error(await readApiError(response, "دریافت خروجی گزارش از سرور ناموفق بود."));
+  return response.blob();
+}
 
 /** Small helper to swallow network errors while keeping response failure visible to callers. */
 export async function safeResponse<T>(request: () => Promise<T>): Promise<{ ok: true; data: T } | { ok: false; error: unknown }> {

@@ -20,11 +20,17 @@ import CafeFinancePage from "./CafeFinancePage";
 import DigitalMenuStudio from "./DigitalMenuStudio";
 import { cafeApiFetch, getBackendAuthSession } from "../services/cafeApiClient";
 import {
-  addCafeInvoiceItem, checkoutCafeInvoice, closeCafeShift, createCafeInvoice, createCafeTable, deleteCafeTable,
-  errorText, fetchBackendMenu, fetchCafeExpenses, fetchCafeInvoices, fetchCafeProfile,
-  fetchCafeShifts, fetchCafeTables, finalizeCafeShift, mapBackendExpense, mapBackendInvoiceToSale,
-  mapBackendShift, mapBackendTable, openCafeShift, patchCafeProfile, payCafeOrder,
-  removeCafeInvoiceItem, updateCafeInvoice
+  addCafeInvoiceItem, cancelSupplyOrder, checkoutCafeInvoice, closeCafeShift, confirmSupplyOrderDelivery,
+  createCafeIngredient, createCafeInvoice, createCafeSupplier, createCafeTable, createInventoryTransaction,
+  createPurchaseReceipt, deleteCafeTable, downloadReportCsv, errorText, fetchBackendMenu, fetchCafeExpenses,
+  fetchCafeIngredients, fetchCafeInvoices, fetchCafeProfile, fetchCafeShifts, fetchCafeSuppliers, fetchCafeTables,
+  fetchExpensesReport, fetchMenuPriceProposals, fetchProductsReport, fetchPurchaseReceipts, fetchSalesReport,
+  fetchShiftsReport, fetchSupplyOrders, finalizeCafeShift, fromBackendPaymentMethod, fromBackendUnit,
+  INVENTORY_UNIT_OPTIONS, mapBackendExpense, mapBackendIngredient, mapBackendInvoiceToSale,
+  mapBackendPurchaseReceipt, mapBackendShift, mapBackendTable, openCafeShift, patchCafeProfile, payCafeOrder,
+  removeCafeInvoiceItem, reviewMenuPriceProposal, toBackendPaymentMethod, updateCafeInvoice,
+  type BackendExpensesReport, type BackendPriceProposal, type BackendProductsReport, type BackendSalesReport,
+  type BackendShiftsReport, type BackendSupplyOrder, type CafeInventoryRow, type CafePurchaseRecord
 } from "../services/cafeOperationsApi";
 import type { CafeAccount, CafeStaffAccount } from "../data/cafeOnboarding";
 import type { CafeCoffeePriceProposal } from "../services/coffeeMarketCafeBridge";
@@ -172,17 +178,19 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   const refreshBackend = useCallback(async () => {
     if (!backendMode) return;
     try {
-      const [invoices, shiftRows, expenseRows, tableRows, profile] = await Promise.all([
+      const [invoices, shiftRows, expenseRows, tableRows, profile, ingredientRows] = await Promise.all([
         fetchCafeInvoices(backendSlug),
         fetchCafeShifts(backendSlug),
         fetchCafeExpenses(backendSlug),
         fetchCafeTables(backendSlug),
-        fetchCafeProfile(backendSlug)
+        fetchCafeProfile(backendSlug),
+        fetchCafeIngredients(backendSlug)
       ]);
       setTransactions(invoices.filter(invoice => invoice.status === "paid").map(invoice => mapBackendInvoiceToSale(invoice, "صندوق")));
       setShifts(shiftRows.map(mapBackendShift));
       setExpenses(expenseRows.filter(row => row.status !== "voided").map(mapBackendExpense));
       setTables(tableRows.filter(row => row.is_active !== false).map(mapBackendTable));
+      setInventorySnapshot(ingredientRows.map(mapBackendIngredient));
       if (profile?.name) setCafeName(profile.name);
       if (profile?.brand_color && /^#[0-9a-fA-F]{6}$/.test(profile.brand_color)) setBrandColor(profile.brand_color);
     } catch (error) {
@@ -415,7 +423,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
       <div className="cw-content">
         <input ref={fileInput} type="file" accept="image/*" capture="environment" hidden onChange={(event) => scanMenuImage(event.target.files?.[0])}/>
         {page === "home" && (role === "accountant" ? <AccountantHomePage cafeName={cafeName} onNavigate={changePage} sales={transactions} expenses={expenses} inventory={inventorySnapshot}/> : <HomePage cafeName={cafeName} onNavigate={changePage} toast={setToast} sales={transactions} pendingSales={pendingInvoiceSnapshot} expenses={expenses} inventory={inventorySnapshot} shifts={shifts} role={role}/>)}
-        {page === "reports" && <ReportsPage toast={setToast} sales={transactions} expenses={expenses} shifts={shifts}/>}
+        {page === "reports" && <ReportsPage toast={setToast} sales={transactions} expenses={expenses} shifts={shifts} syncBackend={backendMode} cafeSlug={backendSlug}/>}
         {page === "accounting" && (tenantMode ? <CafeFinancePage cafeSlug={cafeAccount!.slug} brandColor={brandColor} dark={dark} onToast={setToast}/> : <AccountingPage sales={transactions} expenses={expenses} setExpenses={setExpenses} toast={setToast}/>)}
         
         {page === "menu" && <CafeMenuManagement
@@ -428,12 +436,12 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
           onRecipeSave={registerRecipeMaterials}
           toast={setToast}
           onScanMenu={() => fileInput.current?.click()}
-          materialsContent={<InventoryPage query={inventoryQuery} setQuery={setInventoryQuery} canEdit={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={scopedKey("inventory")}/>}
+          materialsContent={<InventoryPage query={inventoryQuery} setQuery={setInventoryQuery} canEdit={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={scopedKey("inventory")} syncBackend={backendMode} cafeSlug={backendSlug} onStockChange={setInventorySnapshot}/>}
         />}
-        {page === "inventory" && <InventoryPage query={inventoryQuery} setQuery={setInventoryQuery} canEdit={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={scopedKey("inventory")}/>}
+        {page === "inventory" && <InventoryPage query={inventoryQuery} setQuery={setInventoryQuery} canEdit={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={scopedKey("inventory")} syncBackend={backendMode} cafeSlug={backendSlug} onStockChange={setInventorySnapshot}/>}
         {page === "users" && <UsersPage staff={staff} setStaff={setStaff} cafeName={cafeName} toast={setToast}/>}
         {page === "digital" && <DigitalMenuStudio brandColor={brandColor} cafeName={cafeName} cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} storageKey={scopedKey("digital-menu-settings")} toast={setToast} onManageMenu={()=>changePage("menu")} onManageTables={()=>changePage("settings")}/>}
-        {page === "orders" && <OrdersPage canUpdate={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={tenantMode ? scopedKey("orders") : undefined} priceProposalStorageKey={tenantMode ? scopedKey("rinna-cafe-price-proposals") : undefined}/>}
+        {page === "orders" && <OrdersPage canUpdate={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={tenantMode ? scopedKey("orders") : undefined} priceProposalStorageKey={tenantMode ? scopedKey("rinna-cafe-price-proposals") : undefined} syncBackend={backendMode} cafeSlug={backendSlug} onSynced={refreshBackend}/>}
         {page === "procurement" && <CafeProcurementPage cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} onToast={setToast}/>}
         {page === "settings" && <SettingsPage cafeSlug={backendSlug} syncBackend={backendMode} onRefresh={refreshBackend} cafeName={cafeName} setCafeName={setCafeName} brandColor={brandColor} setBrandColor={setBrandColor} showColorPicker={showColorPicker} setShowColorPicker={setShowColorPicker} dark={dark} setDark={setDark} toast={setToast} tables={tables} setTables={setTables}/>}
         {page === "pos" && <PosPage syncBackend={backendMode} onSync={refreshBackend} cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} items={backendMode ? items.filter((item) => item.active && item.backendId) : items.filter((item) => item.active)} addonCatalog={addonCatalog} tables={tables} shifts={shifts} staffName={staffMember?.name || cafeAccount?.ownerName || "صندوقدار"} storageKey={scopedKey("pending-invoices")} transactions={transactions} activeInvoice={activeInvoice} setActiveInvoice={setActiveInvoice} onCheckout={(sale) => { setTransactions(current => [sale, ...current]); if(sale.shiftId) setShifts(current=>current.map(shift=>shift.id===sale.shiftId?{...shift,invoiceCount:shift.invoiceCount+1,total:shift.total+sale.total,paymentTotals:{...shift.paymentTotals,[sale.payment]:(shift.paymentTotals[sale.payment]||0)+sale.total},invoiceIds:[...shift.invoiceIds,sale.id]}:shift)); if(backendMode) void refreshBackend(); }} onNavigate={changePage} toast={setToast}/>}
@@ -498,23 +506,94 @@ function MetricCard({label,value,suffix,hint,icon,tone,onClick,live,trend}: {lab
 }
 function MiniStat({icon,label,value,hint}: {icon:ReactNode;label:string;value:string;hint:string}) { return <div className="cw-mini-stat"><i>{icon}</i><div><small>{label}</small><b>{value}</b><span>{hint}</span></div></div>; }
 
-function ReportsPage({toast,sales,expenses,shifts}:{toast:(message:string)=>void;sales:CafeSale[];expenses:CafeExpense[];shifts:CafeShift[]}) {
+function ReportsPage({toast,sales,expenses,shifts,syncBackend=false,cafeSlug=""}:{toast:(message:string)=>void;sales:CafeSale[];expenses:CafeExpense[];shifts:CafeShift[];syncBackend?:boolean;cafeSlug?:string}) {
  const [period,setPeriod]=useState("month"),[detail,setDetail]=useState("");
+ const [remote,setRemote]=useState<{sales:BackendSalesReport;products:BackendProductsReport;shifts:BackendShiftsReport;expenses:BackendExpensesReport}|null>(null);
+ const [loading,setLoading]=useState(false),[exporting,setExporting]=useState(false);
+ const range=useMemo(()=>{
+   const toDate=new Date();
+   const days=period==="week"?7:period==="year"?365:30;
+   const fromDate=new Date(toDate);fromDate.setDate(fromDate.getDate()-(days-1));
+   const toExclusive=new Date(toDate);toExclusive.setDate(toExclusive.getDate()+1);
+   const fmt=(date:Date)=>`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
+   return {from:fmt(fromDate),to:fmt(toExclusive)};
+ },[period]);
+ const groupBy=period==="year"?"month":"day";
+ useEffect(()=>{
+   if(!syncBackend||!cafeSlug)return;
+   let active=true;setLoading(true);
+   (async()=>{
+     try{
+       const [salesReport,productsReport,shiftsReport,expensesReport]=await Promise.all([
+         fetchSalesReport(cafeSlug,{from:range.from,to:range.to,groupBy}),
+         fetchProductsReport(cafeSlug,{from:range.from,to:range.to,sort:"revenue"}),
+         fetchShiftsReport(cafeSlug,{from:range.from,to:range.to}),
+         fetchExpensesReport(cafeSlug,{from:range.from,to:range.to})
+       ]);
+       if(active)setRemote({sales:salesReport,products:productsReport,shifts:shiftsReport,expenses:expensesReport});
+     }catch(error){if(active)toast(errorText(error,"دریافت گزارش‌ها از سرور ناموفق بود."));}
+     finally{if(active)setLoading(false);}
+   })();
+   return ()=>{active=false;};
+ },[syncBackend,cafeSlug,range.from,range.to,groupBy,toast]);
  const now=new Date(),start=new Date(now);
  if(period==="week")start.setDate(now.getDate()-7);else if(period==="month")start.setMonth(now.getMonth()-1);else start.setFullYear(now.getFullYear()-1);
  const inRange=(date:string)=>new Date(date)>=start&&new Date(date)<=now;
  const visible=sales.filter(s=>s.payment!=="pending"&&inRange(s.createdAt)),costs=expenses.filter(e=>inRange(e.date));
- const revenue=visible.reduce((n,s)=>n+s.total,0),expenseTotal=costs.reduce((n,e)=>n+e.amount,0),avg=visible.length?revenue/visible.length:0;
- const methods=[{id:"pos",label:"کارت‌خوان"},{id:"transfer",label:"کارت‌به‌کارت"},{id:"cash",label:"نقدی"},{id:"snapp",label:"اسنپ‌فود"}].map(m=>({...m,amount:visible.filter(s=>s.payment===m.id).reduce((n,s)=>n+s.total,0)}));
+ const serverSales=remote?.sales;
+ const revenue=syncBackend?(serverSales?Number(serverSales.revenue):0):visible.reduce((n,s)=>n+s.total,0);
+ const expenseTotal=syncBackend?(serverSales?Number(serverSales.expense_total):0):costs.reduce((n,e)=>n+e.amount,0);
+ const invoiceCount=syncBackend?(serverSales?Number(serverSales.invoice_count):0):visible.length;
+ const expenseRowCount=syncBackend?(remote?.expenses.categories||[]).reduce((n,c)=>n+Number(c.count||0),0):costs.length;
+ const avg=invoiceCount?revenue/invoiceCount:0;
+ const paymentLabel=(id:string)=>({pos:"کارت‌خوان",transfer:"کارت‌به‌کارت",cash:"نقدی",snapp:"اسنپ‌فود"} as Record<string,string>)[id]||id;
+ const baseMethods=[{id:"pos",label:"کارت‌خوان"},{id:"transfer",label:"کارت‌به‌کارت"},{id:"cash",label:"نقدی"},{id:"snapp",label:"اسنپ‌فود"}].map(m=>{
+   if(syncBackend){
+     const entry=serverSales?.payment_breakdown?.[toBackendPaymentMethod(m.id)];
+     return {...m,amount:Number(entry?.total||0)};
+   }
+   return {...m,amount:visible.filter(s=>s.payment===m.id).reduce((n,s)=>n+s.total,0)};
+ });
+ const knownCodes=new Set(["pos","transfer","cash","snapp"].map(id=>toBackendPaymentMethod(id)));
+ const methods=[...baseMethods,...(syncBackend&&serverSales?Object.entries(serverSales.payment_breakdown||{}).filter(([code])=>!knownCodes.has(code)).map(([code,entry])=>({id:code,label:code,amount:Number(entry?.total||0)})):[])];
  const periodLabel=period==="week"?"۷ روز گذشته":period==="year"?"۱۲ ماه گذشته":"۳۰ روز گذشته";
- const metrics=[{label:"فروش خالص",value:number(revenue),suffix:"تومان",hint:number(visible.length)+" فاکتور پرداخت‌شده",icon:<Wallet/>,tone:"green"},{label:"هزینه‌ها",value:number(expenseTotal),suffix:"تومان",hint:number(costs.length)+" هزینه ثبت‌شده",icon:<ArrowDownLeft/>,tone:"orange"},{label:"مانده پس از هزینه",value:number(revenue-expenseTotal),suffix:"تومان",hint:"فروش منهای هزینه‌های ثبت‌شده",icon:<TrendingUp/>,tone:"blue"},{label:"میانگین فاکتور",value:number(avg),suffix:"تومان",hint:"میانگین مبلغ فاکتورهای پرداخت‌شده",icon:<Receipt/>,tone:"violet"}];
+ const metrics=[{label:"فروش خالص",value:number(revenue),suffix:"تومان",hint:number(invoiceCount)+" فاکتور پرداخت‌شده",icon:<Wallet/>,tone:"green"},{label:"هزینه‌ها",value:number(expenseTotal),suffix:"تومان",hint:number(expenseRowCount)+" هزینه ثبت‌شده",icon:<ArrowDownLeft/>,tone:"orange"},{label:"مانده پس از هزینه",value:number(revenue-expenseTotal),suffix:"تومان",hint:"فروش منهای هزینه‌های ثبت‌شده",icon:<TrendingUp/>,tone:"blue"},{label:"میانگین فاکتور",value:number(avg),suffix:"تومان",hint:"میانگین مبلغ فاکتورهای پرداخت‌شده",icon:<Receipt/>,tone:"violet"}];
+ const reportShifts:CafeShift[]=syncBackend
+   ?(remote?.shifts.shifts||[]).filter(row=>row.status!=="open").map(row=>{
+     const paymentTotals:Record<string,number>={};
+     for(const [code,entry] of Object.entries(row.payment_breakdown||{}))paymentTotals[fromBackendPaymentMethod(code)]=Number(entry?.total||0);
+     return {id:String(row.id),cashierName:row.cashier_name,startedAt:row.started_at,endedAt:row.closed_at||undefined,status:row.status==="open"?"open":"closed",invoiceCount:Number(row.invoice_count||0),total:Number(row.total_sales||0),paymentTotals,invoiceIds:[],expectedCash:row.expected_cash===null||row.expected_cash===undefined?undefined:Number(row.expected_cash),countedCash:row.counted_cash===null||row.counted_cash===undefined?undefined:Number(row.counted_cash),cashVariance:row.cash_variance===null||row.cash_variance===undefined?undefined:Number(row.cash_variance),finalClose:row.status==="finalized"};
+   })
+   :shifts.filter(shift=>shift.status==="closed"&&inRange(shift.startedAt));
+ const reportInvoices=syncBackend
+   ?(serverSales?.invoices||[]).map(row=>({id:row.invoice_number,orderType:paymentLabel(fromBackendPaymentMethod(row.payment_method)),subtitle:row.paid_at?new Date(row.paid_at).toLocaleString("fa-IR"):"بدون تاریخ",total:Number(row.total_price)}))
+   :visible.map(s=>({id:s.id,orderType:s.orderType,subtitle:`${s.customer||"مشتری ثبت‌نشده"} · ${new Date(s.createdAt).toLocaleString("fa-IR")}`,total:s.total}));
+ const expenseCategories=remote?.expenses.categories||[];
+ const exportReport=async()=>{
+   if(syncBackend&&cafeSlug){
+     if(exporting)return;
+     setExporting(true);
+     try{
+       const blob=await downloadReportCsv(cafeSlug,"sales",{from:range.from,to:range.to,groupBy});
+       const url=URL.createObjectURL(blob);
+       const link=document.createElement("a");
+       link.href=url;link.download=`cafe-sales-${range.from}-${range.to}.csv`;link.click();
+       URL.revokeObjectURL(url);
+       toast("خروجی گزارش دریافت شد.");
+     }catch(error){toast(errorText(error,"دریافت خروجی گزارش از سرور ناموفق بود."));}
+     finally{setExporting(false);}
+     return;
+   }
+   toast("خروجی گزارش در مرحله بعدی اضافه می‌شود.");
+ };
  return <section className="cw-page">
-  <div className="cw-page-heading"><div><span className="cw-eyebrow">BUSINESS INSIGHTS</span><h1>گزارشات</h1><p>گزارش زنده از فاکتورها و هزینه‌های ثبت‌شده کافه.</p></div><div className="cw-heading-actions"><CustomSelect value={period} options={[{label:"۳۰ روز گذشته",value:"month"},{label:"۷ روز گذشته",value:"week"},{label:"۱۲ ماه گذشته",value:"year"}]} onChange={setPeriod}/><button className="cw-button cw-button-soft" onClick={()=>toast("خروجی گزارش در مرحله بعدی اضافه می‌شود.")}><Download size={15}/> خروجی گزارش</button></div></div>
+  <div className="cw-page-heading"><div><span className="cw-eyebrow">BUSINESS INSIGHTS</span><h1>گزارشات</h1><p>{loading?"در حال به‌روزرسانی گزارش…":syncBackend?"گزارش زنده از سرور رینا بر اساس فاکتورها و هزینه‌های ثبت‌شده کافه.":"گزارش زنده از فاکتورها و هزینه‌های ثبت‌شده کافه."}</p></div><div className="cw-heading-actions"><CustomSelect value={period} options={[{label:"۳۰ روز گذشته",value:"month"},{label:"۷ روز گذشته",value:"week"},{label:"۱۲ ماه گذشته",value:"year"}]} onChange={setPeriod}/><button className="cw-button cw-button-soft" disabled={exporting} onClick={()=>void exportReport()}><Download size={15}/> خروجی گزارش</button></div></div>
   <div className="cw-overview-grid">{metrics.map(metric=><MetricCard key={metric.label} {...metric} onClick={()=>setDetail(metric.label)} />)}</div>
-  {detail&&<div className="cw-panel"><div className="cw-panel-heading"><h2>جزئیات {detail}</h2><button className="cw-icon-button" onClick={()=>setDetail("")}><X size={17}/></button></div><p className="cw-muted">داده‌های این گزارش از {number(visible.length)} فاکتور پرداخت‌شده و {number(costs.length)} هزینه در بازه {periodLabel} محاسبه شده‌اند.</p></div>}
-  <div className="cw-home-grid"><div className="cw-panel"><div className="cw-panel-heading"><div><h2>ترکیب روش‌های پرداخت</h2><p>{periodLabel}</p></div></div>{methods.map(m=><div className="cw-account-method" key={m.id}><span>{m.label}</span><b>{money(m.amount)}</b></div>)}</div><div className="cw-panel"><div className="cw-panel-heading"><div><h2>خلاصه هزینه‌ها</h2><p>هزینه‌های ثبت‌شده در بازه انتخابی</p></div></div>{costs.slice(0,8).map(e=><div className="cw-account-method" key={e.id}><span><b>{e.title}</b><small>{e.category} · {new Date(e.date).toLocaleDateString("fa-IR")}</small></span><b>{money(e.amount)}</b></div>)}{!costs.length&&<div className="cw-empty cw-empty-compact">هزینه‌ای در این بازه ثبت نشده است.</div>}</div></div>
-  <div className="cw-panel cw-shift-summary"><div className="cw-panel-heading"><div><h2>عملکرد شیفت‌ها</h2><p>تعداد فاکتور و تفکیک روش پرداخت در هر شیفت</p></div></div>{shifts.filter(shift=>shift.status==="closed"&&inRange(shift.startedAt)).map(shift=><div className="cw-shift-report-row" key={shift.id}><div><b>{shift.finalClose?"جمع نهایی صندوق":"شیفت "+shift.cashierName}</b><small>{new Date(shift.startedAt).toLocaleString("fa-IR")}{shift.endedAt?" تا "+new Date(shift.endedAt).toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit"}):""} · {number(shift.invoiceCount)} فاکتور</small></div><div className="cw-shift-methods">{[{id:"cash",label:"نقدی"},{id:"pos",label:"کارت‌خوان"},{id:"transfer",label:"کارت‌به‌کارت"},{id:"snapp",label:"اسنپ‌فود"}].map(method=><span key={method.id}>{method.label}: {money(shift.paymentTotals[method.id]||0)}</span>)}</div><strong>{money(shift.total)}{shift.cashVariance!==undefined&&<small className="cw-shift-variance"> · اختلاف نقدی: {money(shift.cashVariance)}</small>}</strong></div>)}{!shifts.length&&<p className="cw-muted">پس از بستن شیفت، جزئیات آن در این گزارش ثبت می‌شود.</p>}</div>
-  <div className="cw-panel cw-report-table"><div className="cw-panel-heading"><div><h2>فاکتورهای بازه انتخابی</h2><p>{number(visible.length)} فاکتور پرداخت‌شده · {periodLabel}</p></div></div>{visible.slice(0,30).map(s=><div className="cw-account-method" key={s.id}><span><b>{s.id} · {s.orderType}</b><small>{s.customer||"مشتری ثبت‌نشده"} · {new Date(s.createdAt).toLocaleString("fa-IR")}</small></span><b>{money(s.total)}</b></div>)}{!visible.length&&<div className="cw-empty cw-empty-compact">در این بازه فاکتور پرداخت‌شده‌ای ثبت نشده است.</div>}</div>
+  {detail&&<div className="cw-panel"><div className="cw-panel-heading"><h2>جزئیات {detail}</h2><button className="cw-icon-button" onClick={()=>setDetail("")}><X size={17}/></button></div><p className="cw-muted">{syncBackend?`داده‌های این گزارش از سرور رینا در بازه ${periodLabel} محاسبه شده‌اند${serverSales?` (${number(serverSales.invoice_count)} فاکتور پرداخت‌شده)`:""}.`:`داده‌های این گزارش از ${number(visible.length)} فاکتور پرداخت‌شده و ${number(costs.length)} هزینه در بازه ${periodLabel} محاسبه شده‌اند.`}</p>{syncBackend&&serverSales&&serverSales.buckets.length>0&&serverSales.buckets.slice(0,12).map(bucket=><div className="cw-account-method" key={bucket.period}><span>{bucket.period}</span><b>{money(Number(bucket.revenue))} <small>({number(bucket.invoice_count)} فاکتور)</small></b></div>)}</div>}
+  <div className="cw-home-grid"><div className="cw-panel"><div className="cw-panel-heading"><div><h2>ترکیب روش‌های پرداخت</h2><p>{periodLabel}</p></div></div>{methods.map(m=><div className="cw-account-method" key={m.id}><span>{m.label}</span><b>{money(m.amount)}</b></div>)}</div><div className="cw-panel"><div className="cw-panel-heading"><div><h2>خلاصه هزینه‌ها</h2><p>هزینه‌های ثبت‌شده در بازه انتخابی</p></div></div>{syncBackend?expenseCategories.slice(0,8).map(category=><div className="cw-account-method" key={String(category.category_id??category.category_name)}><span><b>{category.category_name}</b><small>{number(category.count)} هزینه ثبت‌شده</small></span><b>{money(Number(category.total))}</b></div>):costs.slice(0,8).map(e=><div className="cw-account-method" key={e.id}><span><b>{e.title}</b><small>{e.category} · {new Date(e.date).toLocaleDateString("fa-IR")}</small></span><b>{money(e.amount)}</b></div>)}{!(syncBackend?expenseCategories.length:costs.length)&&<div className="cw-empty cw-empty-compact">هزینه‌ای در این بازه ثبت نشده است.</div>}</div></div>
+  {syncBackend&&remote&&remote.products.products.length>0&&<div className="cw-panel cw-report-table"><div className="cw-panel-heading"><div><h2>پرفروش‌ترین محصولات</h2><p>{periodLabel}</p></div></div>{remote.products.products.slice(0,8).map(product=><div className="cw-account-method" key={`${product.cafe_product_id}-${product.product_title}`}><span><b>{product.product_title}</b><small>{number(product.quantity)} فروش</small></span><b>{money(Number(product.revenue))}</b></div>)}</div>}
+  <div className="cw-panel cw-shift-summary"><div className="cw-panel-heading"><div><h2>عملکرد شیفت‌ها</h2><p>تعداد فاکتور و تفکیک روش پرداخت در هر شیفت</p></div></div>{reportShifts.map(shift=><div className="cw-shift-report-row" key={shift.id}><div><b>{shift.finalClose?"جمع نهایی صندوق":"شیفت "+shift.cashierName}</b><small>{new Date(shift.startedAt).toLocaleString("fa-IR")}{shift.endedAt?" تا "+new Date(shift.endedAt).toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit"}):""} · {number(shift.invoiceCount)} فاکتور</small></div><div className="cw-shift-methods">{[{id:"cash",label:"نقدی"},{id:"pos",label:"کارت‌خوان"},{id:"transfer",label:"کارت‌به‌کارت"},{id:"snapp",label:"اسنپ‌فود"}].map(method=><span key={method.id}>{method.label}: {money(shift.paymentTotals[method.id]||0)}</span>)}</div><strong>{money(shift.total)}{shift.cashVariance!==undefined&&<small className="cw-shift-variance"> · اختلاف نقدی: {money(shift.cashVariance)}</small>}</strong></div>)}{!reportShifts.length&&<p className="cw-muted">پس از بستن شیفت، جزئیات آن در این گزارش ثبت می‌شود.</p>}</div>
+  <div className="cw-panel cw-report-table"><div className="cw-panel-heading"><div><h2>فاکتورهای بازه انتخابی</h2><p>{number(invoiceCount)} فاکتور پرداخت‌شده · {periodLabel}</p></div></div>{reportInvoices.slice(0,30).map(s=><div className="cw-account-method" key={s.id}><span><b>{s.id} · {s.orderType}</b><small>{s.subtitle}</small></span><b>{money(s.total)}</b></div>)}{!reportInvoices.length&&<div className="cw-empty cw-empty-compact">در این بازه فاکتور پرداخت‌شده‌ای ثبت نشده است.</div>}</div>
  </section>;
 }
 
@@ -536,9 +615,10 @@ function AccountingPage({sales,expenses,setExpenses,toast}:{sales:CafeSale[];exp
  </section>;
 }
 
-function InventoryPage({query,setQuery,canEdit,toast,emptyInitial=false,storageKey}:{query:string;setQuery:(value:string)=>void;canEdit:boolean;toast:(message:string)=>void;emptyInitial?:boolean;storageKey?:string}) {
-  const [stock,setStock] = useState<{name:string;unit:string;qty:number;min:number;unitPrice?:number}[]>(()=>{try{const saved=storageKey?localStorage.getItem(storageKey):null;if(saved)return JSON.parse(saved) as {name:string;unit:string;qty:number;min:number;unitPrice?:number}[];return emptyInitial?[]:[{name:"دانه قهوه اسپرسو",unit:"کیلوگرم",qty:0.8,min:2},{name:"شیر پرچرب",unit:"لیتر",qty:3,min:8},{name:"سیروپ وانیل",unit:"بطری",qty:0.45,min:1},{name:"پودر شکلات",unit:"کیلوگرم",qty:4.2,min:1},{name:"شکر",unit:"کیلوگرم",qty:8,min:2}];}catch{return [];}});
-  useEffect(()=>{if(storageKey)localStorage.setItem(storageKey,JSON.stringify(stock));},[stock,storageKey]);
+function InventoryPage({query,setQuery,canEdit,toast,emptyInitial=false,storageKey,syncBackend=false,cafeSlug="",onStockChange}:{query:string;setQuery:(value:string)=>void;canEdit:boolean;toast:(message:string)=>void;emptyInitial?:boolean;storageKey?:string;syncBackend?:boolean;cafeSlug?:string;onStockChange?:(rows:CafeInventoryRow[])=>void}) {
+  const [stock,setStock] = useState<CafeInventoryRow[]>(()=>{try{const saved=storageKey?localStorage.getItem(storageKey):null;if(saved)return JSON.parse(saved) as CafeInventoryRow[];return emptyInitial?[]:[{name:"دانه قهوه اسپرسو",unit:"کیلوگرم",qty:0.8,min:2},{name:"شیر پرچرب",unit:"لیتر",qty:3,min:8},{name:"سیروپ وانیل",unit:"بطری",qty:0.45,min:1},{name:"پودر شکلات",unit:"کیلوگرم",qty:4.2,min:1},{name:"شکر",unit:"کیلوگرم",qty:8,min:2}];}catch{return [];}});
+  const [busy,setBusy]=useState(false);
+  useEffect(()=>{if(storageKey&&!syncBackend)localStorage.setItem(storageKey,JSON.stringify(stock));},[stock,storageKey,syncBackend]);
   const [filter,setFilter]=useState("all");
   const [showAdd,setShowAdd]=useState(false);
   const [materialStep,setMaterialStep]=useState<1|2|3>(1);
@@ -553,37 +633,108 @@ function InventoryPage({query,setQuery,canEdit,toast,emptyInitial=false,storageK
   const [purchaseTotal,setPurchaseTotal]=useState("");
   const [purchaseSupplier,setPurchaseSupplier]=useState("");
   const purchaseStorageKey=(storageKey||"rinna-inventory")+":purchases";
-  const [purchaseRecords,setPurchaseRecords]=useState<{id:string;name:string;quantity:number;unit:string;unitPrice:number;supplier:string;createdAt:string}[]>(()=>{try{return JSON.parse(localStorage.getItem(purchaseStorageKey)||"[]");}catch{return [];}});
-  useEffect(()=>{localStorage.setItem(purchaseStorageKey,JSON.stringify(purchaseRecords));},[purchaseRecords,purchaseStorageKey]);
+  const [purchaseRecords,setPurchaseRecords]=useState<CafePurchaseRecord[]>(()=>{try{return JSON.parse(localStorage.getItem(purchaseStorageKey)||"[]");}catch{return [];}});
+  useEffect(()=>{if(!syncBackend)localStorage.setItem(purchaseStorageKey,JSON.stringify(purchaseRecords));},[purchaseRecords,purchaseStorageKey,syncBackend]);
+  const loadServerInventory=useCallback(async()=>{
+    if(!syncBackend||!cafeSlug)return;
+    const [ingredientRows,receiptRows]=await Promise.all([fetchCafeIngredients(cafeSlug),fetchPurchaseReceipts(cafeSlug)]);
+    const mappedStock=ingredientRows.map(mapBackendIngredient);
+    setStock(mappedStock);
+    setPurchaseRecords(receiptRows.map(mapBackendPurchaseReceipt));
+    onStockChange?.(mappedStock);
+  },[syncBackend,cafeSlug,onStockChange]);
+  useEffect(()=>{
+    if(!syncBackend||!cafeSlug)return;
+    let active=true;
+    (async()=>{
+      try{
+        const [ingredientRows,receiptRows]=await Promise.all([fetchCafeIngredients(cafeSlug),fetchPurchaseReceipts(cafeSlug)]);
+        if(!active)return;
+        const mappedStock=ingredientRows.map(mapBackendIngredient);
+        setStock(mappedStock);
+        setPurchaseRecords(receiptRows.map(mapBackendPurchaseReceipt));
+        onStockChange?.(mappedStock);
+      }catch(error){if(active)toast(errorText(error,"دریافت موجودی از سرور ناموفق بود."));}
+    })();
+    return ()=>{active=false;};
+  },[syncBackend,cafeSlug,toast,onStockChange]);
   const visible=stock.filter(item=>item.name.includes(query) && (filter==="all" || (filter==="low" ? item.qty<=item.min : item.qty>item.min)));
-  const addStock=()=>{
+  const addStock=async()=>{
     const purchaseQty=Number(newPurchaseQty),purchaseTotal=Number(newPurchaseTotal);
     if(!newName.trim()){toast("نام ماده اولیه را وارد کنید.");return;}
     if(stock.some(item=>item.name.trim()===newName.trim())){toast("این ماده اولیه قبلاً ثبت شده است.");return;}
     if(!(purchaseQty>0)||!(purchaseTotal>=0)||!Number.isFinite(purchaseQty)||!Number.isFinite(purchaseTotal)){toast("مقدار و قیمت خرید معتبر وارد کنید.");return;}
-    const unitPrice=purchaseTotal/purchaseQty;
     const openingQty=Math.max(0,Number(newQty));
+    if(syncBackend&&cafeSlug){
+      if(busy)return;
+      setBusy(true);
+      try{
+        const created=await createCafeIngredient(cafeSlug,{name:newName.trim(),unit:newUnit,min:Math.max(0,Number(newMin))});
+        if(openingQty>0){await createInventoryTransaction(cafeSlug,{ingredient:created.id,type:"adjustment",quantity:openingQty,notes:"موجودی اولیه"});}
+        await createPurchaseReceipt(cafeSlug,{lines:[{ingredient:created.id,quantity:purchaseQty,line_total:purchaseTotal}],notes:"خرید اولیه ماده اولیه"});
+        await loadServerInventory();
+        setNewName("");setNewQty("0");setNewMin("1");setNewPurchaseQty("1");setNewPurchaseTotal("");setMaterialStep(1);setShowAdd(false);toast("ماده اولیه ثبت شد و رسید خرید در سرور ثبت گردید.");
+      }catch(error){toast(errorText(error,"ثبت ماده اولیه در سرور ناموفق بود."));}
+      finally{setBusy(false);}
+      return;
+    }
+    const unitPrice=purchaseTotal/purchaseQty;
     setStock(current=>{const next=[{name:newName.trim(),unit:newUnit,qty:Number((openingQty+purchaseQty).toFixed(3)),min:Math.max(0,Number(newMin)),unitPrice},...current];window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});
     setPurchaseRecords(current=>[{id:"buy-"+Date.now(),name:newName.trim(),quantity:purchaseQty,unit:newUnit,unitPrice,supplier:"",createdAt:new Date().toISOString()},...current]);
     setNewName("");setNewQty("0");setNewMin("1");setNewPurchaseQty("1");setNewPurchaseTotal("");setMaterialStep(1);setShowAdd(false);toast("ماده اولیه با قیمت خرید ثبت شد.");
   };
-  const adjust=(name:string,delta:number)=>{setStock(current=>{const next=current.map(item=>item.name===name?{...item,qty:Math.max(0,Number((item.qty+delta).toFixed(2)))}:item);window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});toast("موجودی " + name + " به‌روزرسانی شد.");};
-  const receivePurchase=()=>{
+  const adjust=async(name:string,delta:number)=>{
+    const target=stock.find(item=>item.name===name);
+    if(!target)return;
+    if(syncBackend&&cafeSlug){
+      if(!target.backendId){toast("این ماده اولیه در سرور ثبت نشده است.");return;}
+      if(busy)return;
+      setBusy(true);
+      try{
+        await createInventoryTransaction(cafeSlug,{ingredient:target.backendId,type:"adjustment",quantity:delta,notes:delta>0?"افزایش موجودی توسط مدیر":"کاهش موجودی توسط مدیر"});
+        await loadServerInventory();
+        toast("موجودی " + name + " به‌روزرسانی شد.");
+      }catch(error){toast(errorText(error,"به‌روزرسانی موجودی در سرور ناموفق بود."));}
+      finally{setBusy(false);}
+      return;
+    }
+    setStock(current=>{const next=current.map(item=>item.name===name?{...item,qty:Math.max(0,Number((item.qty+delta).toFixed(2)))}:item);window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});toast("موجودی " + name + " به‌روزرسانی شد.");
+  };
+  const receivePurchase=async()=>{
     const qty=Number(purchaseQty),total=Number(purchaseTotal),unitPrice=qty>0?total/qty:0,target=stock.find(item=>item.name===purchaseTarget);
     if(!target||!(qty>0)||total<0||!Number.isFinite(qty)||!Number.isFinite(total)||!Number.isFinite(unitPrice)){toast("ماده، مقدار خرید و قیمت کل معتبر وارد کنید.");return;}
+    if(syncBackend&&cafeSlug){
+      if(!target.backendId){toast("این ماده اولیه در سرور ثبت نشده است.");return;}
+      if(busy)return;
+      setBusy(true);
+      try{
+        let supplierId:number|null=null;
+        const supplierName=purchaseSupplier.trim();
+        if(supplierName){
+          const suppliers=await fetchCafeSuppliers(cafeSlug);
+          const match=suppliers.find(entry=>entry.name.trim()===supplierName);
+          supplierId=match?match.id:(await createCafeSupplier(cafeSlug,{name:supplierName})).id;
+        }
+        await createPurchaseReceipt(cafeSlug,{supplier_id:supplierId,lines:[{ingredient:target.backendId,quantity:qty,line_total:total}],notes:"ثبت خرید ماده اولیه"});
+        await loadServerInventory();
+        setPurchaseTarget("");setPurchaseQty("1");setPurchaseTotal("");setPurchaseSupplier("");toast("رسید خرید ثبت و موجودی ماده اولیه افزایش یافت.");
+      }catch(error){toast(errorText(error,"ثبت رسید خرید در سرور ناموفق بود."));}
+      finally{setBusy(false);}
+      return;
+    }
     setStock(current=>{const next=current.map(item=>{if(item.name!==purchaseTarget)return item;const oldPrice=Number(item.unitPrice||0);const historical=purchaseRecords.filter(record=>record.name===item.name);const historyQty=historical.reduce((sum,record)=>sum+record.quantity,0);const historyValue=historical.reduce((sum,record)=>sum+record.quantity*record.unitPrice,0);const knownQty=oldPrice>0?item.qty:historyQty;const knownValue=oldPrice>0?item.qty*oldPrice:historyValue;const averagePrice=(knownQty+qty)>0?(knownValue+qty*unitPrice)/(knownQty+qty):unitPrice;return {...item,qty:Number((item.qty+qty).toFixed(3)),unitPrice:Number(averagePrice.toFixed(4))};});window.dispatchEvent(new CustomEvent("rinna-inventory-updated",{detail:{key:storageKey,stock:next}}));return next;});
     setPurchaseRecords(current=>[{id:"buy-"+Date.now(),name:target.name,quantity:qty,unit:target.unit,unitPrice,supplier:purchaseSupplier.trim(),createdAt:new Date().toISOString()},...current]);
     setPurchaseTarget("");setPurchaseQty("1");setPurchaseTotal("");setPurchaseSupplier("");toast("رسید خرید ثبت و موجودی ماده اولیه افزایش یافت.");
   };
   return <section className="cw-page">
     <div className="cw-page-heading"><div><span className="cw-eyebrow">INVENTORY & PURCHASES</span><h1>مواد اولیه و ثبت خرید</h1><p>مواد مصرفی رسپی‌ها، موجودی انبار و رسید خرید را یکجا مدیریت کنید.</p></div>{canEdit&&<div className="cw-heading-actions"><button className="cw-button cw-button-soft" onClick={()=>setPurchaseTarget(stock[0]?.name||"")} disabled={!stock.length}><ShoppingBag size={16}/> ثبت خرید</button><button className="cw-button cw-button-primary" onClick={()=>setShowAdd(value=>!value)}><Plus size={17}/> افزودن ماده اولیه</button></div>}</div>
-    <div className="cw-demo-banner"><Sparkles size={16}/> مواد اولیه‌ای که در رسپی محصول یا افزودنی استفاده می‌کنید، با همین نام در این فهرست نگهداری می‌شوند. ثبت خرید، موجودی همان ماده را افزایش می‌دهد. داده‌ها فعلاً محلی و آزمایشی‌اند.</div>
-    {canEdit&&showAdd&&<div className="cw-panel cw-material-wizard"><div className="cw-panel-heading"><div><h2>ثبت ماده اولیه</h2><p>سه مرحله کوتاه برای تعریف ماده و قیمت خرید آن.</p></div><button className="cw-icon-button" onClick={()=>{setShowAdd(false);setMaterialStep(1);}}><X size={17}/></button></div><div className="cw-material-steps">{[{n:1,label:"مشخصات"},{n:2,label:"موجودی"},{n:3,label:"قیمت خرید"}].map(item=><button key={item.n} className={materialStep===item.n?"active":materialStep>item.n?"done":""} onClick={()=>setMaterialStep(item.n as 1|2|3)}><span>{materialStep>item.n?"✓":item.n}</span>{item.label}</button>)}</div>{materialStep===1&&<div className="cw-editor-grid"><div><label className="cw-field-label">نام ماده</label><input className="cw-input" value={newName} onChange={event=>setNewName(event.target.value)} placeholder="مثلاً شیر کم‌چرب"/></div><div><label className="cw-field-label">واحد انبار</label><CustomSelect value={newUnit} onChange={setNewUnit} options={["کیلوگرم","گرم","لیتر","میلی‌لیتر","بطری","عدد"].map(unit=>({label:unit,value:unit}))}/></div></div>}{materialStep===2&&<div className="cw-editor-grid"><div><label className="cw-field-label">موجودی اولیه ({newUnit})</label><input className="cw-input" type="number" min="0" value={newQty} onChange={event=>setNewQty(event.target.value)}/></div><div><label className="cw-field-label">حداقل موجودی ({newUnit})</label><input className="cw-input" type="number" min="0" value={newMin} onChange={event=>setNewMin(event.target.value)}/></div></div>}{materialStep===3&&<div className="cw-editor-grid"><div><label className="cw-field-label">مقدار خرید ({newUnit})</label><input className="cw-input" type="number" min="0" value={newPurchaseQty} onChange={event=>setNewPurchaseQty(event.target.value)}/></div><div><label className="cw-field-label">قیمت کل خرید (تومان)</label><input className="cw-input" type="number" min="0" value={newPurchaseTotal} onChange={event=>setNewPurchaseTotal(event.target.value)} placeholder="مثلاً ۵۰۰۰۰"/></div><div><label className="cw-field-label">قیمت هر {newUnit}</label><div className="cw-input cw-material-price-preview">{Number(newPurchaseQty)>0&&newPurchaseTotal?new Intl.NumberFormat("fa-IR").format(Math.round(Number(newPurchaseTotal)/Number(newPurchaseQty)))+" تومان":"پس از ورود قیمت محاسبه می‌شود"}</div></div></div>}<div className="cw-modal-actions">{materialStep>1&&<button className="cw-button cw-button-soft" onClick={()=>setMaterialStep(value=>(value-1) as 1|2|3)}>مرحله قبل</button>}{materialStep<3?<button className="cw-button cw-button-primary" disabled={materialStep===1&&!newName.trim()} onClick={()=>setMaterialStep(value=>(value+1) as 1|2|3)}>مرحله بعد</button>:<button className="cw-button cw-button-primary" onClick={addStock}>ثبت ماده اولیه</button>}</div></div>}
+    <div className="cw-demo-banner"><Sparkles size={16}/> {syncBackend?"مواد اولیه و رسیدهای خرید از سرور رینا بارگذاری می‌شوند. ثبت خرید، موجودی همان ماده را افزایش می‌دهد.":"مواد اولیه‌ای که در رسپی محصول یا افزودنی استفاده می‌کنید، با همین نام در این فهرست نگهداری می‌شوند. ثبت خرید، موجودی همان ماده را افزایش می‌دهد. داده‌ها فعلاً محلی و آزمایشی‌اند."}</div>
+    {canEdit&&showAdd&&<div className="cw-panel cw-material-wizard"><div className="cw-panel-heading"><div><h2>ثبت ماده اولیه</h2><p>سه مرحله کوتاه برای تعریف ماده و قیمت خرید آن.</p></div><button className="cw-icon-button" onClick={()=>{setShowAdd(false);setMaterialStep(1);}}><X size={17}/></button></div><div className="cw-material-steps">{[{n:1,label:"مشخصات"},{n:2,label:"موجودی"},{n:3,label:"قیمت خرید"}].map(item=><button key={item.n} className={materialStep===item.n?"active":materialStep>item.n?"done":""} onClick={()=>setMaterialStep(item.n as 1|2|3)}><span>{materialStep>item.n?"✓":item.n}</span>{item.label}</button>)}</div>{materialStep===1&&<div className="cw-editor-grid"><div><label className="cw-field-label">نام ماده</label><input className="cw-input" value={newName} onChange={event=>setNewName(event.target.value)} placeholder="مثلاً شیر کم‌چرب"/></div><div><label className="cw-field-label">واحد انبار</label><CustomSelect value={newUnit} onChange={setNewUnit} options={(syncBackend?INVENTORY_UNIT_OPTIONS:["کیلوگرم","گرم","لیتر","میلی‌لیتر","بطری","عدد"]).map(unit=>({label:unit,value:unit}))}/></div></div>}{materialStep===2&&<div className="cw-editor-grid"><div><label className="cw-field-label">موجودی اولیه ({newUnit})</label><input className="cw-input" type="number" min="0" value={newQty} onChange={event=>setNewQty(event.target.value)}/></div><div><label className="cw-field-label">حداقل موجودی ({newUnit})</label><input className="cw-input" type="number" min="0" value={newMin} onChange={event=>setNewMin(event.target.value)}/></div></div>}{materialStep===3&&<div className="cw-editor-grid"><div><label className="cw-field-label">مقدار خرید ({newUnit})</label><input className="cw-input" type="number" min="0" value={newPurchaseQty} onChange={event=>setNewPurchaseQty(event.target.value)}/></div><div><label className="cw-field-label">قیمت کل خرید (تومان)</label><input className="cw-input" type="number" min="0" value={newPurchaseTotal} onChange={event=>setNewPurchaseTotal(event.target.value)} placeholder="مثلاً ۵۰۰۰۰"/></div><div><label className="cw-field-label">قیمت هر {newUnit}</label><div className="cw-input cw-material-price-preview">{Number(newPurchaseQty)>0&&newPurchaseTotal?new Intl.NumberFormat("fa-IR").format(Math.round(Number(newPurchaseTotal)/Number(newPurchaseQty)))+" تومان":"پس از ورود قیمت محاسبه می‌شود"}</div></div></div>}<div className="cw-modal-actions">{materialStep>1&&<button className="cw-button cw-button-soft" onClick={()=>setMaterialStep(value=>(value-1) as 1|2|3)}>مرحله قبل</button>}{materialStep<3?<button className="cw-button cw-button-primary" disabled={materialStep===1&&!newName.trim()} onClick={()=>setMaterialStep(value=>(value+1) as 1|2|3)}>مرحله بعد</button>:<button className="cw-button cw-button-primary" disabled={busy} onClick={()=>void addStock()}>ثبت ماده اولیه</button>}</div></div>}
     <div className="cw-menu-toolbar"><div className="cw-search"><Search size={17}/><input value={query} onChange={event=>setQuery(event.target.value)} placeholder="جست‌وجوی ماده اولیه…"/></div><CustomSelect value={filter} onChange={setFilter} options={[{label:"همه وضعیت‌ها",value:"all"},{label:"رو به اتمام",value:"low"},{label:"موجودی مناسب",value:"ok"}]}/></div>
-    <div className="cw-table-wrap"><div className="cw-table-head inventory"><span>ماده اولیه</span><span>موجودی فعلی</span><span>حداقل موجودی</span><span>وضعیت</span><span>عملیات</span></div>{visible.map(item=><div className="cw-menu-row inventory" key={item.name}><div className="cw-product-cell"><div className="cw-product-thumb"><Package size={18}/></div><b>{item.name}</b></div><b>{item.qty} {item.unit}</b><span className="cw-muted">{item.min} {item.unit}</span><span className={"cw-status "+(item.qty<=item.min?"inactive":"active")}>{item.qty<=item.min?"نیازمند تأمین":"مناسب"}</span><div className="cw-row-actions">{canEdit&&<><button title="ثبت خرید برای این ماده" onClick={()=>{setPurchaseTarget(item.name);setPurchaseQty("1");setPurchaseTotal("");}}><ShoppingBag size={16}/></button><button title="افزایش موجودی" onClick={()=>adjust(item.name,1)}><Plus size={16}/></button><button title="کاهش موجودی" onClick={()=>adjust(item.name,-1)}><Minus size={16}/></button></>}</div></div>)}{visible.length===0&&<div className="cw-empty"><Search size={24}/><b>ماده اولیه‌ای پیدا نشد</b><span>عبارت جست‌وجو یا وضعیت را تغییر دهید.</span></div>}</div>
+    <div className="cw-table-wrap"><div className="cw-table-head inventory"><span>ماده اولیه</span><span>موجودی فعلی</span><span>حداقل موجودی</span><span>وضعیت</span><span>عملیات</span></div>{visible.map(item=><div className="cw-menu-row inventory" key={item.name}><div className="cw-product-cell"><div className="cw-product-thumb"><Package size={18}/></div><b>{item.name}</b></div><b>{item.qty} {item.unit}</b><span className="cw-muted">{item.min} {item.unit}</span><span className={"cw-status "+(item.qty<=item.min?"inactive":"active")}>{item.qty<=item.min?"نیازمند تأمین":"مناسب"}</span><div className="cw-row-actions">{canEdit&&<><button title="ثبت خرید برای این ماده" disabled={busy} onClick={()=>{setPurchaseTarget(item.name);setPurchaseQty("1");setPurchaseTotal("");}}><ShoppingBag size={16}/></button><button title="افزایش موجودی" disabled={busy} onClick={()=>void adjust(item.name,1)}><Plus size={16}/></button><button title="کاهش موجودی" disabled={busy} onClick={()=>void adjust(item.name,-1)}><Minus size={16}/></button></>}</div></div>)}{visible.length===0&&<div className="cw-empty"><Search size={24}/><b>ماده اولیه‌ای پیدا نشد</b><span>عبارت جست‌وجو یا وضعیت را تغییر دهید.</span></div>}</div>
     <div className="cw-table-footer"><span>{number(visible.length)} ماده اولیه</span><span>{number(purchaseRecords.length)} رسید خرید ثبت‌شده</span></div>
-    {purchaseRecords.length>0&&<div className="cw-panel cw-purchase-history"><div className="cw-panel-heading"><div><h2>آخرین رسیدهای خرید</h2><p>ورودی‌های ثبت‌شده برای مواد اولیه</p></div></div>{purchaseRecords.slice(0,5).map(record=><div className="cw-account-method" key={record.id}><span><b>{record.name}</b><small>{new Date(record.createdAt).toLocaleString("fa-IR")} {record.supplier?"· "+record.supplier:""}</small></span><b>+{number(record.quantity)} {record.unit}</b><span>{money(record.quantity*record.unitPrice)}</span></div>)}</div>}
-    {purchaseTarget&&<div className="cw-modal-backdrop" onMouseDown={()=>setPurchaseTarget("")}><div className="cw-modal cw-small-modal" onMouseDown={event=>event.stopPropagation()}><div className="cw-modal-head"><div><span className="cw-eyebrow">PURCHASE RECEIPT</span><h2>ثبت خرید ماده اولیه</h2><p>با ثبت رسید، موجودی همین ماده افزایش پیدا می‌کند.</p></div><button className="cw-icon-button" onClick={()=>setPurchaseTarget("")}><X size={18}/></button></div><label className="cw-field-label">ماده اولیه</label><CustomSelect value={purchaseTarget} onChange={setPurchaseTarget} options={stock.map(item=>({label:item.name,value:item.name,description:number(item.qty)+" "+item.unit+" موجود"}))}/><label className="cw-field-label">مقدار خرید ({stock.find(item=>item.name===purchaseTarget)?.unit||"واحد"})</label><input className="cw-input" type="number" min="0.001" step="0.001" value={purchaseQty} onChange={event=>setPurchaseQty(event.target.value)}/><label className="cw-field-label">قیمت کل خرید (تومان)</label><input className="cw-input cw-number-input" type="number" min="0" value={purchaseTotal} onChange={event=>setPurchaseTotal(event.target.value)} placeholder="مثلاً ۵۰۰۰۰"/><label className="cw-field-label">تأمین‌کننده (اختیاری)</label><input className="cw-input" value={purchaseSupplier} onChange={event=>setPurchaseSupplier(event.target.value)} placeholder="نام فروشنده یا تأمین‌کننده"/><div className="cw-modal-actions"><button className="cw-button cw-button-soft" onClick={()=>setPurchaseTarget("")}>انصراف</button><button className="cw-button cw-button-primary" onClick={receivePurchase}>ثبت رسید و افزایش موجودی</button></div></div></div>}
+    {purchaseRecords.length>0&&<div className="cw-panel cw-purchase-history"><div className="cw-panel-heading"><div><h2>آخرین رسیدهای خرید</h2><p>ورودی‌های ثبت‌شده برای مواد اولیه</p></div></div>{purchaseRecords.slice(0,5).map(record=><div className="cw-account-method" key={record.id}><span><b>{record.name}</b><small>{record.backendId?record.id+" · ":""}{new Date(record.createdAt).toLocaleString("fa-IR")} {record.supplier?"· "+record.supplier:""}{record.status==="voided"?" · ابطال‌شده":""}</small></span>{record.total!==undefined?<><b>{money(record.total)}</b><span>{number(record.quantity)} {record.unit}</span></>:<><b>+{number(record.quantity)} {record.unit}</b><span>{money(record.quantity*record.unitPrice)}</span></>}</div>)}</div>}
+    {purchaseTarget&&<div className="cw-modal-backdrop" onMouseDown={()=>setPurchaseTarget("")}><div className="cw-modal cw-small-modal" onMouseDown={event=>event.stopPropagation()}><div className="cw-modal-head"><div><span className="cw-eyebrow">PURCHASE RECEIPT</span><h2>ثبت خرید ماده اولیه</h2><p>با ثبت رسید، موجودی همین ماده افزایش پیدا می‌کند.</p></div><button className="cw-icon-button" onClick={()=>setPurchaseTarget("")}><X size={18}/></button></div><label className="cw-field-label">ماده اولیه</label><CustomSelect value={purchaseTarget} onChange={setPurchaseTarget} options={stock.map(item=>({label:item.name,value:item.name,description:number(item.qty)+" "+item.unit+" موجود"}))}/><label className="cw-field-label">مقدار خرید ({stock.find(item=>item.name===purchaseTarget)?.unit||"واحد"})</label><input className="cw-input" type="number" min="0.001" step="0.001" value={purchaseQty} onChange={event=>setPurchaseQty(event.target.value)}/><label className="cw-field-label">قیمت کل خرید (تومان)</label><input className="cw-input cw-number-input" type="number" min="0" value={purchaseTotal} onChange={event=>setPurchaseTotal(event.target.value)} placeholder="مثلاً ۵۰۰۰۰"/><label className="cw-field-label">تأمین‌کننده (اختیاری)</label><input className="cw-input" value={purchaseSupplier} onChange={event=>setPurchaseSupplier(event.target.value)} placeholder="نام فروشنده یا تأمین‌کننده"/><div className="cw-modal-actions"><button className="cw-button cw-button-soft" onClick={()=>setPurchaseTarget("")}>انصراف</button><button className="cw-button cw-button-primary" disabled={busy} onClick={()=>void receivePurchase()}>ثبت رسید و افزایش موجودی</button></div></div></div>}
   </section>;
 }
 function AddonsPage({addons,setAddons,toast,onRecipeSave,inventoryItems}:{addons:CafeAddon[];setAddons:Dispatch<SetStateAction<CafeAddon[]>>;toast:(message:string)=>void;onRecipeSave:(recipes:CafeIngredient[])=>void;inventoryItems:{name:string;unit:string;qty:number;min:number}[]}) {
@@ -625,30 +776,144 @@ function UsersPage({staff,setStaff,cafeName,toast}:{staff:CafeStaff[];setStaff:D
 export default CafeWorkspace;
 
 type CafeOrder = { id:string; supplier:string; date:string; items:string; total:number; status:"در انتظار تأیید"|"در حال آماده‌سازی"|"ارسال شده"|"تحویل شده" };
+type SupplyOrderView = {
+  id:string; orderNumber:string; source:""|"roastery"|"distributor"; supplier:string; date:string; itemsText:string;
+  total:number; subtotal:number; shippingCost:number; statusCode:string; statusLabel:string;
+  canConfirm:boolean; canCancel:boolean; hasDiscrepancy:boolean; paymentStatus:string;
+  receiptNumber:string|null; receivedAt:string|null; items:BackendSupplyOrder["items"];
+};
+const supplyStatusLabels: Record<string,string> = {"registered":"ثبت‌شده","pending":"در انتظار تأیید","accepted":"تأییدشده","processing":"در حال آماده‌سازی","shipped":"ارسال‌شده","delivered":"تحویل‌شده","cancelled":"لغوشده"};
+const demoSupplyStatusCodes: Record<CafeOrder["status"],string> = {"در انتظار تأیید":"pending","در حال آماده‌سازی":"processing","ارسال شده":"shipped","تحویل شده":"delivered"};
+const mapSupplyOrder = (row:BackendSupplyOrder):SupplyOrderView=>({
+  id:row.id, orderNumber:row.order_number, source:row.source, supplier:row.supplier_name, date:row.created_at,
+  itemsText:row.items.map(item=>`${item.name}${item.package_label?" ("+item.package_label+")":""} × ${number(item.quantity)}`).join("، "),
+  total:Number(row.total), subtotal:Number(row.subtotal||0), shippingCost:Number(row.shipping_cost||0),
+  statusCode:row.status, statusLabel:row.status_display||supplyStatusLabels[row.status]||row.status,
+  canConfirm:Boolean(row.can_confirm_delivery), canCancel:Boolean(row.can_cancel),
+  hasDiscrepancy:Boolean(row.has_discrepancy), paymentStatus:row.payment_status||"",
+  receiptNumber:row.purchase_receipt_number, receivedAt:row.received_at, items:row.items||[]
+});
+const mapDemoOrder = (order:CafeOrder):SupplyOrderView=>({
+  id:order.id, orderNumber:order.id, source:"", supplier:order.supplier, date:order.date, itemsText:order.items,
+  total:order.total, subtotal:order.total, shippingCost:0, statusCode:demoSupplyStatusCodes[order.status]||"pending",
+  statusLabel:order.status, canConfirm:false, canCancel:false, hasDiscrepancy:false, paymentStatus:"",
+  receiptNumber:null, receivedAt:null, items:[]
+});
+const mapBackendPriceProposal = (row:BackendPriceProposal):CafeCoffeePriceProposal => {
+  const previous = Number(row.current_price);
+  const current = Number(row.suggested_price);
+  const difference = current - previous;
+  return {
+    id:String(row.id), orderId:row.purchase_receipt_number||"",
+    productId:row.target_id!==null&&row.target_id!==undefined?String(row.target_id):"",
+    productName:row.target_name||"محصول",
+    roastery:row.ingredient_name?"بر اساس قیمت "+row.ingredient_name:"به‌روزرسانی بهای مواد",
+    previousPrice:previous, currentPrice:current, difference,
+    differencePercent:previous>0?Number((difference/previous*100).toFixed(1)):0,
+    createdAt:row.created_at, status:row.status
+  };
+};
 
-function OrdersPage({canUpdate,toast,emptyInitial=false,storageKey,priceProposalStorageKey}:{canUpdate:boolean;toast:(message:string)=>void;emptyInitial?:boolean;storageKey?:string;priceProposalStorageKey?:string}) {
+function OrdersPage({canUpdate,toast,emptyInitial=false,storageKey,priceProposalStorageKey,syncBackend=false,cafeSlug="",onSynced}:{canUpdate:boolean;toast:(message:string)=>void;emptyInitial?:boolean;storageKey?:string;priceProposalStorageKey?:string;syncBackend?:boolean;cafeSlug?:string;onSynced?:()=>Promise<void>|void}) {
   const [orders,setOrders] = useState<CafeOrder[]>(()=>{try{const saved=storageKey?localStorage.getItem(storageKey):null;if(saved)return JSON.parse(saved);return emptyInitial?[]:[{id:"RN-2048",supplier:"پخش قهوه آریا",date:"امروز · ۱۰:۲۴",items:"دانه قهوه، شیر، سیروپ",total:4850000,status:"در انتظار تأیید"},{id:"RN-2041",supplier:"لبنیات سپید",date:"دیروز · ۱۶:۱۰",items:"شیر پرچرب · ۲۴ عدد",total:2160000,status:"در حال آماده‌سازی"},{id:"RN-2036",supplier:"مواد اولیه باران",date:"۲ روز پیش",items:"شکلات، پودر کاکائو، شکر",total:1730000,status:"ارسال شده"}];}catch{return [];}});
+  const [remoteOrders,setRemoteOrders] = useState<BackendSupplyOrder[]>([]);
   const [priceProposals,setPriceProposals]=useState<CafeCoffeePriceProposal[]>(()=>{try{return priceProposalStorageKey?JSON.parse(localStorage.getItem(priceProposalStorageKey)||"[]"):[];}catch{return [];}});
-  useEffect(()=>{if(priceProposalStorageKey)localStorage.setItem(priceProposalStorageKey,JSON.stringify(priceProposals));},[priceProposals,priceProposalStorageKey]);
-  const reviewPriceProposal=(id:string,status:"reviewed"|"dismissed")=>{setPriceProposals(current=>current.map(proposal=>proposal.id===id?{...proposal,status}:proposal));toast(status==="reviewed"?"پیشنهاد تغییر قیمت برای بررسی ثبت شد.":"پیشنهاد تغییر قیمت رد شد.");};
-
-  useEffect(()=>{if(storageKey)localStorage.setItem(storageKey,JSON.stringify(orders));},[orders,storageKey]);
   const [filter,setFilter] = useState("all");
-  const [active,setActive] = useState<CafeOrder|null>(null);
-  const visible = orders.filter(order => filter==="all" || order.status===filter);
+  const [activeId,setActiveId] = useState<string|null>(null);
+  const [busy,setBusy] = useState(false);
+  const [loading,setLoading] = useState(false);
+  useEffect(()=>{if(priceProposalStorageKey&&!syncBackend)localStorage.setItem(priceProposalStorageKey,JSON.stringify(priceProposals));},[priceProposals,priceProposalStorageKey,syncBackend]);
+  useEffect(()=>{if(storageKey&&!syncBackend)localStorage.setItem(storageKey,JSON.stringify(orders));},[orders,storageKey,syncBackend]);
+
+  const loadRemoteOrders = useCallback(async()=>{
+    if(!syncBackend||!cafeSlug)return;
+    setLoading(true);
+    try{setRemoteOrders(await fetchSupplyOrders(cafeSlug));}
+    catch(error){toast(errorText(error,"دریافت سفارش‌های تأمین از سرور ناموفق بود."));}
+    finally{setLoading(false);}
+  },[syncBackend,cafeSlug,toast]);
+  const loadPriceProposals = useCallback(async()=>{
+    if(!syncBackend||!cafeSlug)return;
+    try{setPriceProposals((await fetchMenuPriceProposals(cafeSlug,"pending")).map(mapBackendPriceProposal));}
+    catch{setPriceProposals([]);}
+  },[syncBackend,cafeSlug]);
+  useEffect(()=>{
+    if(!syncBackend)return;
+    void loadRemoteOrders();
+    void loadPriceProposals();
+  },[syncBackend,loadRemoteOrders,loadPriceProposals]);
+
+  const reviewPriceProposal=async(id:string,status:"reviewed"|"dismissed")=>{
+    if(syncBackend&&cafeSlug){
+      if(busy)return;
+      setBusy(true);
+      try{
+        await reviewMenuPriceProposal(cafeSlug,Number(id),status);
+        setPriceProposals(current=>current.map(proposal=>proposal.id===id?{...proposal,status}:proposal));
+        toast(status==="reviewed"?"پیشنهاد تغییر قیمت برای بررسی ثبت شد.":"پیشنهاد تغییر قیمت رد شد.");
+      }catch(error){toast(errorText(error,"ثبت نتیجه بررسی پیشنهاد قیمت ناموفق بود."));}
+      finally{setBusy(false);}
+      return;
+    }
+    setPriceProposals(current=>current.map(proposal=>proposal.id===id?{...proposal,status}:proposal));
+    toast(status==="reviewed"?"پیشنهاد تغییر قیمت برای بررسی ثبت شد.":"پیشنهاد تغییر قیمت رد شد.");
+  };
+
+  const viewOrders = useMemo(()=>syncBackend?remoteOrders.map(mapSupplyOrder):orders.map(mapDemoOrder),[syncBackend,remoteOrders,orders]);
+  const statusMap = new Map<string,string>();
+  if(syncBackend)for(const row of remoteOrders)statusMap.set(row.status,row.status_display||supplyStatusLabels[row.status]||row.status);
+  const filterOptions = [{label:"همه سفارش‌ها",value:"all"},...(syncBackend?Array.from(statusMap,([value,label])=>({label,value})):["در انتظار تأیید","در حال آماده‌سازی","ارسال شده","تحویل شده"].map(status=>({label:status,value:demoSupplyStatusCodes[status as CafeOrder["status"]]})))];
+  const visible = viewOrders.filter(order => filter==="all" || order.statusCode===filter);
+  const active = viewOrders.find(order => order.id===activeId) || null;
+
   const advance = (id:string) => {
     const nextStatus = (status:CafeOrder["status"]):CafeOrder["status"] => status==="در انتظار تأیید" ? "در حال آماده‌سازی" : status==="در حال آماده‌سازی" ? "ارسال شده" : "تحویل شده";
     setOrders(current => current.map(order => order.id===id ? {...order,status:nextStatus(order.status)} : order));
-    setActive(current => current && current.id===id ? {...current,status:nextStatus(current.status)} : current);
     toast("وضعیت سفارش به‌روزرسانی شد.");
   };
+  const confirmDelivery = async(order:SupplyOrderView)=>{
+    if(!syncBackend||!cafeSlug)return;
+    const prompt = order.source==="roastery"?"با تأیید تحویل، رسید خرید ثبت و کالاها به انبار کافه اضافه می‌شوند. ادامه می‌دهید؟":"با تأیید تحویل، همه اقلام سفارش به انبار کافه اضافه می‌شوند. ادامه می‌دهید؟";
+    if(!window.confirm(prompt))return;
+    if(busy)return;
+    setBusy(true);
+    try{
+      const updated = await confirmSupplyOrderDelivery(cafeSlug,order.id);
+      setRemoteOrders(current=>current.map(row=>row.id===updated.id?updated:row));
+      toast("تحویل سفارش تأیید شد و کالاها به انبار وارد شدند.");
+      await onSynced?.();
+    }catch(error){toast(errorText(error,"تأیید تحویل سفارش ناموفق بود."));}
+    finally{setBusy(false);}
+  };
+  const cancelOrder = async(order:SupplyOrderView)=>{
+    if(!syncBackend||!cafeSlug)return;
+    if(!window.confirm("سفارش "+order.orderNumber+" لغو شود؟"))return;
+    if(busy)return;
+    setBusy(true);
+    try{
+      const updated = await cancelSupplyOrder(cafeSlug,order.id);
+      setRemoteOrders(current=>current.map(row=>row.id===updated.id?updated:row));
+      toast("سفارش لغو شد.");
+    }catch(error){toast(errorText(error,"لغو سفارش ناموفق بود."));}
+    finally{setBusy(false);}
+  };
+
   return <section className="cw-page">
-    <div className="cw-page-heading"><div><span className="cw-eyebrow">SUPPLIER PROCUREMENT</span><h1>سفارش‌های تأمین کافه</h1><p>سفارش‌های مواد اولیه از تأمین‌کنندگان را پیگیری کنید.</p></div><span className="cw-demo-tag">اطلاعات نمایشی</span></div>
-    <div className="cw-demo-banner"><ShoppingBag size={16}/> این بخش مربوط به خرید کافه از تأمین‌کنندگان است، نه سفارش مشتریان.</div>
-    {priceProposals.some(proposal=>proposal.status==="pending")&&<div className="cw-price-proposal-panel"><div className="cw-price-proposal-heading"><div><span className="cw-eyebrow">COFFEE COST UPDATE</span><h2>پیشنهادهای بازبینی قیمت منو</h2><p>قیمت خرید قهوه نسبت به خرید قبلی تغییر کرده است. قیمت فروش نوشیدنی‌های وابسته را بررسی کن.</p></div><span>{priceProposals.filter(proposal=>proposal.status==="pending").length} پیشنهاد جدید</span></div>{priceProposals.filter(proposal=>proposal.status==="pending").map(proposal=><div className="cw-price-proposal-row" key={proposal.id}><div><b>{proposal.productName}</b><small>{proposal.roastery} · {proposal.orderId}</small></div><div><span>قیمت قبلی</span><b>{money(proposal.previousPrice)}</b></div><div><span>قیمت جدید</span><b>{money(proposal.currentPrice)}</b></div><strong className={proposal.difference>0?"increase":"decrease"}>{proposal.difference>0?"+":"−"}{Math.abs(proposal.differencePercent).toLocaleString("fa-IR")}٪</strong><div className="cw-price-proposal-actions"><button onClick={()=>reviewPriceProposal(proposal.id,"reviewed")}>بررسی شد</button><button onClick={()=>reviewPriceProposal(proposal.id,"dismissed")}>رد پیشنهاد</button></div></div>)}</div>}
-    <div className="cw-menu-toolbar"><div className="cw-search"><Search size={17}/><span>سفارش‌های تأمین</span></div><CustomSelect value={filter} onChange={setFilter} options={[{label:"همه سفارش‌ها",value:"all"},...["در انتظار تأیید","در حال آماده‌سازی","ارسال شده","تحویل شده"].map(status=>({label:status,value:status}))]}/></div>
-    <div className="cw-panel cw-order-list">{visible.map(order=><div className="cw-order-row" key={order.id}><span className="cw-order-icon"><Package size={19}/></span><div><b>{order.supplier} · {order.id}</b><small>{order.items} · {order.date}</small></div><span className="cw-status active">{order.status}</span><b>{money(order.total)}</b><button aria-label="مشاهده سفارش" onClick={()=>setActive(order)}><ChevronLeft size={18}/></button></div>)}{visible.length===0&&<div className="cw-empty"><Package size={24}/><b>سفارشی در این وضعیت نیست</b></div>}</div>
-    {active&&<div className="cw-modal-backdrop" onMouseDown={()=>setActive(null)}><div className="cw-modal cw-small-modal" onMouseDown={event=>event.stopPropagation()}><div className="cw-modal-head"><div><span className="cw-eyebrow">ORDER DETAILS</span><h2>{active.id}</h2><p>{active.supplier}</p></div><button className="cw-icon-button" onClick={()=>setActive(null)}><X size={18}/></button></div><div className="cw-cost-preview"><span>اقلام سفارش</span><b>{active.items}</b></div><div className="cw-cost-preview"><span>مبلغ</span><b>{money(active.total)}</b></div><div className="cw-cost-preview"><span>وضعیت</span><b>{active.status}</b></div><div className="cw-modal-actions"><button className="cw-button cw-button-soft" onClick={()=>setActive(null)}>بستن</button>{canUpdate&&active.status!=="تحویل شده"&&<button className="cw-button cw-button-primary" onClick={()=>advance(active.id)}>مرحله بعدی</button>}</div></div></div>}
+    <div className="cw-page-heading"><div><span className="cw-eyebrow">SUPPLIER PROCUREMENT</span><h1>سفارش‌های تأمین کافه</h1><p>سفارش‌های مواد اولیه از تأمین‌کنندگان را پیگیری کنید.</p></div><span className="cw-demo-tag">{syncBackend?"متصل به سرور":"اطلاعات نمایشی"}</span></div>
+    <div className="cw-demo-banner"><ShoppingBag size={16}/> {syncBackend?"سفارش‌های خرید کافه از رستری‌ها و توزیع‌کنندگان؛ از این بخش تحویل سفارش را تأیید یا آن را لغو کنید.":"این بخش مربوط به خرید کافه از تأمین‌کنندگان است، نه سفارش مشتریان."}</div>
+    {priceProposals.some(proposal=>proposal.status==="pending")&&<div className="cw-price-proposal-panel"><div className="cw-price-proposal-heading"><div><span className="cw-eyebrow">COFFEE COST UPDATE</span><h2>پیشنهادهای بازبینی قیمت منو</h2><p>قیمت خرید قهوه نسبت به خرید قبلی تغییر کرده است. قیمت فروش نوشیدنی‌های وابسته را بررسی کن.</p></div><span>{priceProposals.filter(proposal=>proposal.status==="pending").length} پیشنهاد جدید</span></div>{priceProposals.filter(proposal=>proposal.status==="pending").map(proposal=><div className="cw-price-proposal-row" key={proposal.id}><div><b>{proposal.productName}</b><small>{proposal.roastery}{proposal.orderId?" · "+proposal.orderId:""}</small></div><div><span>قیمت قبلی</span><b>{money(proposal.previousPrice)}</b></div><div><span>قیمت جدید</span><b>{money(proposal.currentPrice)}</b></div><strong className={proposal.difference>0?"increase":"decrease"}>{proposal.difference>0?"+":"−"}{Math.abs(proposal.differencePercent).toLocaleString("fa-IR")}٪</strong><div className="cw-price-proposal-actions"><button disabled={busy} onClick={()=>void reviewPriceProposal(proposal.id,"reviewed")}>بررسی شد</button><button disabled={busy} onClick={()=>void reviewPriceProposal(proposal.id,"dismissed")}>رد پیشنهاد</button></div></div>)}</div>}
+    <div className="cw-menu-toolbar"><div className="cw-search"><Search size={17}/><span>سفارش‌های تأمین</span></div><CustomSelect value={filter} onChange={setFilter} options={filterOptions}/></div>
+    <div className="cw-panel cw-order-list">{visible.map(order=><div className="cw-order-row" key={order.id}><span className="cw-order-icon"><Package size={19}/></span><div><b>{order.supplier} · {order.orderNumber}</b><small>{order.itemsText||"بدون قلم"} · {syncBackend?new Date(order.date).toLocaleDateString("fa-IR"):order.date}{order.source?" · "+(order.source==="roastery"?"رستری":"توزیع‌کننده"):""}</small></div><span className="cw-status active">{order.statusLabel}</span><b>{money(order.total)}</b><button aria-label="مشاهده سفارش" onClick={()=>setActiveId(order.id)}><ChevronLeft size={18}/></button></div>)}{visible.length===0&&<div className="cw-empty"><Package size={24}/><b>{loading?"در حال دریافت سفارش‌ها…":"سفارشی در این وضعیت نیست"}</b></div>}</div>
+    {active&&<div className="cw-modal-backdrop" onMouseDown={()=>setActiveId(null)}><div className="cw-modal cw-small-modal" onMouseDown={event=>event.stopPropagation()}><div className="cw-modal-head"><div><span className="cw-eyebrow">ORDER DETAILS</span><h2>{active.orderNumber}</h2><p>{active.supplier}{active.source?" · "+(active.source==="roastery"?"سفارش رستری":"سفارش توزیع‌کننده"):""}</p></div><button className="cw-icon-button" onClick={()=>setActiveId(null)}><X size={18}/></button></div>
+      {active.items.length>0&&active.items.map(item=><div className="cw-cost-preview" key={item.id}><span>{item.name}{item.package_label?" ("+item.package_label+")":""} × {number(item.quantity)}</span><b>{money(Number(item.line_total))}</b></div>)}
+      {active.items.length===0&&<div className="cw-cost-preview"><span>اقلام سفارش</span><b>{active.itemsText}</b></div>}
+      <div className="cw-cost-preview"><span>مبلغ کالاها</span><b>{money(active.subtotal)}</b></div>
+      {active.shippingCost>0&&<div className="cw-cost-preview"><span>هزینه ارسال</span><b>{money(active.shippingCost)}</b></div>}
+      <div className="cw-cost-preview"><span>مبلغ نهایی</span><b>{money(active.total)}</b></div>
+      <div className="cw-cost-preview"><span>وضعیت سفارش</span><b>{active.statusLabel}</b></div>
+      {active.receiptNumber&&<div className="cw-cost-preview"><span>رسید خرید</span><b>{active.receiptNumber}</b></div>}
+      {active.hasDiscrepancy&&<div className="cw-cost-preview"><span>مغایرت در تحویل</span><b>دارد</b></div>}
+      <div className="cw-modal-actions"><button className="cw-button cw-button-soft" onClick={()=>setActiveId(null)}>بستن</button>{syncBackend&&active.canCancel&&<button className="cw-button cw-button-soft" disabled={busy} onClick={()=>void cancelOrder(active)}>لغو سفارش</button>}{syncBackend&&active.canConfirm&&<button className="cw-button cw-button-primary" disabled={busy} onClick={()=>void confirmDelivery(active)}>تأیید تحویل و ورود به انبار</button>}{!syncBackend&&canUpdate&&active.statusCode!=="delivered"&&<button className="cw-button cw-button-primary" onClick={()=>advance(active.id)}>مرحله بعدی</button>}</div></div></div>}
   </section>;
 }
 
