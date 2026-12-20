@@ -168,6 +168,16 @@ class RoasteryProductReviewViewSet(viewsets.ModelViewSet):
         ).select_related("user")
         if self.action in {"partial_update", "destroy"}:
             queryset = queryset.filter(user=self.request.user)
+        elif self.request.user.is_authenticated:
+            # Published reviews plus the caller's own review while pending.
+            queryset = queryset.filter(
+                Q(status=RoasteryProductReview.Status.APPROVED)
+                | Q(user=self.request.user)
+            )
+        else:
+            queryset = queryset.filter(
+                status=RoasteryProductReview.Status.APPROVED
+            )
         return queryset.order_by("-created_at", "-id")
 
     def get_serializer_class(self):

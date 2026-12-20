@@ -2280,13 +2280,21 @@ class CafeSupplyOrderViewSet(CafeAccessMixin, viewsets.ViewSet):
     def _filter_queryset(self, queryset, status_field):
         raw_from = self.request.query_params.get("from")
         raw_to = self.request.query_params.get("to")
-        try:
-            from_date = date.fromisoformat(raw_from) if raw_from else None
-            to_date = date.fromisoformat(raw_to) if raw_to else None
-        except ValueError:
-            raise ValidationError(
-                {"from": "تاریخ باید به شکل YYYY-MM-DD باشد."}
-            )
+        errors = {}
+        from_date = None
+        to_date = None
+        if raw_from:
+            try:
+                from_date = date.fromisoformat(raw_from)
+            except ValueError:
+                errors["from"] = "تاریخ شروع باید به شکل YYYY-MM-DD باشد."
+        if raw_to:
+            try:
+                to_date = date.fromisoformat(raw_to)
+            except ValueError:
+                errors["to"] = "تاریخ پایان باید به شکل YYYY-MM-DD باشد."
+        if errors:
+            raise ValidationError(errors)
         status_value = self.request.query_params.get("status")
         if status_value:
             queryset = queryset.filter(**{status_field: status_value})
@@ -2304,16 +2312,25 @@ class CafeSupplyOrderViewSet(CafeAccessMixin, viewsets.ViewSet):
 
         cafe = self.membership.cafe
         source_filter = request.query_params.get("source")
+        if source_filter and source_filter not in {"roastery", "distributor"}:
+            raise ValidationError(
+                {"source": "منبع سفارش باید roastery یا distributor باشد."}
+            )
         status_filter = request.query_params.get("status")
         if status_filter:
-            valid_statuses = list(
-                dict.fromkeys(
-                    [
-                        *RoasteryPurchaseOrder.Status.values,
-                        *DistributorOrder.Status.values,
-                    ]
+            if source_filter == "roastery":
+                valid_statuses = list(RoasteryPurchaseOrder.Status.values)
+            elif source_filter == "distributor":
+                valid_statuses = list(DistributorOrder.Status.values)
+            else:
+                valid_statuses = list(
+                    dict.fromkeys(
+                        [
+                            *RoasteryPurchaseOrder.Status.values,
+                            *DistributorOrder.Status.values,
+                        ]
+                    )
                 )
-            )
             if status_filter not in valid_statuses:
                 raise ValidationError(
                     {
@@ -2347,10 +2364,6 @@ class CafeSupplyOrderViewSet(CafeAccessMixin, viewsets.ViewSet):
             rows.extend(
                 serialize_supply_order("distributor", order)
                 for order in distributor_orders
-            )
-        if source_filter and source_filter not in {"roastery", "distributor"}:
-            raise ValidationError(
-                {"source": "منبع سفارش باید roastery یا distributor باشد."}
             )
         rows.sort(key=lambda row: row["created_at"], reverse=True)
         return Response(rows)

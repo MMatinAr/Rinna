@@ -64,8 +64,22 @@ def buyer_visible_roasteries() -> QuerySet[Roastery]:
             ),
             distinct=True,
         ),
-        rating_average=Round(Avg("products__reviews__rating"), 2),
-        rating_count=Count("products__reviews", distinct=True),
+        rating_average=Round(
+            Avg(
+                "products__reviews__rating",
+                filter=Q(
+                    products__reviews__status=RoasteryProductReview.Status.APPROVED
+                ),
+            ),
+            2,
+        ),
+        rating_count=Count(
+            "products__reviews",
+            filter=Q(
+                products__reviews__status=RoasteryProductReview.Status.APPROVED
+            ),
+            distinct=True,
+        ),
     )
 
 
@@ -85,8 +99,20 @@ def buyer_visible_products() -> QuerySet[RoasteryProduct]:
             )
         )
         .annotate(
-            rating_average=Round(Avg("reviews__rating"), 2),
-            rating_count=Count("reviews", distinct=True),
+            rating_average=Round(
+                Avg(
+                    "reviews__rating",
+                    filter=Q(
+                        reviews__status=RoasteryProductReview.Status.APPROVED
+                    ),
+                ),
+                2,
+            ),
+            rating_count=Count(
+                "reviews",
+                filter=Q(reviews__status=RoasteryProductReview.Status.APPROVED),
+                distinct=True,
+            ),
         )
     )
 
@@ -287,6 +313,11 @@ def place_order(
         subtotal += total_price
         lines.append((variant, item.quantity, total_price))
 
+    shipping_cost = (
+        Decimal("0.00")
+        if method.method_type == RoasteryShippingMethod.MethodType.PICKUP
+        else method.shipping_cost
+    )
     order = RoasteryPurchaseOrder.objects.create(
         roastery=cart.roastery,
         customer=cart.customer,
@@ -295,9 +326,10 @@ def place_order(
         shipping_method=method,
         shipping_method_name=method.name,
         shipping_method_type=method.method_type,
-        shipping_cost=method.shipping_cost,
+        shipping_cost=shipping_cost,
         subtotal=subtotal,
-        total_price=subtotal + method.shipping_cost,
+        total_price=subtotal + shipping_cost,
+        payment_status=RoasteryPurchaseOrder.PaymentStatus.UNPAID,
         inventory_deducted_at=timezone.now(),
         **delivery,
     )
@@ -310,7 +342,7 @@ def place_order(
                 order=order,
                 roastery_product_variant=variant,
                 product_name=variant.roastery_product.name,
-                package_size=f"{variant.quantity} {variant.get_unit_display()}",
+                package_size=variant.package_size_display(),
                 unit_price=variant.price,
                 quantity=quantity,
                 total_price=total_price,
@@ -611,7 +643,7 @@ def build_roastery_inventory_report(
                 "product_name": variant.roastery_product.name,
                 "product_code": variant.roastery_product.product_code or "",
                 "publication_status": variant.roastery_product.publication_status,
-                "package_size": f"{variant.quantity} {variant.get_unit_display()}",
+                "package_size": variant.package_size_display(),
                 "unit": variant.unit,
                 "stock_quantity": variant.stock_quantity,
                 "is_low_stock": is_low,
@@ -720,7 +752,60 @@ def add_review(
 
 
 def update_review(*, review: RoasteryProductReview, **fields) -> RoasteryProductReview:
+    """An edited review goes back to moderation and drops the old reply."""
     for field, value in fields.items():
         setattr(review, field, value)
-    review.save(update_fields=[*fields, "updated_at"])
+    review.status = RoasteryProductReview.Status.PENDING
+    review.reply = ""
+    review.replied_at = None
+    review.save(
+        update_fields=[
+            *fields,
+            "status",
+            "reply",
+            "replied_at",
+            "updated_at",
+        ]
+    )
     return review
+
+
+@transaction.atomic
+def moderate_review(
+    *, review: RoasteryProductReview, status: str
+) -> RoasteryProductReview:
+    """Approve or reject a review from the roastery workspace."""
+    if status not in (
+        RoasteryProductReview.Status.APPROVED,
+        RoasteryProductReview.Status.REJECTED,
+    ):
+        raise ValidationError({"status": "وضعیت بررسی نظر معتبر نیست."})
+    review.status = status
+    review.save(update_fields=["status", "updated_at"])
+    return review
+
+
+@transaction.atomic
+def reply_to_review(
+    *, review: RoasteryProductReview, reply: str
+) -> RoasteryProductReview:
+    """Publish the roastery's answer under an approved review."""
+    reply = (reply or "").strip()
+    if not reply:
+        raise ValidationError({"reply": "متن پاسخ را وارد کنید."})
+    review.reply = reply
+    review.replied_at = timezone.now()
+    review.save(update_fields=["reply", "replied_at", "updated_at"])
+    return review
+
+
+@transaction.atomic
+def update_order_payment_status(
+    *, order: RoasteryPurchaseOrder, payment_status: str
+) -> RoasteryPurchaseOrder:
+    if payment_status not in RoasteryPurchaseOrder.PaymentStatus.values:
+        raise ValidationError({"payment_status": "وضعیت پرداخت معتبر نیست."})
+    order = RoasteryPurchaseOrder.objects.select_for_update().get(pk=order.pk)
+    order.payment_status = payment_status
+    order.save(update_fields=["payment_status", "updated_at"])
+    return order

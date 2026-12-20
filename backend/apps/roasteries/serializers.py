@@ -124,6 +124,8 @@ class RoasteryProductVariantSerializer(serializers.ModelSerializer):
             "catalog_item_unit",
             "quantity",
             "unit",
+            "display_quantity",
+            "display_unit",
             "price",
             "stock_quantity",
             "is_active",
@@ -134,6 +136,8 @@ class RoasteryProductVariantSerializer(serializers.ModelSerializer):
             "id",
             "catalog_item_name",
             "catalog_item_unit",
+            "display_quantity",
+            "display_unit",
             "created_at",
             "updated_at",
         ]
@@ -145,9 +149,11 @@ class RoasteryProductVariantSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         product = self.context["roastery_product"]
-        quantity = attrs.get("quantity", getattr(self.instance, "quantity", None))
-        unit = attrs.get("unit", getattr(self.instance, "unit", None))
-        quantity, unit = to_base_unit(quantity, unit)
+        requested_quantity = attrs.get(
+            "quantity", getattr(self.instance, "quantity", None)
+        )
+        requested_unit = attrs.get("unit", getattr(self.instance, "unit", None))
+        quantity, unit = to_base_unit(requested_quantity, requested_unit)
         siblings = RoasteryProductVariant.objects.filter(roastery_product=product)
         if self.instance is not None:
             siblings = siblings.exclude(pk=self.instance.pk)
@@ -159,8 +165,12 @@ class RoasteryProductVariantSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "این اندازه بسته قبلاً برای این محصول ثبت شده است."
             )
+        size_provided = "quantity" in attrs or "unit" in attrs
         attrs["quantity"] = quantity
         attrs["unit"] = unit
+        if size_provided:
+            attrs["display_quantity"] = requested_quantity
+            attrs["display_unit"] = requested_unit
         catalog_item = attrs.get("catalog_item", getattr(self.instance, "catalog_item", None))
         if catalog_item is not None and not units_compatible(
             catalog_item.base_unit, unit
@@ -251,6 +261,24 @@ class RoasteryShippingMethodSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
+
+    def validate(self, attrs):
+        method_type = attrs.get(
+            "method_type", getattr(self.instance, "method_type", None)
+        )
+        shipping_cost = attrs.get(
+            "shipping_cost", getattr(self.instance, "shipping_cost", Decimal("0"))
+        )
+        if (
+            method_type == RoasteryShippingMethod.MethodType.PICKUP
+            and shipping_cost != Decimal("0")
+        ):
+            raise serializers.ValidationError(
+                {
+                    "shipping_cost": "هزینه ارسال برای تحویل حضوری باید صفر باشد."
+                }
+            )
+        return attrs
 
 
 class PublicRoasterySummarySerializer(serializers.ModelSerializer):
@@ -410,7 +438,7 @@ class CartItemVariantSerializer(serializers.ModelSerializer):
         fields = ["id", "product_name", "package_size", "price", "stock_quantity"]
 
     def get_package_size(self, obj):
-        return f"{obj.quantity} {obj.get_unit_display()}"
+        return obj.package_size_display()
 
 
 class RoasteryCartItemSerializer(serializers.ModelSerializer):
@@ -527,15 +555,24 @@ class RoasteryOrderCreateSerializer(serializers.Serializer):
     shipping_method = serializers.IntegerField()
     recipient_name = serializers.CharField(max_length=180)
     recipient_phone = serializers.CharField(max_length=32)
-    province = serializers.CharField(max_length=120)
-    city = serializers.CharField(max_length=120)
+    province = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    city = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
     postal_code = serializers.CharField(
         max_length=20, required=False, allow_blank=True, default=""
     )
-    delivery_address = serializers.CharField()
+    delivery_address = serializers.CharField(
+        required=False, allow_blank=True, default=""
+    )
     notes = serializers.CharField(required=False, allow_blank=True, default="")
-    payment_method = serializers.CharField(
-        max_length=40, required=False, allow_blank=True, default=""
+    payment_method = serializers.ChoiceField(
+        choices=RoasteryPurchaseOrder.PaymentMethod.choices,
+        required=False,
+        default=RoasteryPurchaseOrder.PaymentMethod.CASH_ON_DELIVERY,
+        error_messages={"invalid_choice": "روش پرداخت انتخاب‌شده معتبر نیست."},
     )
 
     def validate_cart(self, value):
@@ -563,6 +600,24 @@ class RoasteryOrderCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError("کد پستی باید ۱۰ رقم باشد.")
         return value
 
+    def validate(self, attrs):
+        method = attrs.get("shipping_method")
+        if (
+            method is not None
+            and method.method_type != RoasteryShippingMethod.MethodType.PICKUP
+        ):
+            errors = {}
+            for field, message in (
+                ("province", "استان تحویل را وارد کنید."),
+                ("city", "شهر تحویل را وارد کنید."),
+                ("delivery_address", "نشانی تحویل را وارد کنید."),
+            ):
+                if not (attrs.get(field) or "").strip():
+                    errors[field] = message
+            if errors:
+                raise serializers.ValidationError(errors)
+        return attrs
+
 
 class CafeRoasteryOrderCreateSerializer(serializers.Serializer):
     """Checkout for a cafe buying from a roastery; defaults come from the cafe profile."""
@@ -588,8 +643,11 @@ class CafeRoasteryOrderCreateSerializer(serializers.Serializer):
         required=False, allow_blank=True, default=""
     )
     notes = serializers.CharField(required=False, allow_blank=True, default="")
-    payment_method = serializers.CharField(
-        max_length=40, required=False, allow_blank=True, default=""
+    payment_method = serializers.ChoiceField(
+        choices=RoasteryPurchaseOrder.PaymentMethod.choices,
+        required=False,
+        default=RoasteryPurchaseOrder.PaymentMethod.CASH_ON_DELIVERY,
+        error_messages={"invalid_choice": "روش پرداخت انتخاب‌شده معتبر نیست."},
     )
 
     def validate_cart(self, value):
@@ -636,14 +694,24 @@ class CafeRoasteryOrderCreateSerializer(serializers.Serializer):
                 recipient_phone = normalize_iran_mobile(recipient_phone)
             except serializers.ValidationError as exc:
                 errors["recipient_phone"] = exc.detail[0]
-        if not province:
-            errors["province"] = "استان تحویل را وارد کنید یا در پروفایل کافه ثبت کنید."
-        if not city:
-            errors["city"] = "شهر تحویل را وارد کنید یا در پروفایل کافه ثبت کنید."
-        if not delivery_address:
-            errors["delivery_address"] = (
-                "نشانی تحویل را وارد کنید یا در پروفایل کافه ثبت کنید."
-            )
+        method = attrs.get("shipping_method")
+        is_pickup = (
+            method is not None
+            and method.method_type == RoasteryShippingMethod.MethodType.PICKUP
+        )
+        if not is_pickup:
+            if not province:
+                errors["province"] = (
+                    "استان تحویل را وارد کنید یا در پروفایل کافه ثبت کنید."
+                )
+            if not city:
+                errors["city"] = (
+                    "شهر تحویل را وارد کنید یا در پروفایل کافه ثبت کنید."
+                )
+            if not delivery_address:
+                errors["delivery_address"] = (
+                    "نشانی تحویل را وارد کنید یا در پروفایل کافه ثبت کنید."
+                )
         if errors:
             raise serializers.ValidationError(errors)
 
@@ -659,13 +727,63 @@ class RoasteryOrderStatusSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=RoasteryPurchaseOrder.Status.choices)
 
 
+class RoasteryOrderPaymentStatusSerializer(serializers.Serializer):
+    payment_status = serializers.ChoiceField(
+        choices=RoasteryPurchaseOrder.PaymentStatus.choices
+    )
+
+
 class RoasteryProductReviewSerializer(serializers.ModelSerializer):
     author = serializers.CharField(source="user.username", read_only=True)
 
     class Meta:
         model = RoasteryProductReview
-        fields = ["id", "author", "rating", "comment", "created_at", "updated_at"]
+        fields = [
+            "id",
+            "author",
+            "rating",
+            "comment",
+            "status",
+            "reply",
+            "replied_at",
+            "created_at",
+            "updated_at",
+        ]
         read_only_fields = fields
+
+
+class RoasteryManagedReviewSerializer(serializers.ModelSerializer):
+    author = serializers.CharField(source="user.username", read_only=True)
+    product_id = serializers.IntegerField(
+        source="roastery_product_id", read_only=True
+    )
+    product_name = serializers.CharField(
+        source="roastery_product.name", read_only=True
+    )
+
+    class Meta:
+        model = RoasteryProductReview
+        fields = [
+            "id",
+            "product_id",
+            "product_name",
+            "author",
+            "rating",
+            "comment",
+            "status",
+            "reply",
+            "replied_at",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class RoasteryReviewReplySerializer(serializers.Serializer):
+    reply = serializers.CharField(
+        allow_blank=False,
+        error_messages={"blank": "متن پاسخ را وارد کنید."},
+    )
 
 
 class RoasteryProductReviewWriteSerializer(serializers.Serializer):
@@ -708,8 +826,7 @@ class RoasteryInventoryMovementSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_package_size(self, obj):
-        variant = obj.variant
-        return f"{variant.quantity} {variant.get_unit_display()}"
+        return obj.variant.package_size_display()
 
     def get_created_by_name(self, obj):
         user = obj.created_by

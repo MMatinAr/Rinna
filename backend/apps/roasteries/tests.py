@@ -361,6 +361,45 @@ class ProductTests(RoasteryApiTestCase):
         variant = RoasteryProductVariant.objects.get(pk=response.data["id"])
         self.assertEqual(variant.quantity, 1000)
         self.assertEqual(variant.unit, RoasteryProductVariant.Unit.MILLILITER)
+        self.assertEqual(variant.display_quantity, 1)
+        self.assertEqual(variant.display_unit, RoasteryProductVariant.Unit.LITER)
+        self.assertEqual(variant.package_size_display(), "1 لیتر")
+
+    def test_kilogram_keeps_the_chosen_unit_for_display(self):
+        product = RoasteryProduct.objects.create(roastery=self.roastery, name="بلند")
+        self.authenticate(self.owner)
+
+        response = self.client.post(
+            reverse("roastery-variant-list", args=[product.pk]),
+            {"quantity": 1, "unit": "kilogram", "price": "2400000.00"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        variant = RoasteryProductVariant.objects.get(pk=response.data["id"])
+        self.assertEqual(variant.quantity, 1000)
+        self.assertEqual(variant.unit, RoasteryProductVariant.Unit.GRAM)
+        self.assertEqual(response.data["display_quantity"], 1)
+        self.assertEqual(response.data["display_unit"], "kilogram")
+        self.assertEqual(variant.package_size_display(), "1 کیلوگرم")
+
+        priced = self.client.patch(
+            reverse("roastery-variant-detail", args=[product.pk, variant.pk]),
+            {"price": "2500000.00"},
+            format="json",
+        )
+        self.assertEqual(priced.status_code, status.HTTP_200_OK)
+        variant.refresh_from_db()
+        self.assertEqual(variant.package_size_display(), "1 کیلوگرم")
+
+        resized = self.client.patch(
+            reverse("roastery-variant-detail", args=[product.pk, variant.pk]),
+            {"quantity": 500, "unit": "gram"},
+            format="json",
+        )
+        self.assertEqual(resized.status_code, status.HTTP_200_OK)
+        variant.refresh_from_db()
+        self.assertEqual(variant.package_size_display(), "500 گرم")
 
     def test_same_size_in_another_unit_is_rejected(self):
         product = RoasteryProduct.objects.create(roastery=self.roastery, name="بلند")
@@ -614,12 +653,6 @@ class ShippingMethodTests(RoasteryApiTestCase):
                 {"name": "پیک شهری", "method_type": "drone"},
                 format="json",
             ),
-            # In-person purchase is not part of the product yet.
-            "pickup": self.client.post(
-                reverse("roastery-shipping-method-list"),
-                {"name": "خرید حضوری", "method_type": "pickup"},
-                format="json",
-            ),
         }
 
         self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
@@ -629,6 +662,42 @@ class ShippingMethodTests(RoasteryApiTestCase):
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertIn("method_type", response.data)
         self.assertFalse(RoasteryShippingMethod.objects.exists())
+
+    def test_pickup_method_must_be_free(self):
+        self.authenticate(self.owner)
+        url = reverse("roastery-shipping-method-list")
+
+        paid = self.client.post(
+            url,
+            {
+                "name": "خرید حضوری",
+                "method_type": "pickup",
+                "shipping_cost": "15000.00",
+            },
+            format="json",
+        )
+        free = self.client.post(
+            url,
+            {
+                "name": "خرید حضوری",
+                "method_type": "pickup",
+                "shipping_cost": "0",
+            },
+            format="json",
+        )
+
+        self.assertEqual(paid.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("shipping_cost", paid.data)
+        self.assertEqual(free.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(free.data["method_type"], "pickup")
+
+        updated = self.client.patch(
+            reverse("roastery-shipping-method-detail", args=[free.data["id"]]),
+            {"shipping_cost": "5000.00"},
+            format="json",
+        )
+        self.assertEqual(updated.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("shipping_cost", updated.data)
 
 
 class VariantCatalogLinkTests(RoasteryApiTestCase):
@@ -1911,7 +1980,7 @@ class CheckoutTests(RoasteryCommerceTestCase):
         self.assertEqual(order.created_by_user, self.buyer)
         self.assertEqual(order.order_status, RoasteryPurchaseOrder.Status.REGISTERED)
         self.assertEqual(order.payment_method, "cash-on-delivery")
-        self.assertEqual(order.payment_status, "")
+        self.assertEqual(order.payment_status, "unpaid")
         self.assertEqual(order.recipient_name, "سارا محمدی")
         self.assertEqual(order.recipient_phone, "09121234567")
         self.assertEqual(order.province, "تهران")
@@ -1941,6 +2010,28 @@ class CheckoutTests(RoasteryCommerceTestCase):
         self.assertEqual(self.variant.stock_quantity, 8)
         self.cart.refresh_from_db()
         self.assertEqual(self.cart.status, RoasteryCart.Status.CONVERTED)
+
+    def test_order_snapshot_uses_the_display_unit(self):
+        product = RoasteryProduct.objects.create(
+            roastery=self.roastery,
+            name="بلند یک کیلویی",
+            publication_status=RoasteryProduct.PublicationStatus.PUBLISHED,
+        )
+        variant = RoasteryProductVariant.objects.create(
+            roastery_product=product,
+            quantity=1,
+            unit=RoasteryProductVariant.Unit.KILOGRAM,
+            price=Decimal("2400000.00"),
+            stock_quantity=5,
+        )
+        add_to_cart(user=self.buyer, roastery_product_variant=variant, quantity=1)
+
+        response = self.checkout()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        order = RoasteryPurchaseOrder.objects.get()
+        line = order.items.get(roastery_product_variant=variant)
+        self.assertEqual(line.package_size, "1 کیلوگرم")
 
     def test_checkout_uses_the_current_price_and_shipping_cost(self):
         self.variant.price = Decimal("700000.00")
@@ -2069,11 +2160,49 @@ class CheckoutTests(RoasteryCommerceTestCase):
         self.assertIn("postal_code", response.data)
         self.assert_no_order()
 
-    def test_payment_method_is_optional(self):
+    def test_payment_method_defaults_to_cash_on_delivery(self):
         response = self.checkout(remove=["payment_method"])
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(RoasteryPurchaseOrder.objects.get().payment_method, "")
+        order = RoasteryPurchaseOrder.objects.get()
+        self.assertEqual(order.payment_method, "cash-on-delivery")
+        self.assertEqual(order.payment_status, "unpaid")
+
+    def test_unknown_payment_method_is_rejected(self):
+        response = self.checkout(payment_method="cheque")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("payment_method", response.data)
+        self.assert_no_order()
+
+    def test_online_payment_method_is_accepted_without_a_gateway(self):
+        response = self.checkout(payment_method="online")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        order = RoasteryPurchaseOrder.objects.get()
+        self.assertEqual(order.payment_method, "online")
+        self.assertEqual(order.payment_status, "unpaid")
+
+    def test_pickup_checkout_does_not_require_an_address_and_costs_nothing(self):
+        pickup = RoasteryShippingMethod.objects.create(
+            roastery=self.roastery,
+            name="تحویل حضوری",
+            method_type=RoasteryShippingMethod.MethodType.PICKUP,
+            shipping_cost=Decimal("0.00"),
+        )
+
+        response = self.checkout(
+            remove=["province", "city", "postal_code", "delivery_address"],
+            shipping_method=pickup.id,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        order = RoasteryPurchaseOrder.objects.get()
+        self.assertEqual(order.shipping_method_type, "pickup")
+        self.assertEqual(order.shipping_cost, Decimal("0.00"))
+        self.assertEqual(order.total_price, order.subtotal)
+        self.assertEqual(order.province, "")
+        self.assertEqual(order.delivery_address, "")
 
     def test_a_cart_can_only_be_checked_out_once(self):
         self.checkout()
@@ -2280,6 +2409,24 @@ class RoasteryOrderTests(RoasteryCommerceTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("status", response.data)
+
+    def test_owner_records_payment_status_and_others_cannot(self):
+        url = reverse("roastery-order-payment", args=[self.order.id])
+        self.client.force_authenticate(self.staff)
+
+        denied = self.client.post(url, {"payment_status": "paid"}, format="json")
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(self.owner)
+        invalid = self.client.post(url, {"payment_status": "unknown"}, format="json")
+        self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("payment_status", invalid.data)
+
+        paid = self.client.post(url, {"payment_status": "paid"}, format="json")
+        self.assertEqual(paid.status_code, status.HTTP_200_OK)
+        self.assertEqual(paid.data["payment_status"], "paid")
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.payment_status, "paid")
 
     def test_roastery_cancels_before_shipping_and_stock_returns(self):
         self.client.force_authenticate(self.owner)
@@ -2537,11 +2684,15 @@ class RoasteryProductReviewTests(RoasteryCommerceTestCase):
     def test_anyone_reads_the_reviews_of_a_product_newest_first(self):
         self.deliver()
         self.submit(rating=5, comment="اول")
+        RoasteryProductReview.objects.filter(comment="اول").update(
+            status=RoasteryProductReview.Status.APPROVED
+        )
         RoasteryProductReview.objects.create(
             roastery_product=self.product,
             user=self.other_buyer,
             rating=3,
             comment="دوم",
+            status=RoasteryProductReview.Status.APPROVED,
         )
         self.client.force_authenticate(user=None)
 
@@ -2573,6 +2724,9 @@ class RoasteryProductReviewTests(RoasteryCommerceTestCase):
         RoasteryProductReview.objects.create(
             roastery_product=self.product, user=self.other_buyer, rating=4
         )
+        RoasteryProductReview.objects.update(
+            status=RoasteryProductReview.Status.APPROVED
+        )
 
         product = self.client.get(
             reverse("market-roastery-product-detail", args=[self.product.id])
@@ -2589,6 +2743,9 @@ class RoasteryProductReviewTests(RoasteryCommerceTestCase):
         self.submit(rating=5)
         RoasteryProductReview.objects.create(
             roastery_product=self.product, user=self.other_buyer, rating=2
+        )
+        RoasteryProductReview.objects.update(
+            status=RoasteryProductReview.Status.APPROVED
         )
         RoasteryProductVariant.objects.create(
             roastery_product=self.product,
@@ -2614,10 +2771,16 @@ class RoasteryProductReviewTests(RoasteryCommerceTestCase):
             publication_status=RoasteryProduct.PublicationStatus.PUBLISHED,
         )
         RoasteryProductReview.objects.create(
-            roastery_product=self.product, user=self.buyer, rating=5
+            roastery_product=self.product,
+            user=self.buyer,
+            rating=5,
+            status=RoasteryProductReview.Status.APPROVED,
         )
         RoasteryProductReview.objects.create(
-            roastery_product=second, user=self.other_buyer, rating=2
+            roastery_product=second,
+            user=self.other_buyer,
+            rating=2,
+            status=RoasteryProductReview.Status.APPROVED,
         )
 
         response = self.client.get(
@@ -2645,6 +2808,123 @@ class RoasteryProductReviewTests(RoasteryCommerceTestCase):
                 RoasteryProductReview.objects.create(
                     roastery_product=self.product, user=self.buyer, rating=rating
                 )
+
+
+class RoasteryReviewModerationTests(RoasteryCommerceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.order = RoasteryPurchaseOrder.objects.get(pk=self.checkout().data["id"])
+        for new_status in ("processing", "shipped", "delivered"):
+            advance_order_status(order=self.order, new_status=new_status)
+        self.list_url = reverse("market-roastery-review-list", args=[self.product.id])
+        created = self.client.post(
+            self.list_url, {"rating": 5, "comment": "عالی"}, format="json"
+        )
+        self.review = RoasteryProductReview.objects.get(pk=created.data["id"])
+
+    def test_new_review_is_pending_and_hidden_until_approved(self):
+        self.assertEqual(self.review.status, RoasteryProductReview.Status.PENDING)
+        self.client.force_authenticate(user=None)
+
+        hidden = self.client.get(self.list_url)
+        product = self.client.get(
+            reverse("market-roastery-product-detail", args=[self.product.id])
+        )
+
+        self.assertEqual(hidden.data["count"], 0)
+        self.assertEqual(product.data["rating"]["count"], 0)
+
+        self.client.force_authenticate(self.owner)
+        approved = self.client.post(
+            reverse("roastery-review-approve", args=[self.review.id])
+        )
+
+        self.assertEqual(approved.status_code, status.HTTP_200_OK)
+        self.assertEqual(approved.data["status"], "approved")
+        self.client.force_authenticate(user=None)
+        visible = self.client.get(self.list_url)
+        product = self.client.get(
+            reverse("market-roastery-product-detail", args=[self.product.id])
+        )
+        self.assertEqual(visible.data["count"], 1)
+        self.assertEqual(product.data["rating"]["count"], 1)
+
+    def test_rejected_review_stays_hidden_and_author_sees_own_pending(self):
+        self.client.force_authenticate(self.buyer)
+        own = self.client.get(self.list_url)
+        self.assertEqual(own.data["count"], 1)
+
+        self.client.force_authenticate(self.owner)
+        rejected = self.client.post(
+            reverse("roastery-review-reject", args=[self.review.id])
+        )
+        self.assertEqual(rejected.status_code, status.HTTP_200_OK)
+
+        self.client.force_authenticate(self.buyer)
+        after = self.client.get(self.list_url)
+        self.assertEqual(after.data["count"], 1)
+        self.assertEqual(after.data["results"][0]["status"], "rejected")
+        self.client.force_authenticate(self.other_buyer)
+        self.assertEqual(self.client.get(self.list_url).data["count"], 0)
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get(self.list_url).data["count"], 0)
+
+    def test_owner_replies_and_edit_resets_review_to_pending(self):
+        self.client.force_authenticate(self.owner)
+        self.client.post(reverse("roastery-review-approve", args=[self.review.id]))
+        reply_url = reverse("roastery-review-reply", args=[self.review.id])
+
+        blank = self.client.post(reply_url, {"reply": "   "}, format="json")
+        self.assertEqual(blank.status_code, status.HTTP_400_BAD_REQUEST)
+
+        replied = self.client.post(
+            reply_url, {"reply": "ممنون از خرید شما"}, format="json"
+        )
+        self.assertEqual(replied.status_code, status.HTTP_200_OK)
+        self.assertEqual(replied.data["reply"], "ممنون از خرید شما")
+        self.assertIsNotNone(replied.data["replied_at"])
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.reply, "ممنون از خرید شما")
+
+        self.client.force_authenticate(self.buyer)
+        edited = self.client.patch(
+            reverse("market-roastery-review-detail", args=[self.product.id, self.review.id]),
+            {"rating": 4},
+            format="json",
+        )
+        self.assertEqual(edited.status_code, status.HTTP_200_OK)
+        self.assertEqual(edited.data["status"], "pending")
+        self.assertEqual(edited.data["reply"], "")
+        self.assertIsNone(edited.data["replied_at"])
+
+    def test_review_management_is_limited_to_the_roastery_owner(self):
+        self.client.force_authenticate(self.other_buyer)
+        outsider = self.client.get(reverse("roastery-review-list"))
+        self.assertEqual(outsider.status_code, status.HTTP_403_FORBIDDEN)
+
+        other_owner = User.objects.create_user(username="other_roastery_owner")
+        other_roastery = Roastery.objects.create(
+            owner=other_owner, name="رستری دیگر", status=Roastery.Status.ACTIVE
+        )
+        ensure_owner_membership(other_roastery)
+        self.client.force_authenticate(other_owner)
+        foreign = self.client.post(
+            reverse("roastery-review-approve", args=[self.review.id])
+        )
+        self.assertEqual(foreign.status_code, status.HTTP_404_NOT_FOUND)
+
+        self.client.force_authenticate(self.staff)
+        denied = self.client.post(
+            reverse("roastery-review-approve", args=[self.review.id])
+        )
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(self.owner)
+        listed = self.client.get(reverse("roastery-review-list"), {"status": "pending"})
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["id"] for item in listed.data["results"]], [self.review.id]
+        )
 
 
 class RoasteryInventoryAndReportTests(RoasteryCommerceTestCase):

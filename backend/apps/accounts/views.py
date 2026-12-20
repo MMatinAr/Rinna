@@ -4,14 +4,17 @@ import time
 from django.contrib.auth import get_user_model, login
 from django.http import Http404
 from rest_framework import permissions, status, viewsets
+from rest_framework.views import APIView
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from .models import Customer
 from .serializers import (
     ChangePasswordSerializer,
+    CustomerProfileSerializer,
     LoginSerializer,
     LogoutSerializer,
     ProfileUpdateSerializer,
@@ -185,3 +188,26 @@ class UserViewSet(viewsets.ModelViewSet):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class CustomerProfileView(APIView):
+    """GET/PATCH /customer/profile/ — the signed-in user's buyer profile."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_object(self, user):
+        profile, _ = Customer.objects.get_or_create(user=user)
+        return profile
+
+    def get(self, request):
+        profile = self.get_object(request.user)
+        return Response(CustomerProfileSerializer(profile).data)
+
+    def patch(self, request):
+        profile = self.get_object(request.user)
+        serializer = CustomerProfileSerializer(
+            profile, data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)

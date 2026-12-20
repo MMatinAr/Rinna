@@ -3,6 +3,8 @@ from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from .models import Customer
+
 User = get_user_model()
 
 
@@ -94,6 +96,43 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
         if queryset.exists():
             raise serializers.ValidationError("این شماره تماس قبلا ثبت شده است.")
         return value
+
+
+class CustomerProfileSerializer(serializers.ModelSerializer):
+    """The buyer profile: delivery address, coordinates and birth date."""
+
+    class Meta:
+        model = Customer
+        fields = [
+            "id",
+            "description",
+            "province",
+            "city",
+            "postal_code",
+            "default_address",
+            "birth_date",
+            "latitude",
+            "longitude",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    def validate(self, attrs):
+        latitude = attrs.get(
+            "latitude", getattr(self.instance, "latitude", None)
+        )
+        longitude = attrs.get(
+            "longitude", getattr(self.instance, "longitude", None)
+        )
+        if (latitude is None) != (longitude is None):
+            raise serializers.ValidationError(
+                {
+                    "latitude": "عرض و طول جغرافیایی باید با هم ثبت شوند.",
+                    "longitude": "عرض و طول جغرافیایی باید با هم ثبت شوند.",
+                }
+            )
+        return attrs
 
 
 class ChangePasswordSerializer(serializers.Serializer):

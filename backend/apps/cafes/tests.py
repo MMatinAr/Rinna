@@ -1,7 +1,7 @@
 import importlib
 import threading
 import time
-from datetime import datetime, timedelta, timezone as dt_timezone
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
 from io import BytesIO, StringIO
 from unittest.mock import patch
@@ -527,6 +527,43 @@ class EmployeeTests(CafeApiTestCase):
         )
         accepted = self.client.get(reverse("auth-me"))
         self.assertEqual(accepted.status_code, status.HTTP_200_OK)
+
+    def test_revoked_check_handles_tokens_without_iat_us_and_corrupt_claim(self):
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        refresh = RefreshToken.for_user(self.staff)
+        iat = int(refresh["iat"])
+        legacy_access = str(refresh.access_token)
+
+        # A token without iat_us issued in the same second as the revocation
+        # (i.e. a fresh login) must stay valid.
+        self.staff.tokens_revoked_at = datetime.fromtimestamp(
+            iat, tz=dt_timezone.utc
+        ) + timedelta(milliseconds=500)
+        self.staff.save(update_fields=["tokens_revoked_at"])
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {legacy_access}")
+        self.assertEqual(
+            self.client.get(reverse("auth-me")).status_code,
+            status.HTTP_200_OK,
+        )
+
+        # A token issued in an earlier second than the revocation is rejected.
+        self.staff.tokens_revoked_at = datetime.fromtimestamp(
+            iat + 1, tz=dt_timezone.utc
+        )
+        self.staff.save(update_fields=["tokens_revoked_at"])
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {legacy_access}")
+        self.assertEqual(
+            self.client.get(reverse("auth-me")).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        corrupt_refresh = RefreshToken.for_user(self.staff)
+        corrupt_refresh["iat_us"] = "not-an-integer"
+        corrupt_access = str(corrupt_refresh.access_token)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {corrupt_access}")
+        corrupt = self.client.get(reverse("auth-me"))
+        self.assertEqual(corrupt.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_role_matrix_for_sensitive_reads_and_writes(self):
         cashier = User.objects.create_user(
@@ -1292,6 +1329,52 @@ class ProductTests(CafeApiTestCase):
     def test_database_rejects_negative_price(self):
         with self.assertRaises(IntegrityError), transaction.atomic():
             CafeProduct.objects.create(cafe=self.cafe, name="اسپرسو", price=-1)
+
+    def test_products_follow_sort_order_in_admin_list_and_public_menu(self):
+        from apps.cafes.services import public_menu
+
+        category = ProductCategory.objects.create(cafe=self.cafe, name="قهوه گرم")
+        second = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=category,
+            name="دوم",
+            price=90000,
+            status=CafeProduct.Status.PUBLISHED,
+            sort_order=2,
+        )
+        first = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=category,
+            name="اول",
+            price=80000,
+            status=CafeProduct.Status.PUBLISHED,
+            sort_order=1,
+        )
+        self.authenticate(self.manager)
+
+        listing = self.client.get(self.url("cafe-product-list"))
+        menu = public_menu(self.cafe)
+
+        self.assertEqual(
+            [item["id"] for item in listing.data["results"]], [first.id, second.id]
+        )
+        self.assertEqual(
+            [product.id for product in menu["categories"][0].menu_products],
+            [first.id, second.id],
+        )
+
+        patched = self.client.patch(
+            self.url("cafe-product-detail", pk=second.pk),
+            {"sort_order": 0},
+            format="json",
+        )
+        self.assertEqual(patched.status_code, status.HTTP_200_OK)
+        self.assertEqual(patched.data["sort_order"], 0)
+        menu = public_menu(self.cafe)
+        self.assertEqual(
+            [product.id for product in menu["categories"][0].menu_products],
+            [second.id, first.id],
+        )
 
 
 class AddonTests(CafeApiTestCase):
@@ -2674,6 +2757,38 @@ class CafeRoasteryBuyerTests(CafeApiTestCase):
         )
         self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
 
+    def test_pickup_order_does_not_require_cafe_address_and_is_free(self):
+        self.cafe.province = ""
+        self.cafe.city = ""
+        self.cafe.address_text = ""
+        self.cafe.save()
+        pickup = RoasteryShippingMethod.objects.create(
+            roastery=self.roastery,
+            name="تحویل حضوری",
+            method_type=RoasteryShippingMethod.MethodType.PICKUP,
+            shipping_cost=Decimal("0.00"),
+        )
+        self.authenticate(self.manager)
+        cart_id = self.add_cart_item(quantity=2).data["id"]
+
+        response = self.client.post(
+            self.url("cafe-roastery-order-list"),
+            {
+                "cart": cart_id,
+                "shipping_method": pickup.id,
+                "payment_method": "online",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["shipping_method_type"], "pickup")
+        self.assertEqual(Decimal(response.data["shipping_cost"]), Decimal("0.00"))
+        self.assertEqual(Decimal(response.data["total_price"]), Decimal("2400000.00"))
+        self.assertEqual(response.data["province"], "")
+        self.assertEqual(response.data["payment_method"], "online")
+        self.assertEqual(response.data["payment_status"], "unpaid")
+
     def test_place_order_uses_cafe_profile_defaults_and_deducts_stock(self):
         self.authenticate(self.manager)
         cart_id = self.add_cart_item(quantity=2).data["id"]
@@ -3891,6 +4006,21 @@ class ShiftExpenseReportTests(CafeApiTestCase):
             default_response.data["to"],
             (today + timedelta(days=1)).isoformat(),
         )
+
+    def test_cafe_timezone_is_loaded_once_per_cafe_instance(self):
+        from zoneinfo import ZoneInfo
+
+        from apps.cafes.services import _cafe_timezone
+
+        CafeOperationalSettings.objects.update_or_create(
+            cafe=self.cafe, defaults={"timezone": "America/New_York"}
+        )
+        fresh = Cafe.objects.get(pk=self.cafe.pk)
+        with self.assertNumQueries(1):
+            first = _cafe_timezone(fresh)
+            second = _cafe_timezone(fresh)
+        self.assertEqual(first, ZoneInfo("America/New_York"))
+        self.assertEqual(second, first)
 
     def test_dashboard_and_reports_use_real_data(self):
         today = timezone.localdate()
@@ -5884,6 +6014,35 @@ class PurchaseReceiptTests(CafeApiTestCase):
         self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("due_date", invalid.data)
 
+    def test_purchase_receipt_defaults_purchased_at_to_cafe_timezone(self):
+        from zoneinfo import ZoneInfo
+
+        from apps.cafes.services import create_purchase_receipt
+
+        CafeOperationalSettings.objects.update_or_create(
+            cafe=self.cafe, defaults={"timezone": "America/New_York"}
+        )
+        fixed = date(2026, 1, 2)
+        with patch(
+            "apps.cafes.services.timezone.localdate", return_value=fixed
+        ) as localdate:
+            receipt = create_purchase_receipt(
+                cafe=self.cafe,
+                lines=[
+                    {
+                        "ingredient": self.coffee.pk,
+                        "quantity": "10.000",
+                        "line_total": "10000.00",
+                    }
+                ],
+                user=self.manager,
+            )
+        self.assertEqual(receipt.purchased_at, fixed)
+        self.assertEqual(
+            localdate.call_args.kwargs.get("timezone"),
+            ZoneInfo("America/New_York"),
+        )
+
 
 class CompanionGroupTests(CafeApiTestCase):
     def setUp(self):
@@ -6476,6 +6635,28 @@ class SupplyOrdersAndPriceProposalTests(CafeApiTestCase):
             self.url("cafe-supply-order-list"), {"from": "not-a-date"}
         )
         self.assertEqual(bad_date.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("from", bad_date.data)
+        bad_to = self.client.get(
+            self.url("cafe-supply-order-list"), {"to": "not-a-date"}
+        )
+        self.assertEqual(bad_to.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("to", bad_to.data)
+        self.assertNotIn("from", bad_to.data)
+        roastery_status_only = self.client.get(
+            self.url("cafe-supply-order-list"),
+            {"source": "roastery", "status": "pending"},
+        )
+        self.assertEqual(
+            roastery_status_only.status_code, status.HTTP_400_BAD_REQUEST
+        )
+        self.assertIn("status", roastery_status_only.data)
+        distributor_status_only = self.client.get(
+            self.url("cafe-supply-order-list"),
+            {"source": "distributor", "status": "registered"},
+        )
+        self.assertEqual(
+            distributor_status_only.status_code, status.HTTP_400_BAD_REQUEST
+        )
         bad_status = self.client.get(
             self.url("cafe-supply-order-list"), {"status": "unknown"}
         )
@@ -7713,38 +7894,6 @@ class DigitalMenuPublicationTests(CafeApiTestCase):
             status.HTTP_404_NOT_FOUND,
         )
 
-    def test_backfill_migration_publishes_previously_published_cafes(self):
-        from importlib import import_module
-
-        menu_settings = DigitalMenuSettings.objects.create(
-            cafe=self.cafe, is_published=True
-        )
-        other_cafe = Cafe.objects.create(name="کافه دوم", slug="second-cafe")
-        DigitalMenuSettings.objects.create(cafe=other_cafe, is_published=False)
-        migration = import_module(
-            "apps.cafes.migrations.0023_backfill_digital_menu_publications"
-        )
-        from django.apps import apps as django_apps
-
-        migration.backfill_published_menus(django_apps, None)
-
-        publication = DigitalMenuPublication.objects.get(cafe=self.cafe)
-        self.assertEqual(publication.version, 1)
-        self.assertEqual(
-            [category["name"] for category in publication.snapshot["categories"]],
-            ["قهوه"],
-        )
-        menu_settings.refresh_from_db()
-        self.assertEqual(menu_settings.active_publication_id, publication.pk)
-        self.assertFalse(
-            DigitalMenuPublication.objects.filter(cafe=other_cafe).exists()
-        )
-
-        migration.backfill_published_menus(django_apps, None)
-        self.assertEqual(
-            DigitalMenuPublication.objects.filter(cafe=self.cafe).count(), 1
-        )
-
     def test_settings_publish_toggle_uses_versioned_publication(self):
         self.authenticate(self.manager)
         initial = self.client.get(self.url("cafe-digital-menu-settings"))
@@ -7888,9 +8037,151 @@ class DigitalMenuBackfillMigrationTests(APITestCase):
 
     def _run_backfill(self):
         module = importlib.import_module(
-            "apps.cafes.migrations.0023_backfill_digital_menu_publications"
+            "apps.cafes.migrations.0026_fix_digital_menu_publication_backfill"
         )
         module.backfill_published_menus(self.historical_apps, None)
+
+    def test_0023_is_noop_and_does_not_import_live_services(self):
+        import inspect
+
+        module = importlib.import_module(
+            "apps.cafes.migrations.0023_backfill_digital_menu_publications"
+        )
+        source = inspect.getsource(module)
+        self.assertNotIn("apps.cafes.services", source)
+        self.assertNotIn("apps.cafes.models", source)
+        self.assertNotIn("publish_digital_menu", source)
+
+        cafe = Cafe.objects.create(
+            name="کافه منتشرشده", slug="noop-published-cafe", mobile_phone="09120000021"
+        )
+        DigitalMenuSettings.objects.create(cafe=cafe, is_published=True)
+
+        # 0023 must be safe to call with no real migration apps and must not
+        # create anything; 0026 owns the backfill.
+        module.backfill_published_menus(None, None)
+
+        self.assertFalse(
+            DigitalMenuPublication.objects.filter(cafe=cafe).exists()
+        )
+        self.assertIsNone(
+            DigitalMenuSettings.objects.get(cafe=cafe).active_publication_id
+        )
+
+    def test_backfill_creates_missing_settings_and_advances_version(self):
+        no_settings_cafe = Cafe.objects.create(
+            name="کافه بدون تنظیمات", slug="no-settings-cafe", mobile_phone="09120000022"
+        )
+        CafeProduct.objects.create(
+            cafe=no_settings_cafe,
+            name="اسپرسو",
+            price=Decimal("70000"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+
+        history_cafe = Cafe.objects.create(
+            name="کافه دارای تاریخچه", slug="history-cafe", mobile_phone="09120000023"
+        )
+        DigitalMenuSettings.objects.create(
+            cafe=history_cafe, is_published=True, active_publication=None
+        )
+        DigitalMenuPublication.objects.create(
+            cafe=history_cafe, version=1, snapshot={"cafe": {"slug": "history-cafe"}}
+        )
+
+        hidden_cafe = Cafe.objects.create(
+            name="کافه بسته", slug="hidden-history-cafe", mobile_phone="09120000024"
+        )
+        DigitalMenuSettings.objects.create(cafe=hidden_cafe, is_published=False)
+        DigitalMenuPublication.objects.create(
+            cafe=hidden_cafe, version=1, snapshot={"cafe": {"slug": "hidden-history-cafe"}}
+        )
+
+        self._run_backfill()
+
+        created_settings = DigitalMenuSettings.objects.get(cafe=no_settings_cafe)
+        self.assertTrue(created_settings.is_published)
+        publication = created_settings.active_publication
+        self.assertIsNotNone(publication)
+        self.assertEqual(publication.cafe_id, no_settings_cafe.pk)
+        self.assertEqual(publication.version, 1)
+        self.assertEqual(publication.note, "نسخهٔ اولیه (انتقال منوهای منتشرشدهٔ قبلی)")
+        self.assertIsInstance(
+            publication.snapshot["uncategorized_products"][0]["price"], str
+        )
+        self.assertEqual(
+            publication.snapshot["uncategorized_products"][0]["price"], "70000.00"
+        )
+
+        history_settings = DigitalMenuSettings.objects.get(cafe=history_cafe)
+        self.assertEqual(history_settings.active_publication.version, 2)
+        self.assertEqual(
+            DigitalMenuPublication.objects.filter(cafe=history_cafe).count(), 2
+        )
+
+        hidden_settings = DigitalMenuSettings.objects.get(cafe=hidden_cafe)
+        self.assertFalse(hidden_settings.is_published)
+        self.assertIsNone(hidden_settings.active_publication_id)
+        self.assertEqual(
+            DigitalMenuPublication.objects.filter(cafe=hidden_cafe).count(), 1
+        )
+
+        # Idempotent: a second run changes nothing.
+        self._run_backfill()
+        self.assertEqual(
+            DigitalMenuPublication.objects.filter(cafe=no_settings_cafe).count(), 1
+        )
+        self.assertEqual(
+            DigitalMenuPublication.objects.filter(cafe=history_cafe).count(), 2
+        )
+
+    def test_backfill_snapshot_matches_live_publication_snapshot(self):
+        from .services import publish_digital_menu
+
+        cafe = Cafe.objects.create(
+            name="کافه مقایسه",
+            slug="snapshot-compare-cafe",
+            mobile_phone="09120000025",
+            brand_color="#112233",
+            description="توضیح",
+        )
+        DigitalMenuSettings.objects.create(
+            cafe=cafe,
+            is_published=True,
+            active_publication=None,
+            theme="modern",
+            show_images=True,
+        )
+        category = ProductCategory.objects.create(
+            cafe=cafe, name="قهوه", description="دم‌کردنی", sort_order=1
+        )
+        product = CafeProduct.objects.create(
+            cafe=cafe,
+            category=category,
+            name="لاته",
+            description="شیر و اسپرسو",
+            price=Decimal("125000.50"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        milk = Addon.objects.create(
+            cafe=cafe, name="شیر", description="اضافه", price=Decimal("12000")
+        )
+        CafeProductAddon.objects.create(cafe_product=product, addon=milk)
+        group = CompanionGroup.objects.create(
+            cafe=cafe, name="افزودنی", min_select=0, max_select=1
+        )
+        CompanionGroupOption.objects.create(group=group, addon=milk)
+        CafeProductCompanionGroup.objects.create(cafe_product=product, group=group)
+
+        self._run_backfill()
+        migration_publication = DigitalMenuPublication.objects.get(cafe=cafe, version=1)
+
+        live_publication = publish_digital_menu(cafe)
+
+        self.assertEqual(live_publication.version, 2)
+        self.assertEqual(
+            migration_publication.snapshot, live_publication.snapshot
+        )
 
     def test_backfill_publishes_auto_published_and_skips_hidden_cafes(self):
         auto_cafe = Cafe.objects.create(
@@ -7900,11 +8191,21 @@ class DigitalMenuBackfillMigrationTests(APITestCase):
             cafe=auto_cafe, name="قهوه", description="دم‌کردنی", sort_order=1
         )
         ProductCategory.objects.create(cafe=auto_cafe, name="خالی", sort_order=2)
+        inactive_category = ProductCategory.objects.create(
+            cafe=auto_cafe, name="غیرفعال", is_active=False, sort_order=3
+        )
         espresso = CafeProduct.objects.create(
             cafe=auto_cafe,
             category=coffee,
             name="اسپرسو",
             price=Decimal("85000"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        CafeProduct.objects.create(
+            cafe=auto_cafe,
+            category=inactive_category,
+            name="محصول دسته غیرفعال",
+            price=Decimal("45000"),
             status=CafeProduct.Status.PUBLISHED,
         )
         latte = CafeProduct.objects.create(
@@ -8014,6 +8315,12 @@ class DigitalMenuBackfillMigrationTests(APITestCase):
         self.assertEqual(
             [row["name"] for row in snapshot["uncategorized_products"]], ["چای"]
         )
+        all_snapshot_names = [
+            row["name"]
+            for category_row in snapshot["categories"]
+            for row in category_row["products"]
+        ] + [row["name"] for row in snapshot["uncategorized_products"]]
+        self.assertNotIn("محصول دسته غیرفعال", all_snapshot_names)
         auto_settings = DigitalMenuSettings.objects.get(cafe=auto_cafe)
         self.assertTrue(auto_settings.is_published)
         self.assertEqual(auto_settings.active_publication_id, auto_publication.pk)
@@ -9007,3 +9314,73 @@ class StagedRecipeImportTests(CafeApiTestCase):
         self.assertEqual(fixed.data["status"], "valid")
         self.assertEqual(fixed.data["errors"], [])
         self.assertEqual(Decimal(fixed.data["yield_quantity"]), Decimal("2.500"))
+
+
+class ImageCleanupTests(APITestCase):
+    def test_replacing_or_deleting_images_removes_old_files(self):
+        import os
+        import shutil
+        import tempfile
+
+        from django.core.files.base import ContentFile
+        from django.test import override_settings
+
+        media_root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, media_root, True)
+        with override_settings(MEDIA_ROOT=media_root):
+            cafe = Cafe.objects.create(name="کافه تصویر", slug="image-cafe")
+            cafe.logo.save("logo-one.png", ContentFile(b"one"), save=True)
+            first_logo = cafe.logo.path
+            cafe.logo.save("logo-two.png", ContentFile(b"two"), save=True)
+            self.assertFalse(os.path.exists(first_logo))
+            second_logo = cafe.logo.path
+
+            product = CafeProduct.objects.create(
+                cafe=cafe, name="اسپرسو", price=85000
+            )
+            product.image.save("product-one.jpg", ContentFile(b"one"), save=True)
+            first_image = product.image.path
+            product.image.save("product-two.jpg", ContentFile(b"two"), save=True)
+            self.assertFalse(os.path.exists(first_image))
+            second_image = product.image.path
+
+            product.delete()
+            self.assertFalse(os.path.exists(second_image))
+            cafe.delete()
+            self.assertFalse(os.path.exists(second_logo))
+
+
+class RoasteryImageCleanupTests(APITestCase):
+    def test_replacing_or_deleting_roastery_images_removes_old_files(self):
+        import os
+        import shutil
+        import tempfile
+
+        from django.core.files.base import ContentFile
+        from django.test import override_settings
+
+        media_root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, media_root, True)
+        with override_settings(MEDIA_ROOT=media_root):
+            owner = User.objects.create_user(username="image_owner")
+            roastery = Roastery.objects.create(owner=owner, name="رستری تصویر")
+            roastery.avatar.save("avatar-one.png", ContentFile(b"one"), save=True)
+            first_avatar = roastery.avatar.path
+            roastery.avatar.save("avatar-two.png", ContentFile(b"two"), save=True)
+            self.assertFalse(os.path.exists(first_avatar))
+            second_avatar = roastery.avatar.path
+
+            product = RoasteryProduct.objects.create(
+                roastery=roastery, name="محصول تصویر"
+            )
+            product.image.save("roast-one.jpg", ContentFile(b"one"), save=True)
+            first_image = product.image.path
+            product.image.save("roast-two.jpg", ContentFile(b"two"), save=True)
+            self.assertFalse(os.path.exists(first_image))
+            second_image = product.image.path
+
+            product.delete()
+            self.assertFalse(os.path.exists(second_image))
+            roastery.delete()
+            self.assertFalse(os.path.exists(second_avatar))
+

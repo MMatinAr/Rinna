@@ -12,6 +12,7 @@ from .models import (
     RoasteryEmployee,
     RoasteryInventoryMovement,
     RoasteryProduct,
+    RoasteryProductReview,
     RoasteryProductVariant,
     RoasteryPurchaseOrder,
     RoasteryShippingMethod,
@@ -20,10 +21,13 @@ from .serializers import (
     RoasteryEmployeeCreateSerializer,
     RoasteryEmployeeSerializer,
     RoasteryInventoryMovementSerializer,
+    RoasteryManagedReviewSerializer,
+    RoasteryOrderPaymentStatusSerializer,
     RoasteryOrderStatusSerializer,
     RoasteryProductSerializer,
     RoasteryProductVariantSerializer,
     RoasteryPurchaseOrderSerializer,
+    RoasteryReviewReplySerializer,
     RoasterySerializer,
     RoasteryShippingMethodSerializer,
     RoasteryStockAdjustSerializer,
@@ -35,9 +39,12 @@ from .services import (
     build_roastery_inventory_report,
     build_roastery_outstanding_report,
     build_roastery_sales_report,
+    moderate_review,
     parse_roastery_report_range,
     record_roastery_opening_stock,
     record_roastery_variant_stock_edit,
+    reply_to_review,
+    update_order_payment_status,
 )
 
 BLOCKED_MESSAGES = {
@@ -235,6 +242,8 @@ class RoasteryOrderViewSet(RoasteryAccessMixin, viewsets.ModelViewSet):
     def get_serializer_class(self):
         if self.action == "set_status":
             return RoasteryOrderStatusSerializer
+        if self.action == "set_payment_status":
+            return RoasteryOrderPaymentStatusSerializer
         return RoasteryPurchaseOrderSerializer
 
     @action(detail=True, methods=["post"], url_path="status")
@@ -248,6 +257,63 @@ class RoasteryOrderViewSet(RoasteryAccessMixin, viewsets.ModelViewSet):
             user=request.user,
         )
         return Response(RoasteryPurchaseOrderSerializer(order).data)
+
+    @action(detail=True, methods=["post"], url_path="payment")
+    def set_payment_status(self, request, pk=None):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        order = run_service(
+            update_order_payment_status,
+            order=self.get_object(),
+            payment_status=serializer.validated_data["payment_status"],
+        )
+        return Response(RoasteryPurchaseOrderSerializer(order).data)
+
+
+class RoasteryReviewViewSet(RoasteryAccessMixin, viewsets.ReadOnlyModelViewSet):
+    """Reviews of the roastery's products, with moderation and replies."""
+
+    serializer_class = RoasteryManagedReviewSerializer
+
+    def get_queryset(self):
+        queryset = RoasteryProductReview.objects.filter(
+            roastery_product__roastery=self.membership.roastery
+        ).select_related("user", "roastery_product")
+        status_value = self.request.query_params.get("status")
+        if status_value:
+            if status_value not in RoasteryProductReview.Status.values:
+                raise ValidationError({"status": "وضعیت نظر معتبر نیست."})
+            queryset = queryset.filter(status=status_value)
+        return queryset
+
+    @action(detail=True, methods=["post"], url_path="approve")
+    def approve(self, request, pk=None):
+        review = run_service(
+            moderate_review,
+            review=self.get_object(),
+            status=RoasteryProductReview.Status.APPROVED,
+        )
+        return Response(RoasteryManagedReviewSerializer(review).data)
+
+    @action(detail=True, methods=["post"], url_path="reject")
+    def reject(self, request, pk=None):
+        review = run_service(
+            moderate_review,
+            review=self.get_object(),
+            status=RoasteryProductReview.Status.REJECTED,
+        )
+        return Response(RoasteryManagedReviewSerializer(review).data)
+
+    @action(detail=True, methods=["post"], url_path="reply")
+    def reply(self, request, pk=None):
+        serializer = RoasteryReviewReplySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        review = run_service(
+            reply_to_review,
+            review=self.get_object(),
+            reply=serializer.validated_data["reply"],
+        )
+        return Response(RoasteryManagedReviewSerializer(review).data)
 
 
 def _inventory_filters(request):

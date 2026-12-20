@@ -394,13 +394,14 @@ class CafeProduct(models.Model):
     status = models.CharField(
         max_length=40, choices=Status.choices, default=Status.DRAFT
     )
+    sort_order = models.IntegerField(default=0)
     # Incremented on every recipe change so invoice lines can snapshot it.
     recipe_version = models.PositiveIntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["id"]
+        ordering = ["sort_order", "id"]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(price__gte=0),
@@ -1830,3 +1831,10 @@ class RecipeImportRow(models.Model):
 
     def __str__(self) -> str:
         return f"ردیف {self.row_number}: {self.product_name} ← {self.ingredient_name}"
+
+
+from apps.upload_cleanup import register_image_cleanup as _register_image_cleanup
+
+_register_image_cleanup(Cafe, ["logo"])
+_register_image_cleanup(CafeProduct, ["image"])
+

@@ -10,6 +10,7 @@ from .views import (
     RoasteryProductVariantViewSet,
     RoasteryProductViewSet,
     RoasteryReportViewSet,
+    RoasteryReviewViewSet,
     RoasteryShippingMethodViewSet,
     RoasteryViewSet,
 )
@@ -99,6 +100,36 @@ urlpatterns = [
         "orders/<int:pk>/status/",
         RoasteryOrderViewSet.as_view({"post": "set_status"}),
         name="roastery-order-status",
+    ),
+    path(
+        "orders/<int:pk>/payment/",
+        RoasteryOrderViewSet.as_view({"post": "set_payment_status"}),
+        name="roastery-order-payment",
+    ),
+    path(
+        "reviews/",
+        RoasteryReviewViewSet.as_view({"get": "list"}),
+        name="roastery-review-list",
+    ),
+    path(
+        "reviews/<int:pk>/",
+        RoasteryReviewViewSet.as_view({"get": "retrieve"}),
+        name="roastery-review-detail",
+    ),
+    path(
+        "reviews/<int:pk>/approve/",
+        RoasteryReviewViewSet.as_view({"post": "approve"}),
+        name="roastery-review-approve",
+    ),
+    path(
+        "reviews/<int:pk>/reject/",
+        RoasteryReviewViewSet.as_view({"post": "reject"}),
+        name="roastery-review-reject",
+    ),
+    path(
+        "reviews/<int:pk>/reply/",
+        RoasteryReviewViewSet.as_view({"post": "reply"}),
+        name="roastery-review-reply",
     ),
     path("", include(router.urls)),
 ]

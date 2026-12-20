@@ -570,7 +570,7 @@ def public_menu(cafe: Cafe) -> dict:
                 to_attr="menu_companion_groups",
             ),
         )
-        .order_by("id")
+        .order_by("sort_order", "id")
     )
 
     grouped = {category.id: [] for category in categories}
@@ -1509,7 +1509,7 @@ def create_purchase_receipt(
     user=None,
 ) -> PurchaseReceipt:
     """Record a manual purchase receipt, increase stock and refresh average cost."""
-    purchased_at = purchased_at or timezone.localdate()
+    purchased_at = purchased_at or timezone.localdate(timezone=_cafe_timezone(cafe))
     if due_date is not None and due_date < purchased_at:
         raise ValidationError(
             {"due_date": "تاریخ سررسید نمی‌تواند قبل از تاریخ خرید باشد."}
@@ -3365,20 +3365,32 @@ def void_expense(*, expense: Expense, user) -> Expense:
 
 
 def _cafe_timezone(cafe):
-    """Operational timezone of a cafe, falling back to the project default."""
-    name = None
-    if cafe is not None:
-        name = (
-            CafeOperationalSettings.objects.filter(cafe=cafe)
-            .values_list("timezone", flat=True)
-            .first()
-        )
+    """Operational timezone of a cafe, falling back to the project default.
+
+    The resolved timezone is cached on the cafe instance so one request that
+    builds several reports touches the settings table only once.
+    """
+    if cafe is None:
+        return timezone.get_current_timezone()
+    cached = getattr(cafe, "_cafe_timezone_cache", None)
+    if cached is not None:
+        return cached
+    name = (
+        CafeOperationalSettings.objects.filter(cafe=cafe)
+        .values_list("timezone", flat=True)
+        .first()
+    )
+    resolved = timezone.get_current_timezone()
     if name:
         try:
-            return ZoneInfo(name)
+            resolved = ZoneInfo(name)
         except (ZoneInfoNotFoundError, ValueError):
             pass
-    return timezone.get_current_timezone()
+    try:
+        cafe._cafe_timezone_cache = resolved
+    except Exception:  # pragma: no cover - read-only café-like objects
+        pass
+    return resolved
 
 
 def parse_date_range(query_params, *, default_days: int = 30, cafe=None):
