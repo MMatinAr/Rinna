@@ -112,8 +112,8 @@
 | POST | `/cafe/partnership-requests/` | ثبت عمومی درخواست همکاری |
 | GET | `/admin/cafe-partnership-requests/` | فهرست درخواست‌ها؛ مدیر سامانه |
 | GET | `/admin/cafe-partnership-requests/{id}/` | جزئیات؛ مدیر سامانه |
-| POST | `/admin/cafe-partnership-requests/{id}/approve/` | تأیید درخواست؛ مدیر سامانه |
-| POST | `/admin/cafe-partnership-requests/{id}/reject/` | رد درخواست؛ مدیر سامانه |
+| POST | `/admin/cafe-partnership-requests/{id}/approve/` | تأیید درخواست بدون ورودی؛ مدیر سامانه (کاربر مدیر = کاربر ثبت‌نام‌شده با شمارهٔ همان درخواست) |
+| POST | `/admin/cafe-partnership-requests/{id}/reject/` | رد درخواست بدون ورودی؛ مدیر سامانه |
 
 این مسیرهای admin را با API مدیر کافه اشتباه نگیرید.
 

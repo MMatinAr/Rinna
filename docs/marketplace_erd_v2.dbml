@@ -432,7 +432,7 @@ Table RoasteryPartnershipRequest {
   decision_reason text
   created_at timestamp
   updated_at timestamp
-  Note: 'درخواست همکاری رستری پیش از ساخت رستری؛ تا پیش از تأیید هیچ رستری و فضای کاری ساخته نمی‌شود. تأیید، رستری فعال و عضویت مدیر مالک را می‌سازد. رستریِ تأییدشده تا وقتی این درخواست به آن اشاره دارد قابل حذف نیست. جدول واقعی: roasteries_roasterypartnershiprequest.'
+  Note: 'درخواست همکاری رستری پیش از ساخت رستری؛ تا پیش از تأیید هیچ رستری و فضای کاری ساخته نمی‌شود. مدیر سامانه فقط می‌تواند تأیید یا رد کند (بدون فیلد ورودی؛ در پنل جنگو فقط‌خواندنی با دکمه‌های قبول/رد). تأیید، رستری فعال و عضویت مدیر مالک را برای کاربر ثبت‌نام‌شده با همین شمارهٔ موبایل می‌سازد؛ نبود چنین کاربری خطای phone می‌دهد. رستریِ تأییدشده تا وقتی این درخواست به آن اشاره دارد قابل حذف نیست. جدول واقعی: roasteries_roasterypartnershiprequest.'
   checks {
     `(status = 'pending' AND roastery_id IS NULL AND reviewed_by_user_id IS NULL AND reviewed_at IS NULL) OR (status = 'rejected' AND roastery_id IS NULL AND reviewed_by_user_id IS NOT NULL AND reviewed_at IS NOT NULL) OR (status = 'approved' AND roastery_id IS NOT NULL AND reviewed_by_user_id IS NOT NULL AND reviewed_at IS NOT NULL)` [name: 'chk_partnership_request_decision_state']
   }
@@ -534,7 +534,7 @@ Table CafePartnershipRequest {
   decision_reason text
   created_at timestamp
   updated_at timestamp
-  Note: 'درخواست همکاری کافه پیش از ساخت کافه؛ مثل RoasteryPartnershipRequest. تأیید، کافهٔ فعال و عضویت manager را برای نام کاربری داده‌شده می‌سازد. کافهٔ تأییدشده تا وقتی این درخواست به آن اشاره دارد قابل حذف نیست. جدول واقعی: cafes_cafepartnershiprequest.'
+  Note: 'درخواست همکاری کافه پیش از ساخت کافه؛ مثل RoasteryPartnershipRequest. مدیر سامانه فقط می‌تواند تأیید یا رد کند (بدون فیلد ورودی؛ در پنل جنگو فقط‌خواندنی با دکمه‌های قبول/رد). تأیید، کافهٔ فعال و عضویت manager را برای کاربر ثبت‌نام‌شده با همین شمارهٔ موبایل می‌سازد؛ نبود چنین کاربری خطای phone می‌دهد. کافهٔ تأییدشده تا وقتی این درخواست به آن اشاره دارد قابل حذف نیست. جدول واقعی: cafes_cafepartnershiprequest.'
   checks {
     `(status = 'pending' AND cafe_id IS NULL AND reviewed_by_user_id IS NULL AND reviewed_at IS NULL) OR (status = 'rejected' AND cafe_id IS NULL AND reviewed_by_user_id IS NOT NULL AND reviewed_at IS NOT NULL) OR (status = 'approved' AND cafe_id IS NOT NULL AND reviewed_by_user_id IS NOT NULL AND reviewed_at IS NOT NULL)` [name: 'chk_cafe_partnership_request_decision_state']
   }

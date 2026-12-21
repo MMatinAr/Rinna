@@ -392,15 +392,6 @@ class CafePartnershipRequestSerializer(serializers.ModelSerializer):
         return obj.reviewed_by.username if obj.reviewed_by else None
 
 
-class CafePartnershipRequestApproveSerializer(serializers.Serializer):
-    username = serializers.CharField(max_length=150)
-    reason = serializers.CharField(required=False, allow_blank=True, default="")
-
-
-class CafePartnershipRequestRejectSerializer(serializers.Serializer):
-    reason = serializers.CharField(required=False, allow_blank=True, default="")
-
-
 class ProductCategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = ProductCategory
@@ -934,6 +925,7 @@ class CafeOrderSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "order_number",
+            "shift",
             "table",
             "status",
             "payment_status",

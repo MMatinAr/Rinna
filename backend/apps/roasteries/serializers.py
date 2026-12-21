@@ -455,15 +455,6 @@ class RoasteryPartnershipRequestSerializer(serializers.ModelSerializer):
         return obj.reviewed_by.username if obj.reviewed_by else None
 
 
-class RoasteryPartnershipRequestApproveSerializer(serializers.Serializer):
-    username = serializers.CharField(max_length=150)
-    reason = serializers.CharField(required=False, allow_blank=True, default="")
-
-
-class RoasteryPartnershipRequestRejectSerializer(serializers.Serializer):
-    reason = serializers.CharField(required=False, allow_blank=True, default="")
-
-
 class CartItemVariantSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source="roastery_product.name", read_only=True)
     package_size = serializers.SerializerMethodField()

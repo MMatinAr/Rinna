@@ -92,16 +92,19 @@ def _lock_pending_request(partnership_request: CafePartnershipRequest):
 def approve_partnership_request(
     partnership_request: CafePartnershipRequest,
     *,
-    username: str,
     reviewer,
-    reason: str = "",
 ) -> Cafe:
-    """Create the cafe for an approved request and give its first manager access."""
+    """Create the cafe for an approved request and give its manager access.
+
+    The manager is the already-registered user whose phone matches the request.
+    """
     partnership_request = _lock_pending_request(partnership_request)
 
-    manager = get_user_model().objects.filter(username__iexact=username.strip()).first()
+    manager = get_user_model().objects.filter(phone=partnership_request.phone).first()
     if manager is None:
-        raise ValidationError({"username": "کاربری با این نام کاربری یافت نشد."})
+        raise ValidationError(
+            {"phone": "کاربری با این شماره در سامانه ثبت‌نام نکرده است."}
+        )
 
     cafe = Cafe.objects.create(
         name=partnership_request.cafe_name,
@@ -118,7 +121,7 @@ def approve_partnership_request(
     partnership_request.cafe = cafe
     partnership_request.reviewed_by = reviewer
     partnership_request.reviewed_at = timezone.now()
-    partnership_request.decision_reason = reason
+    partnership_request.decision_reason = ""
     partnership_request.save(
         update_fields=[
             "status",
@@ -137,14 +140,13 @@ def reject_partnership_request(
     partnership_request: CafePartnershipRequest,
     *,
     reviewer,
-    reason: str = "",
 ) -> CafePartnershipRequest:
     partnership_request = _lock_pending_request(partnership_request)
 
     partnership_request.status = CafePartnershipRequest.Status.REJECTED
     partnership_request.reviewed_by = reviewer
     partnership_request.reviewed_at = timezone.now()
-    partnership_request.decision_reason = reason
+    partnership_request.decision_reason = ""
     partnership_request.save(
         update_fields=[
             "status",
@@ -2370,14 +2372,18 @@ def advance_cafe_order_status(
         _return_order_inventory(order=order, user=user)
 
     order.status = new_status
-    order.save(
-        update_fields=[
-            "status",
-            "inventory_deducted_at",
-            "inventory_returned_at",
-            "updated_at",
-        ]
-    )
+    update_fields = [
+        "status",
+        "inventory_deducted_at",
+        "inventory_returned_at",
+        "updated_at",
+    ]
+    if order.shift_id is None and user is not None:
+        open_shift = _user_open_shift(order.cafe, user, lock=False)
+        if open_shift is not None:
+            order.shift = open_shift
+            update_fields.append("shift")
+    order.save(update_fields=update_fields)
     return order
 
 
@@ -2430,11 +2436,17 @@ def accept_cafe_order(*, order: CafeOrder, user=None) -> CafeInvoice:
     }:
         raise ValidationError("این سفارش قابل تأیید نیست.")
 
+    open_shift = _user_open_shift(order.cafe, user, lock=False)
+    if order.shift_id is None and open_shift is not None:
+        order.shift = open_shift
+        order.save(update_fields=["shift", "updated_at"])
+
     invoice = CafeInvoice.objects.select_for_update().filter(order=order).first()
     if invoice is None:
         invoice = CafeInvoice.objects.create(
             cafe=order.cafe,
             order=order,
+            shift=open_shift,
             invoice_number=f"TEMP-{uuid4().hex[:24]}",
             status=CafeInvoice.Status.PENDING_PAYMENT,
             subtotal=order.subtotal,
@@ -2443,6 +2455,9 @@ def accept_cafe_order(*, order: CafeOrder, user=None) -> CafeInvoice:
         )
         invoice.invoice_number = f"RIN-{invoice.pk:07d}"
         invoice.save(update_fields=["invoice_number", "updated_at"])
+    elif invoice.shift_id is None and open_shift is not None:
+        invoice.shift = open_shift
+        invoice.save(update_fields=["shift", "updated_at"])
     _ensure_invoice_items_for_order(invoice, order)
     return invoice
 
@@ -2489,7 +2504,7 @@ def set_cafe_order_payment(
     order.payment_status = (
         CafeOrder.PaymentStatus.PAID if paid else CafeOrder.PaymentStatus.UNPAID
     )
-    order.save(update_fields=["payment_status", "updated_at"])
+    order_update_fields = ["payment_status", "updated_at"]
     invoice.status = (
         CafeInvoice.Status.PAID if paid else CafeInvoice.Status.PENDING_PAYMENT
     )
@@ -2501,9 +2516,13 @@ def set_cafe_order_payment(
             target_shift = locked_shifts.get(open_shift_candidate.pk)
             if target_shift is not None and target_shift.status == CafeShift.Status.OPEN:
                 invoice.shift = target_shift
+                if order.shift_id is None:
+                    order.shift = target_shift
+                    order_update_fields.append("shift")
     else:
         invoice.paid_at = None
         invoice.shift = None
+    order.save(update_fields=order_update_fields)
     invoice.save(
         update_fields=["status", "payment_method", "paid_at", "shift", "updated_at"]
     )
@@ -2636,9 +2655,11 @@ def create_manual_cafe_invoice(
         raise ValidationError(
             {"discount_value": "برای بدون تخفیف، مقدار تخفیف باید صفر باشد."}
         )
+    open_shift = _user_open_shift(cafe, user, lock=False)
     invoice = CafeInvoice.objects.create(
         cafe=cafe,
         order=None,
+        shift=open_shift,
         invoice_number=f"TEMP-{uuid4().hex[:24]}",
         status=CafeInvoice.Status.PENDING_PAYMENT,
         discount_type=discount_type,

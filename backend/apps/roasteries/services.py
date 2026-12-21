@@ -141,16 +141,19 @@ def _lock_pending_request(partnership_request: RoasteryPartnershipRequest):
 def approve_partnership_request(
     partnership_request: RoasteryPartnershipRequest,
     *,
-    username: str,
     reviewer,
-    reason: str = "",
 ) -> Roastery:
-    """Create the roastery for an approved request and bind its owner account."""
+    """Create the roastery for an approved request and bind its owner account.
+
+    The owner is the already-registered user whose phone matches the request.
+    """
     partnership_request = _lock_pending_request(partnership_request)
 
-    owner = get_user_model().objects.filter(username__iexact=username.strip()).first()
+    owner = get_user_model().objects.filter(phone=partnership_request.phone).first()
     if owner is None:
-        raise ValidationError({"username": "کاربری با این نام کاربری یافت نشد."})
+        raise ValidationError(
+            {"phone": "کاربری با این شماره در سامانه ثبت‌نام نکرده است."}
+        )
     roastery = Roastery.objects.create(
         owner=owner,
         name=partnership_request.roastery_name,
@@ -165,7 +168,7 @@ def approve_partnership_request(
     partnership_request.roastery = roastery
     partnership_request.reviewed_by = reviewer
     partnership_request.reviewed_at = timezone.now()
-    partnership_request.decision_reason = reason
+    partnership_request.decision_reason = ""
     partnership_request.save(
         update_fields=[
             "status",
@@ -184,14 +187,13 @@ def reject_partnership_request(
     partnership_request: RoasteryPartnershipRequest,
     *,
     reviewer,
-    reason: str = "",
 ) -> RoasteryPartnershipRequest:
     partnership_request = _lock_pending_request(partnership_request)
 
     partnership_request.status = RoasteryPartnershipRequest.Status.REJECTED
     partnership_request.reviewed_by = reviewer
     partnership_request.reviewed_at = timezone.now()
-    partnership_request.decision_reason = reason
+    partnership_request.decision_reason = ""
     partnership_request.save(
         update_fields=[
             "status",

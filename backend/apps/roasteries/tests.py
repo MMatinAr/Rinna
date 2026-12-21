@@ -1559,7 +1559,9 @@ class PartnershipRequestAdminTests(RoasteryApiTestCase):
             username="platform_admin", password="Admin-pass-2026", is_staff=True
         )
         self.applicant = User.objects.create_user(
-            username="applicant", password="Applicant-pass-26"
+            username="applicant",
+            password="Applicant-pass-26",
+            phone="09121234567",
         )
         self.partnership_request = RoasteryPartnershipRequest.objects.create(
             roastery_name="رستری کوهستان",
@@ -1648,7 +1650,7 @@ class PartnershipRequestAdminTests(RoasteryApiTestCase):
     def test_approval_creates_active_roastery_with_owner_membership(self):
         self.authenticate(self.admin_user)
 
-        response = self.approve(username="applicant", reason="مدارک کامل است")
+        response = self.approve()
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.partnership_request.refresh_from_db()
@@ -1658,7 +1660,7 @@ class PartnershipRequestAdminTests(RoasteryApiTestCase):
         )
         self.assertEqual(self.partnership_request.reviewed_by, self.admin_user)
         self.assertIsNotNone(self.partnership_request.reviewed_at)
-        self.assertEqual(self.partnership_request.decision_reason, "مدارک کامل است")
+        self.assertEqual(self.partnership_request.decision_reason, "")
         self.assertEqual(roastery.owner, self.applicant)
         self.assertEqual(roastery.name, "رستری کوهستان")
         self.assertEqual(roastery.city, "تهران")
@@ -1672,28 +1674,23 @@ class PartnershipRequestAdminTests(RoasteryApiTestCase):
         self.assertEqual(response.data["roastery"], roastery.id)
         self.assertEqual(response.data["reviewed_by"], "platform_admin")
 
-    def test_approval_requires_username(self):
+    def test_approval_requires_registered_user_with_request_phone(self):
         self.authenticate(self.admin_user)
+        User.objects.filter(pk=self.applicant.pk).update(phone="")
 
-        response = self.approve(reason="بدون نام کاربری")
+        response = self.approve()
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("username", response.data)
-        self.assert_still_pending()
-
-    def test_approval_rejects_unknown_username(self):
-        self.authenticate(self.admin_user)
-
-        response = self.approve(username="ghost")
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("username", response.data)
+        self.assertIn("phone", response.data)
         self.assert_still_pending()
 
     def test_approval_accepts_user_who_already_owns_a_roastery(self):
+        User.objects.filter(pk=self.applicant.pk).update(phone="")
+        self.owner.phone = "09121234567"
+        self.owner.save(update_fields=["phone"])
         self.authenticate(self.admin_user)
 
-        response = self.approve(username=self.owner.username)
+        response = self.approve()
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.partnership_request.refresh_from_db()
@@ -1714,9 +1711,12 @@ class PartnershipRequestAdminTests(RoasteryApiTestCase):
         )
 
     def test_approval_accepts_user_who_is_employee_of_another_roastery(self):
+        User.objects.filter(pk=self.applicant.pk).update(phone="")
+        self.staff.phone = "09121234567"
+        self.staff.save(update_fields=["phone"])
         self.authenticate(self.admin_user)
 
-        response = self.approve(username=self.staff.username)
+        response = self.approve()
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.partnership_request.refresh_from_db()
@@ -1736,9 +1736,9 @@ class PartnershipRequestAdminTests(RoasteryApiTestCase):
 
     def test_request_cannot_be_decided_twice(self):
         self.authenticate(self.admin_user)
-        self.reject(reason="ناقص")
+        self.reject()
 
-        response = self.approve(username="applicant")
+        response = self.approve()
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.partnership_request.refresh_from_db()
@@ -1750,7 +1750,7 @@ class PartnershipRequestAdminTests(RoasteryApiTestCase):
     def test_rejection_keeps_request_without_roastery(self):
         self.authenticate(self.admin_user)
 
-        response = self.reject(reason="شماره تماس نامعتبر است")
+        response = self.reject()
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.partnership_request.refresh_from_db()
@@ -1759,9 +1759,7 @@ class PartnershipRequestAdminTests(RoasteryApiTestCase):
         )
         self.assertIsNone(self.partnership_request.roastery)
         self.assertEqual(self.partnership_request.reviewed_by, self.admin_user)
-        self.assertEqual(
-            self.partnership_request.decision_reason, "شماره تماس نامعتبر است"
-        )
+        self.assertEqual(self.partnership_request.decision_reason, "")
         self.assertFalse(Roastery.objects.filter(name="رستری کوهستان").exists())
 
     def test_approval_generates_a_unique_slug(self):
@@ -1773,7 +1771,7 @@ class PartnershipRequestAdminTests(RoasteryApiTestCase):
         )
         self.authenticate(self.admin_user)
 
-        response = self.approve(username="applicant")
+        response = self.approve()
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.partnership_request.refresh_from_db()
@@ -1783,7 +1781,7 @@ class PartnershipRequestAdminTests(RoasteryApiTestCase):
 
     def test_approved_roastery_cannot_be_deleted(self):
         self.authenticate(self.admin_user)
-        self.approve(username="applicant")
+        self.approve()
         self.partnership_request.refresh_from_db()
 
         with self.assertRaises(ProtectedError):
