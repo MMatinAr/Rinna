@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import { Activity, Bean, Boxes, ChartNoAxesCombined, Check, ChevronLeft, CircleHelp, Coffee, LayoutDashboard, LogOut, Menu, MessageSquare, Package, Plus, Search, ShoppingBag, Store, Trash2, Truck, X } from "lucide-react";
+import { Activity, BarChart3, Bean, Boxes, ChartNoAxesCombined, Check, ChevronLeft, CircleHelp, Coffee, LayoutDashboard, LogOut, Menu, MessageSquare, Package, Plus, Search, ShoppingBag, Store, Trash2, Truck, Users, X } from "lucide-react";
+import RoasteryReports from "./RoasteryReports";
+import RoasteryEmployees from "./RoasteryEmployees";
 import "./RoasteryDashboard.css";
 import { clearRoasteryAccess, hasRoasteryAccess } from "../services/authVerification";
 import { backendLogout, cafeApiGetAll, cafeApiJson, cafeApiMutation, clearBackendAuthSession, getBackendAuthSession } from "../services/cafeApiClient";
@@ -84,7 +86,7 @@ const variantPackageLabel = (variant: Variant) =>
     : `${variant.quantity} ${unitLabel(variant.unit)}`;
 const defaultProductForm = (): ProductForm => ({ name: "", product_code: "", origin_type: "blend", roast_level: "medium", coffee_type: "", description: "", publication_status: "draft", packageWeight: "250", packagePrice: "", packageStock: "0" });
 const defaultShippingForm = (): ShippingForm => ({ name: "", method_type: "courier", description: "", shipping_cost: "0", estimated_delivery: "", is_active: true });
-const nav = [{ id: "overview", label: "داشبورد", icon: LayoutDashboard }, { id: "products", label: "محصولات", icon: Coffee }, { id: "inventory", label: "انبار و موجودی", icon: Boxes }, { id: "orders", label: "سفارش‌ها", icon: ShoppingBag }, { id: "reviews", label: "نظرات", icon: MessageSquare }, { id: "shipping", label: "روش‌های ارسال", icon: Truck }, { id: "profile", label: "پروفایل رستری", icon: Store }];
+const nav = [{ id: "overview", label: "داشبورد", icon: LayoutDashboard }, { id: "products", label: "محصولات", icon: Coffee }, { id: "inventory", label: "انبار و موجودی", icon: Boxes }, { id: "orders", label: "سفارش‌ها", icon: ShoppingBag }, { id: "reports", label: "گزارش‌ها", icon: BarChart3 }, { id: "reviews", label: "نظرات", icon: MessageSquare }, { id: "shipping", label: "روش‌های ارسال", icon: Truck }, { id: "employees", label: "کارکنان", icon: Users }, { id: "profile", label: "پروفایل رستری", icon: Store }];
 
 export default function RoasteryDashboard() {
   const [tab, setTab] = useState("overview"), [mobileNav, setMobileNav] = useState(false), [accessReady, setAccessReady] = useState(false), [accessError, setAccessError] = useState("");
@@ -454,6 +456,10 @@ export default function RoasteryDashboard() {
             </div>
           </div>) : <div className="rd-empty"><ShoppingBag size={30} /><b>هنوز سفارشی ثبت نشده است.</b><p>سفارش‌های عمده ثبت‌شده در بازار RINNA در این بخش نمایش داده می‌شوند.</p></div>}
         </section>}
+
+        {tab === "reports" && <RoasteryReports />}
+
+        {tab === "employees" && <RoasteryEmployees />}
 
         {tab === "reviews" && <section className="rd-card">
           <div className="rd-card-heading">
