@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { ArrowLeft, Award, Bean, Check, Coffee, Crown, Gift, Plus, Scale, Settings2, ShieldCheck, ShoppingBag, Sparkles, Star, Store, Truck } from "lucide-react";
+import { getCoffeeAuthSession } from "../services/coffeeMarketIdentity";
+import { createCoffeeReview, fetchCoffeeReviews, updateCoffeeReview, type CoffeeProductReview } from "../services/coffeeMarketReviews";
 
 export type GrowthCoffeeProduct = {
   id:string; slug:string; name:string; kind:"blend"|"single-origin"; arabica:number; robusta:number;
@@ -31,10 +33,122 @@ export function CoffeeCompareButton({product}:{product:GrowthCoffeeProduct}){
  const [selected,setSelected]=useState(()=>readLocal<string[]>(COMPARE_KEY,[]).includes(product.id));
  return <button type="button" className={selected?"cm-compare-selected":"cm-compare-add"} aria-pressed={selected} onClick={()=>{const ids=readLocal<string[]>(COMPARE_KEY,[]);if(!selected&&ids.length>=4){window.alert("حداکثر چهار محصول را می‌توانی مقایسه کنی.");return;}const next=selected?ids.filter(id=>id!==product.id):[...ids,product.id];saveLocal(COMPARE_KEY,next);setSelected(!selected);window.dispatchEvent(new CustomEvent("rinna:coffee-compare-updated"));}}><Scale size={16}/>{selected?"در فهرست مقایسه":"مقایسه محصول"}</button>;
 }
-export function CoffeeReviews({product}:{product:GrowthCoffeeProduct}){
+type ReviewSource = "server" | "demo" | "loading";
+const reviewDate = (value: string) => {
+ const date = new Date(value);
+ if (Number.isNaN(date.getTime())) return value;
+ return new Intl.DateTimeFormat("fa-IR", { dateStyle: "medium" }).format(date);
+};
+const reviewStatusLabel = (status: string) => status === "approved" ? "تأییدشده" : status === "rejected" ? "ردشده" : "در انتظار تأیید";
+const reviewStars = (rating: number, size = 13) => Array.from({ length: 5 }, (_, i) => <Star key={i} size={size} fill={i < rating ? "currentColor" : "none"} />);
+
+export function CoffeeReviews({product,source="demo",onReviewsChanged}:{product:GrowthCoffeeProduct;source?:ReviewSource;onReviewsChanged?:()=>void}){
  const [reviews,setReviews]=useState<Review[]>(()=>readLocal(REVIEW_KEY,demoReviews).filter(row=>row.productId===product.id));
  const [rating,setRating]=useState(5),[name,setName]=useState(""),[body,setBody]=useState(""),[message,setMessage]=useState("");
+ const [serverReviews,setServerReviews]=useState<CoffeeProductReview[]>([]);
+ const [loading,setLoading]=useState(false),[loadError,setLoadError]=useState("");
+ const [formError,setFormError]=useState(""),[formNotice,setFormNotice]=useState("");
+ const [submitting,setSubmitting]=useState(false),[editing,setEditing]=useState(false);
+ const [session,setSession]=useState(()=>getCoffeeAuthSession());
+ const serverMode=source==="server";
+
+ useEffect(()=>{
+  const sync=()=>setSession(getCoffeeAuthSession());
+  window.addEventListener("rinna:coffee-auth-updated",sync);
+  return ()=>window.removeEventListener("rinna:coffee-auth-updated",sync);
+ },[]);
+
+ useEffect(()=>{
+  if(!serverMode)return;
+  let active=true;
+  setLoading(true);setLoadError("");
+  fetchCoffeeReviews(product.id)
+   .then(rows=>{if(active)setServerReviews(rows);})
+   .catch(error=>{if(active)setLoadError(error instanceof Error?error.message:"دریافت نظرات این محصول ناموفق بود.");})
+   .finally(()=>{if(active)setLoading(false);});
+  return ()=>{active=false;};
+ },[product.id,serverMode,session?.username]);
+
+ useEffect(()=>{setEditing(false);setRating(5);setBody("");setFormError("");setFormNotice("");},[product.id]);
+
+ const myReview=serverMode&&session?serverReviews.find(row=>row.author.toLowerCase()===session.username.toLowerCase()):undefined;
+
  const submit=(event:FormEvent)=>{event.preventDefault();if(name.trim().length<2||body.trim().length<12){setMessage("نام و نظر کامل‌تری وارد کن (حداقل ۱۲ نویسه برای متن نظر).");return;}const all=readLocal<Review[]>(REVIEW_KEY,demoReviews);const next=[{id:"local-"+Date.now(),productId:product.id,name:name.trim(),rating,text:body.trim(),createdAt:new Date().toLocaleDateString("fa-IR")},...all];saveLocal(REVIEW_KEY,next);setReviews(next.filter(row=>row.productId===product.id));setName("");setBody("");setMessage("نظر در همین مرورگر ثبت شد؛ انتشار عمومی پس از اتصال بک‌اند فعال می‌شود.");};
+
+ const startEdit=(review:CoffeeProductReview)=>{setRating(review.rating);setBody(review.comment);setEditing(true);setFormError("");setFormNotice("");};
+ const cancelEdit=()=>{setEditing(false);setRating(5);setBody("");setFormError("");};
+ const submitServer=async(event:FormEvent)=>{
+  event.preventDefault();
+  setFormError("");setFormNotice("");
+  if(!session){setFormError("برای ثبت نظر ابتدا با حساب خریدار وارد شو.");return;}
+  if(!Number.isInteger(rating)||rating<1||rating>5){setFormError("امتیاز باید عددی بین ۱ تا ۵ باشد.");return;}
+  setSubmitting(true);
+  try{
+   const payload={rating,comment:body.trim()};
+   if(editing&&myReview){
+    const updated=await updateCoffeeReview(product.id,myReview.id,payload);
+    setServerReviews(rows=>rows.map(row=>row.id===updated.id?updated:row));
+    setEditing(false);setBody("");setRating(5);
+    setFormNotice("نظرت ویرایش شد و پس از تأیید رستری دوباره نمایش داده می‌شود.");
+   }else{
+    const created=await createCoffeeReview(product.id,payload);
+    setServerReviews(rows=>[created,...rows.filter(row=>row.id!==created.id)]);
+    setBody("");setRating(5);
+    setFormNotice("نظرت ثبت شد و پس از تأیید رستری برای دیگران نمایش داده می‌شود.");
+   }
+   onReviewsChanged?.();
+  }catch(error){
+   setFormError(error instanceof Error?error.message:"ثبت نظر ناموفق بود.");
+  }finally{
+   setSubmitting(false);
+  }
+ };
+
+ if(serverMode){
+  const nextPath=typeof window!=="undefined"?window.location.pathname+window.location.search:"/coffeeMarket";
+  const ownReview=myReview;
+  return <section className="cm-growth-reviews">
+   <div className="cm-growth-section-head"><div><span className="cm-kicker">COFFEE NOTES FROM PEOPLE</span><h2>تجربه‌ی خریداران</h2></div><span className="cm-growth-demo-label">ثبت با حساب خریدار</span></div>
+   {loadError&&<p className="cm-review-error" role="alert">{loadError}</p>}
+   {loading&&!serverReviews.length?<p className="cm-review-empty">در حال دریافت نظرات…</p>
+    :serverReviews.length?<div className="cm-review-list">{serverReviews.map(row=><article key={row.id} className={ownReview?.id===row.id?"cm-review-own-card":""}>
+     <div><b>{row.author}{ownReview?.id===row.id?" (نظر تو)":""}</b><span>{reviewStars(row.rating)}</span></div>
+     <p>{row.comment||"بدون توضیح متنی"}</p>
+     {row.reply&&<div className="cm-review-reply"><b>پاسخ رستری:</b> {row.reply}</div>}
+     <small>{reviewDate(row.created_at)}{row.status!=="approved"&&<span className={"cm-review-status "+row.status}>{reviewStatusLabel(row.status)}</span>}</small>
+    </article>)}</div>
+    :<p className="cm-review-empty">هنوز نظر تأییدشده‌ای برای این محصول ثبت نشده؛ اولین تجربه را بنویس.</p>}
+
+   {!session&&<div className="cm-review-login">
+    <p>برای ثبت نظر ابتدا با حساب خریدار وارد شو. فقط خریدارانی که این محصول را تحویل گرفته‌اند می‌توانند نظر ثبت کنند.</p>
+    <a className="cm-growth-primary" href={"/coffeeMarket/account?next="+encodeURIComponent(nextPath)}>ورود به حساب خریدار <ArrowLeft size={16}/></a>
+   </div>}
+
+   {session&&ownReview&&!editing&&<div className="cm-review-form">
+    <h3>نظر تو برای این محصول ثبت شده است</h3>
+    <p className="cm-review-hint">وضعیت فعلی: {reviewStatusLabel(ownReview.status)} · امتیاز {ownReview.rating.toLocaleString("fa-IR")} از ۵. برای هر محصول فقط یک نظر می‌شود ثبت کرد؛ اگر خواستی نظرت را عوض کنی ویرایشش کن.</p>
+    <div className="cm-review-actions">
+     <button type="button" className="cm-growth-primary" onClick={()=>startEdit(ownReview)}>ویرایش نظر</button>
+    </div>
+    {formNotice&&<small className="cm-growth-message" role="status">{formNotice}</small>}
+    {formError&&<small className="cm-review-error" role="alert">{formError}</small>}
+   </div>}
+
+   {session&&(!ownReview||editing)&&<form className="cm-review-form" onSubmit={submitServer}>
+    <h3>{editing?"ویرایش نظرت":"تجربه‌ات از این قهوه را بنویس"}</h3>
+    <p className="cm-review-hint">فقط خریدارانی که این محصول را تحویل گرفته‌اند می‌توانند نظر ثبت کنند؛ هر خریدار یک نظر برای هر محصول دارد و نظر پس از تأیید رستری منتشر می‌شود.</p>
+    <div className="cm-review-fields"><label>امتیاز<div className="cm-rating-picks">{[5,4,3,2,1].map(value=><button type="button" className={rating===value?"active":""} key={value} onClick={()=>setRating(value)}>{value} <Star size={12}/></button>)}</div></label></div>
+    <label>نظر تو<textarea rows={3} value={body} onChange={e=>setBody(e.target.value)} placeholder="طعم، عطر، روش دم‌آوری یا تجربه خریدت را توضیح بده… (اختیاری)"/></label>
+    <div className="cm-review-actions">
+     <button className="cm-growth-primary" type="submit" disabled={submitting}>{submitting?"در حال ثبت…":editing?"ذخیره ویرایش":"ثبت نظر"} <ArrowLeft size={16}/></button>
+     {editing&&<button type="button" className="cm-growth-text-button" disabled={submitting} onClick={cancelEdit}>انصراف از ویرایش</button>}
+    </div>
+    {formError&&<small className="cm-review-error" role="alert">{formError}</small>}
+    {formNotice&&<small className="cm-growth-message" role="status">{formNotice}</small>}
+   </form>}
+  </section>;
+ }
+
  return <section className="cm-growth-reviews"><div className="cm-growth-section-head"><div><span className="cm-kicker">COFFEE NOTES FROM PEOPLE</span><h2>تجربه‌ی خریداران</h2></div><span className="cm-growth-demo-label">نمونه و ثبت محلی</span></div><div className="cm-review-list">{reviews.map(row=><article key={row.id}><div><b>{row.name}</b><span>{Array.from({length:5},(_,i)=><Star key={i} size={13} fill={i<row.rating?"currentColor":"none"}/>)}</span></div><p>{row.text}</p><small>{row.createdAt}</small></article>)}{!reviews.length&&<p>هنوز نظری ثبت نشده؛ اولین تجربه را بنویس.</p>}</div><form className="cm-review-form" onSubmit={submit}><h3>تجربه‌ات از این قهوه را بنویس</h3><div className="cm-review-fields"><label>نام نمایشی<input value={name} onChange={e=>setName(e.target.value)} placeholder="مثلاً سارا"/></label><label>امتیاز<div className="cm-rating-picks">{[5,4,3,2,1].map(value=><button type="button" className={rating===value?"active":""} key={value} onClick={()=>setRating(value)}>{value} <Star size={12}/></button>)}</div></label></div><label>نظر تو<textarea rows={3} value={body} onChange={e=>setBody(e.target.value)} placeholder="طعم، عطر، روش دم‌آوری یا تجربه خریدت را توضیح بده…"/></label><button className="cm-growth-primary" type="submit">ثبت نظر <ArrowLeft size={16}/></button>{message&&<small className="cm-growth-message">{message}</small>}</form></section>;
 }
 function Finder({products,money}:{products:GrowthCoffeeProduct[];money:(n:number)=>string}){

@@ -179,7 +179,7 @@ function AddToCartControl({product}:{product:CoffeeProduct}) {
 function MinusIcon(){return <span aria-hidden="true">−</span>;}
 function PlusIcon(){return <span aria-hidden="true">＋</span>;}
 function ProductDetailPage({slug}:{slug:string}){
-  const { products, roasteries, source }=useCoffeeCatalog(demoProducts,demoRoasteries);
+  const { products, roasteries, source, refresh }=useCoffeeCatalog(demoProducts,demoRoasteries);
   const p=products.find(x=>x.slug===slug);
   const [galleryView,setGalleryView]=useState<"pack"|"profile"|"origin">("pack");
   useEffect(()=>{if(!p)return;const history=JSON.parse(localStorage.getItem("rinna-coffee-recently-viewed-v1")||"[]") as string[];localStorage.setItem("rinna-coffee-recently-viewed-v1",JSON.stringify([p.id,...history.filter(id=>id!==p.id)].slice(0,12)));window.dispatchEvent(new CustomEvent("rinna:coffee-history-updated"));},[p?.id]);
@@ -220,7 +220,7 @@ function ProductDetailPage({slug}:{slug:string}){
       </section>
     </div>
     <section className="cm-similar-products"><div className="cm-section-heading"><div><span className="cm-kicker">MATCHED FOR YOUR CUP</span><h2>قهوه‌های مشابه برای کشف بیشتر</h2><p>بر اساس نوع، درجه رُست و یادداشت‌های طعمی این محصول.</p></div><a className="cm-text-link" href="/coffeeMarket">مشاهده همه محصولات <ArrowLeft size={15}/></a></div><div className="cm-products-grid">{similar.map(x=><ProductCard key={x.id} item={x}/>)}</div></section>
-    <CoffeeReviews product={p}/>
+    <CoffeeReviews product={p} source={source} onReviewsChanged={()=>{void refresh();}}/>
   </main><CartBottomBar/><Footer/></>;
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { cafeApiGetAll } from "./cafeApiClient";
 
 export type CoffeeKind = "blend" | "single-origin";
@@ -92,7 +92,8 @@ export function mapBackendProduct(row: BackendProduct): CoffeeProduct {
 type BackendCatalog = { products: CoffeeProduct[]; roasteries: CoffeeRoastery[] };
 let catalogRequest: Promise<BackendCatalog> | null = null;
 
-function loadBackendCatalog(): Promise<BackendCatalog> {
+function loadBackendCatalog(force = false): Promise<BackendCatalog> {
+  if (force) catalogRequest = null;
   if (!catalogRequest) {
     catalogRequest = Promise.all([
       cafeApiGetAll<BackendProduct>("/market/roastery-products/"),
@@ -113,6 +114,7 @@ export type CoffeeCatalog<TProduct extends CoffeeProduct, TRoastery extends Coff
   products: TProduct[];
   roasteries: TRoastery[];
   source: CoffeeCatalogSource;
+  refresh: () => Promise<void>;
 };
 
 /**
@@ -124,7 +126,7 @@ export function useCoffeeCatalog<TProduct extends CoffeeProduct, TRoastery exten
   fallbackProducts: TProduct[],
   fallbackRoasteries: TRoastery[]
 ): CoffeeCatalog<TProduct, TRoastery> {
-  const [state, setState] = useState<CoffeeCatalog<TProduct, TRoastery>>({
+  const [state, setState] = useState<Omit<CoffeeCatalog<TProduct, TRoastery>, "refresh">>({
     products: fallbackProducts,
     roasteries: fallbackRoasteries,
     source: "loading"
@@ -154,5 +156,20 @@ export function useCoffeeCatalog<TProduct extends CoffeeProduct, TRoastery exten
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return state;
+  const refresh = useCallback(async () => {
+    try {
+      const catalog = await loadBackendCatalog(true);
+      if (catalog.products.length > 0) {
+        setState({
+          products: catalog.products as TProduct[],
+          roasteries: catalog.roasteries as TRoastery[],
+          source: "server"
+        });
+      }
+    } catch {
+      /* keep the current catalog when the refresh fails */
+    }
+  }, []);
+
+  return { ...state, refresh };
 }
