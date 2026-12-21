@@ -1,7 +1,8 @@
 from decimal import Decimal
 
 from rest_framework import serializers
-from .models import CatalogItem, Distributor, DistributorEmployee, DistributorOrder, DistributorOrderEvent, DistributorOrderItem, DistributorProduct, DistributorPriceHistory, DistributorReturn, DistributorReturnItem
+from .models import CatalogItem, Distributor, DistributorEmployee, DistributorInvoice, DistributorOrder, DistributorOrderEvent, DistributorOrderItem, DistributorPayment, DistributorProduct, DistributorPriceHistory, DistributorReturn, DistributorReturnItem
+from .services import distributor_order_financials
 
 
 class CatalogItemSerializer(serializers.ModelSerializer):
@@ -301,3 +302,168 @@ class DistributorOrderCreateSerializer(serializers.Serializer):
         if len({x["product_id"] for x in cleaned}) != len(cleaned):
             raise serializers.ValidationError("هر محصول فقط یک‌بار در سفارش وارد شود.")
         return cleaned
+
+
+class DistributorPaymentSerializer(serializers.ModelSerializer):
+    order_number = serializers.CharField(source="order.order_number", read_only=True)
+    cafe_name = serializers.CharField(source="cafe.name", read_only=True)
+    distributor_name = serializers.CharField(source="distributor.name", read_only=True)
+    method_display = serializers.CharField(source="get_method_display", read_only=True)
+    recorded_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = DistributorPayment
+        fields = [
+            "id",
+            "order",
+            "order_number",
+            "distributor",
+            "distributor_name",
+            "cafe",
+            "cafe_name",
+            "amount",
+            "method",
+            "method_display",
+            "reference",
+            "note",
+            "paid_at",
+            "recorded_by",
+            "recorded_by_name",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_recorded_by_name(self, obj):
+        user = obj.recorded_by
+        return user.get_full_name() or user.get_username()
+
+
+class DistributorPaymentCreateSerializer(serializers.Serializer):
+    amount = serializers.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        min_value=Decimal("0.01"),
+        error_messages={
+            "min_value": "مبلغ پرداخت باید بیشتر از صفر باشد.",
+            "max_digits": "مبلغ پرداخت بیش از حد بزرگ است.",
+            "invalid": "مبلغ پرداخت معتبر نیست.",
+        },
+    )
+    method = serializers.ChoiceField(
+        choices=DistributorPayment.Method.choices,
+        required=False,
+        default=DistributorPayment.Method.CASH,
+        error_messages={"invalid_choice": "روش پرداخت انتخاب‌شده معتبر نیست."},
+    )
+    reference = serializers.CharField(
+        max_length=80, required=False, allow_blank=True, default=""
+    )
+    note = serializers.CharField(
+        max_length=240, required=False, allow_blank=True, default=""
+    )
+    paid_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
+class DistributorInvoiceIssueSerializer(serializers.Serializer):
+    note = serializers.CharField(
+        max_length=240, required=False, allow_blank=True, default=""
+    )
+
+
+class DistributorInvoiceSerializer(serializers.ModelSerializer):
+    order_number = serializers.CharField(source="order.order_number", read_only=True)
+    order_status = serializers.CharField(source="order.status", read_only=True)
+    payment_status = serializers.CharField(
+        source="order.payment_status", read_only=True
+    )
+    cafe_name = serializers.CharField(source="cafe.name", read_only=True)
+    distributor_name = serializers.CharField(source="distributor.name", read_only=True)
+    issued_by_name = serializers.SerializerMethodField()
+    items = serializers.SerializerMethodField()
+    payments = serializers.SerializerMethodField()
+    subtotal = serializers.SerializerMethodField()
+    shipping_fee = serializers.SerializerMethodField()
+    total = serializers.SerializerMethodField()
+    return_credit = serializers.SerializerMethodField()
+    net_total = serializers.SerializerMethodField()
+    paid_amount = serializers.SerializerMethodField()
+    balance = serializers.SerializerMethodField()
+    credit_amount = serializers.SerializerMethodField()
+
+    class Meta:
+        model = DistributorInvoice
+        fields = [
+            "id",
+            "invoice_number",
+            "order",
+            "order_number",
+            "order_status",
+            "payment_status",
+            "distributor",
+            "distributor_name",
+            "cafe",
+            "cafe_name",
+            "issued_by",
+            "issued_by_name",
+            "issued_at",
+            "note",
+            "created_at",
+            "subtotal",
+            "shipping_fee",
+            "total",
+            "return_credit",
+            "net_total",
+            "paid_amount",
+            "balance",
+            "credit_amount",
+            "items",
+            "payments",
+        ]
+        read_only_fields = fields
+
+    def _financials(self, obj):
+        cached = getattr(obj, "_invoice_financials", None)
+        if cached is None:
+            order = obj.order
+            cached = distributor_order_financials(order)
+            cached["subtotal"] = order.subtotal
+            cached["shipping_fee"] = order.shipping_fee
+            cached["total"] = order.total
+            obj._invoice_financials = cached
+        return cached
+
+    def get_issued_by_name(self, obj):
+        user = obj.issued_by
+        return user.get_full_name() or user.get_username()
+
+    def get_items(self, obj):
+        items = obj.order.items.all()
+        return DistributorOrderItemSerializer(items, many=True).data
+
+    def get_payments(self, obj):
+        payments = obj.order.payments.all()
+        return DistributorPaymentSerializer(payments, many=True).data
+
+    def get_subtotal(self, obj):
+        return self._financials(obj)["subtotal"]
+
+    def get_shipping_fee(self, obj):
+        return self._financials(obj)["shipping_fee"]
+
+    def get_total(self, obj):
+        return self._financials(obj)["total"]
+
+    def get_return_credit(self, obj):
+        return self._financials(obj)["return_credit"]
+
+    def get_net_total(self, obj):
+        return self._financials(obj)["net_total"]
+
+    def get_paid_amount(self, obj):
+        return self._financials(obj)["paid_amount"]
+
+    def get_balance(self, obj):
+        return self._financials(obj)["balance"]
+
+    def get_credit_amount(self, obj):
+        return self._financials(obj)["credit_amount"]

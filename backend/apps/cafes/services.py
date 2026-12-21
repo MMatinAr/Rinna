@@ -58,6 +58,8 @@ from .models import (
     ProductRecipeItem,
     PurchaseReceipt,
     PurchaseReceiptItem,
+    RecipeImportJob,
+    RecipeImportRow,
     Supplier,
 )
 
@@ -568,7 +570,7 @@ def public_menu(cafe: Cafe) -> dict:
                 to_attr="menu_companion_groups",
             ),
         )
-        .order_by("id")
+        .order_by("sort_order", "id")
     )
 
     grouped = {category.id: [] for category in categories}
@@ -1508,7 +1510,7 @@ def create_purchase_receipt(
     user=None,
 ) -> PurchaseReceipt:
     """Record a manual purchase receipt, increase stock and refresh average cost."""
-    purchased_at = purchased_at or timezone.localdate()
+    purchased_at = purchased_at or timezone.localdate(timezone=_cafe_timezone(cafe))
     if due_date is not None and due_date < purchased_at:
         raise ValidationError(
             {"due_date": "تاریخ سررسید نمی‌تواند قبل از تاریخ خرید باشد."}
@@ -3364,20 +3366,32 @@ def void_expense(*, expense: Expense, user) -> Expense:
 
 
 def _cafe_timezone(cafe):
-    """Operational timezone of a cafe, falling back to the project default."""
-    name = None
-    if cafe is not None:
-        name = (
-            CafeOperationalSettings.objects.filter(cafe=cafe)
-            .values_list("timezone", flat=True)
-            .first()
-        )
+    """Operational timezone of a cafe, falling back to the project default.
+
+    The resolved timezone is cached on the cafe instance so one request that
+    builds several reports touches the settings table only once.
+    """
+    if cafe is None:
+        return timezone.get_current_timezone()
+    cached = getattr(cafe, "_cafe_timezone_cache", None)
+    if cached is not None:
+        return cached
+    name = (
+        CafeOperationalSettings.objects.filter(cafe=cafe)
+        .values_list("timezone", flat=True)
+        .first()
+    )
+    resolved = timezone.get_current_timezone()
     if name:
         try:
-            return ZoneInfo(name)
+            resolved = ZoneInfo(name)
         except (ZoneInfoNotFoundError, ValueError):
             pass
-    return timezone.get_current_timezone()
+    try:
+        cafe._cafe_timezone_cache = resolved
+    except Exception:  # pragma: no cover - read-only café-like objects
+        pass
+    return resolved
 
 
 def parse_date_range(query_params, *, default_days: int = 30, cafe=None):
@@ -4190,6 +4204,486 @@ def import_product_recipes(*, cafe, excel_file):
         "unchanged": unchanged,
         "products": len(touched_products),
     }
+
+
+RECIPE_IMPORT_HEADER_ALIASES = {
+    "product": {"نام محصول", "product", "product_name"},
+    "ingredient": {"نام ماده اولیه", "ingredient", "ingredient_name", "ماده اولیه"},
+    "quantity": {"مقدار مصرف", "quantity"},
+}
+RECIPE_IMPORT_OPTIONAL_HEADER_ALIASES = {
+    "yield_quantity": {
+        "خروجی",
+        "بازده",
+        "خروجی دسته",
+        "بازده دسته",
+        "yield",
+        "yield_quantity",
+        "recipe_yield",
+    },
+    "yield_unit": {"واحد خروجی", "yield_unit"},
+}
+
+
+def _recipe_import_number(raw, label):
+    """Parse one numeric cell; returns (value, error_message)."""
+    if isinstance(raw, bool):
+        return None, f"{label} باید عدد باشد."
+    if isinstance(raw, float):
+        # Excel stores numbers as binary floats; trim float noise first.
+        raw = round(raw, 9)
+    try:
+        value = Decimal(str(raw).strip())
+    except Exception:
+        return None, f"{label} باید عدد باشد."
+    if not value.is_finite():
+        return None, f"{label} باید عدد باشد."
+    if value <= 0:
+        return None, f"{label} باید بزرگ‌تر از صفر باشد."
+    if value > Decimal("999999999.999"):
+        return None, f"{label} بیش از حد بزرگ است."
+    if value != value.quantize(Decimal("0.001")):
+        return None, f"{label} حداکثر سه رقم اعشار دارد."
+    return value, None
+
+
+def _read_recipe_workbook_rows(excel_file):
+    """Read the active sheet into plain dictionaries with row numbers."""
+    from openpyxl import load_workbook
+
+    if excel_file is None or not str(excel_file.name).lower().endswith(".xlsx"):
+        raise ValidationError({"file": "فقط فایل اکسل با پسوند xlsx پشتیبانی می‌شود."})
+    size = getattr(excel_file, "size", None)
+    if size is not None and size > RECIPE_IMPORT_MAX_BYTES:
+        raise ValidationError(
+            {
+                "file": (
+                    "حجم فایل بیش از حد مجاز است (حداکثر "
+                    f"{RECIPE_IMPORT_MAX_BYTES // (1024 * 1024)} مگابایت)."
+                )
+            }
+        )
+    try:
+        workbook = load_workbook(excel_file, read_only=True, data_only=True)
+    except Exception:
+        raise ValidationError({"file": "فایل اکسل معتبر نیست یا خوانده نشد."})
+    try:
+        worksheet = workbook.active
+        sheet_name = worksheet.title or ""
+        row_iterator = worksheet.iter_rows(values_only=True)
+        try:
+            header_row = next(row_iterator)
+        except StopIteration:
+            header_row = None
+        rows = [] if header_row is None else [header_row]
+        if rows:
+            for row in row_iterator:
+                if len(rows) - 1 >= RECIPE_IMPORT_MAX_ROWS:
+                    raise ValidationError(
+                        {
+                            "file": (
+                                f"حداکثر {RECIPE_IMPORT_MAX_ROWS} ردیف داده در هر فایل مجاز است."
+                            )
+                        }
+                    )
+                rows.append(row)
+    finally:
+        workbook.close()
+    if not rows:
+        raise ValidationError({"file": "فایل اکسل خالی است."})
+
+    header = [str(cell).strip() if cell is not None else "" for cell in rows[0]]
+    lower_header = [cell.lower() for cell in header]
+    columns = {}
+    for key, aliases in RECIPE_IMPORT_HEADER_ALIASES.items():
+        lowered = {alias.lower() for alias in aliases}
+        for index, label in enumerate(header):
+            if label in aliases or lower_header[index] in lowered:
+                columns[key] = index
+                break
+        if key not in columns:
+            raise ValidationError(
+                {
+                    "file": (
+                        "ستون‌های الزامی فایل: «نام محصول»، «نام ماده اولیه» و «مقدار مصرف»."
+                    )
+                }
+            )
+    for key, aliases in RECIPE_IMPORT_OPTIONAL_HEADER_ALIASES.items():
+        lowered = {alias.lower() for alias in aliases}
+        for index, label in enumerate(header):
+            if label in aliases or lower_header[index] in lowered:
+                columns[key] = index
+                break
+
+    def cell_value(values, key):
+        if key not in columns:
+            return None
+        return values[columns[key]]
+
+    extracted = []
+    for row_number, row in enumerate(rows[1:], start=2):
+        values = list(row) + [None] * (len(header) - len(row))
+        product_name = cell_value(values, "product")
+        ingredient_name = cell_value(values, "ingredient")
+        raw_quantity = cell_value(values, "quantity")
+        raw_yield = cell_value(values, "yield_quantity")
+        yield_unit = cell_value(values, "yield_unit")
+        if (
+            product_name in (None, "")
+            and ingredient_name in (None, "")
+            and raw_quantity in (None, "")
+            and raw_yield in (None, "")
+            and yield_unit in (None, "")
+        ):
+            continue
+        input_errors = []
+        quantity = None
+        if raw_quantity in (None, ""):
+            input_errors.append("مقدار مصرف خالی است.")
+        else:
+            quantity, error = _recipe_import_number(raw_quantity, "مقدار مصرف")
+            if error:
+                input_errors.append(error)
+        yield_quantity = None
+        if raw_yield not in (None, ""):
+            yield_quantity, error = _recipe_import_number(raw_yield, "مقدار خروجی")
+            if error:
+                input_errors.append(error)
+        extracted.append(
+            {
+                "row_number": row_number,
+                "product_name": (
+                    str(product_name).strip() if product_name is not None else ""
+                )[:180],
+                "ingredient_name": (
+                    str(ingredient_name).strip() if ingredient_name is not None else ""
+                )[:180],
+                "quantity": quantity,
+                "yield_quantity": yield_quantity,
+                "yield_unit": (
+                    str(yield_unit).strip() if yield_unit is not None else ""
+                )[:40],
+                "input_errors": input_errors,
+            }
+        )
+    return sheet_name, extracted
+
+
+def _evaluate_recipe_import_job(job):
+    """Resolve names and mark each row valid, duplicate, ignored or needs_review."""
+    rows = list(job.rows.order_by("row_number", "id"))
+    products_by_name = {}
+    for product in CafeProduct.objects.filter(cafe=job.cafe):
+        products_by_name.setdefault(product.name.strip(), []).append(product)
+    ingredients_by_name = {
+        ingredient.name.strip(): ingredient
+        for ingredient in Ingredient.objects.filter(cafe=job.cafe)
+    }
+    seen = {}
+    for row in rows:
+        if row.is_ignored:
+            row.status = RecipeImportRow.Status.IGNORED
+            row.errors = []
+            row.product = None
+            row.ingredient = None
+            row.save(update_fields=["status", "errors", "product", "ingredient", "updated_at"])
+            continue
+        errors = list(row.input_errors or [])
+        product = None
+        ingredient = None
+        product_name = (row.product_name or "").strip()
+        ingredient_name = (row.ingredient_name or "").strip()
+        if not product_name:
+            errors.append("نام محصول خالی است.")
+        else:
+            matches = products_by_name.get(product_name, [])
+            if not matches:
+                errors.append(f"محصول «{product_name}» در این کافه پیدا نشد.")
+            elif len(matches) > 1:
+                errors.append(f"نام محصول «{product_name}» تکراری است.")
+            elif matches[0].status == CafeProduct.Status.ARCHIVED:
+                errors.append(f"محصول «{product_name}» بایگانی شده است.")
+            else:
+                product = matches[0]
+        if not ingredient_name:
+            errors.append("نام ماده اولیه خالی است.")
+        else:
+            ingredient = ingredients_by_name.get(ingredient_name)
+            if ingredient is None:
+                errors.append(f"ماده اولیه «{ingredient_name}» در این کافه پیدا نشد.")
+            elif not ingredient.is_active:
+                errors.append(f"ماده اولیه «{ingredient_name}» غیرفعال است.")
+        if errors:
+            row.status = RecipeImportRow.Status.NEEDS_REVIEW
+            row.errors = errors
+            row.product = None
+            row.ingredient = None
+        else:
+            key = (product.pk, ingredient.pk)
+            if key in seen:
+                previous_quantity, _previous_row = seen[key]
+                if previous_quantity == row.quantity:
+                    row.status = RecipeImportRow.Status.DUPLICATE
+                    row.errors = []
+                else:
+                    row.status = RecipeImportRow.Status.NEEDS_REVIEW
+                    row.errors = [
+                        "این ترکیب محصول و ماده اولیه با مقدار متفاوت در فایل تکرار شده است."
+                    ]
+            else:
+                seen[key] = (row.quantity, row)
+                row.status = RecipeImportRow.Status.VALID
+                row.errors = []
+            row.product = product
+            row.ingredient = ingredient
+        row.save(
+            update_fields=[
+                "status",
+                "errors",
+                "product",
+                "ingredient",
+                "updated_at",
+            ]
+        )
+
+    total = len(rows)
+    valid = sum(1 for row in rows if row.status == RecipeImportRow.Status.VALID)
+    review = sum(
+        1 for row in rows if row.status == RecipeImportRow.Status.NEEDS_REVIEW
+    )
+    skipped = total - valid - review
+    job.total_rows = total
+    job.valid_rows = valid
+    job.review_rows = review
+    job.skipped_rows = skipped
+    job.status = (
+        RecipeImportJob.Status.NEEDS_REVIEW
+        if review > 0
+        else RecipeImportJob.Status.VALIDATED
+    )
+    if job.status == RecipeImportJob.Status.VALIDATED and job.validated_at is None:
+        job.validated_at = timezone.now()
+    job.save(
+        update_fields=[
+            "total_rows",
+            "valid_rows",
+            "review_rows",
+            "skipped_rows",
+            "status",
+            "validated_at",
+            "updated_at",
+        ]
+    )
+    return job
+
+
+@transaction.atomic
+def create_recipe_import_job(*, cafe, user, excel_file):
+    """Stage an uploaded workbook as a job whose rows can be reviewed first."""
+    sheet_name, extracted = _read_recipe_workbook_rows(excel_file)
+    if not extracted:
+        raise ValidationError({"file": "فایل هیچ ردیفی برای ورود ندارد."})
+    filename = str(getattr(excel_file, "name", "") or "recipe-workbook.xlsx")
+    job = RecipeImportJob.objects.create(
+        cafe=cafe,
+        created_by=user if getattr(user, "is_authenticated", False) else None,
+        original_filename=filename[:255],
+        sheet_name=sheet_name[:120],
+    )
+    RecipeImportRow.objects.bulk_create(
+        [RecipeImportRow(job=job, **row) for row in extracted]
+    )
+    return _evaluate_recipe_import_job(job)
+
+
+def validate_recipe_import_job(*, job):
+    """Re-check every row against the current products and ingredients."""
+    if job.status == RecipeImportJob.Status.COMMITTED:
+        raise ValidationError({"detail": "این کار ورود قبلاً ثبت شده است."})
+    return _evaluate_recipe_import_job(job)
+
+
+@transaction.atomic
+def update_recipe_import_row(*, job, row, data):
+    """Edit one staged row and re-evaluate the job so counters stay accurate."""
+    job = RecipeImportJob.objects.select_for_update().get(pk=job.pk)
+    if job.status == RecipeImportJob.Status.COMMITTED:
+        raise ValidationError({"detail": "این کار ورود قبلاً ثبت شده و قابل ویرایش نیست."})
+    if "is_ignored" in data:
+        row.is_ignored = bool(data["is_ignored"])
+    for field in ("product_name", "ingredient_name"):
+        if field in data:
+            setattr(row, field, (data[field] or "").strip()[:180])
+    if "yield_unit" in data:
+        row.yield_unit = (data["yield_unit"] or "").strip()[:40]
+    input_errors = list(row.input_errors or [])
+    if "quantity" in data:
+        value = data["quantity"]
+        if value is None:
+            row.quantity = None
+            input_errors = [e for e in input_errors if "مقدار مصرف" not in e]
+            input_errors.append("مقدار مصرف خالی است.")
+        else:
+            value, error = _recipe_import_number(value, "مقدار مصرف")
+            row.quantity = value
+            input_errors = [e for e in input_errors if "مقدار مصرف" not in e]
+            if error:
+                input_errors.append(error)
+    if "yield_quantity" in data:
+        value = data["yield_quantity"]
+        input_errors = [e for e in input_errors if "مقدار خروجی" not in e]
+        if value is None:
+            row.yield_quantity = None
+        else:
+            value, error = _recipe_import_number(value, "مقدار خروجی")
+            row.yield_quantity = value
+            if error:
+                input_errors.append(error)
+    row.input_errors = input_errors
+    row.save()
+    _evaluate_recipe_import_job(job)
+    row.refresh_from_db()
+    return row
+
+
+@transaction.atomic
+def commit_recipe_import_job(*, job, user=None):
+    """Apply valid rows to product recipes; unresolved rows block the commit."""
+    job = RecipeImportJob.objects.select_for_update().get(pk=job.pk)
+    if job.status == RecipeImportJob.Status.COMMITTED:
+        raise ValidationError({"detail": "این کار ورود قبلاً ثبت شده است."})
+    _evaluate_recipe_import_job(job)
+    job.refresh_from_db()
+    if job.review_rows:
+        pending = list(
+            job.rows.filter(status=RecipeImportRow.Status.NEEDS_REVIEW)
+            .order_by("row_number", "id")
+            .values("row_number", "errors")
+        )
+        summary = "؛ ".join(
+            "ردیف {}: {}".format(
+                item["row_number"],
+                item["errors"][0] if item["errors"] else "نیازمند بازبینی",
+            )
+            for item in pending
+        )
+        raise ValidationError(
+            {
+                "message": (
+                    "ابتدا ردیف‌های نیازمند بازبینی را اصلاح یا نادیده بگیرید. "
+                    f"({summary})"
+                )
+            }
+        )
+    valid_rows = list(
+        job.rows.filter(status=RecipeImportRow.Status.VALID)
+        .select_related("product", "ingredient")
+        .order_by("row_number", "id")
+    )
+    if not valid_rows:
+        raise ValidationError({"message": "هیچ ردیف معتبری برای ثبت وجود ندارد."})
+    created = 0
+    updated = 0
+    unchanged = 0
+    touched_products = set()
+    for row in valid_rows:
+        existing = ProductRecipeItem.objects.filter(
+            cafe_product=row.product, ingredient=row.ingredient
+        ).first()
+        if existing is None:
+            ProductRecipeItem.objects.create(
+                cafe_product=row.product,
+                ingredient=row.ingredient,
+                quantity=row.quantity,
+            )
+            created += 1
+            touched_products.add(row.product_id)
+        elif existing.quantity != row.quantity:
+            existing.quantity = row.quantity
+            existing.save(update_fields=["quantity", "updated_at"])
+            updated += 1
+            touched_products.add(row.product_id)
+        else:
+            unchanged += 1
+    for product_id in sorted(touched_products):
+        CafeProduct.objects.filter(pk=product_id).update(
+            recipe_version=F("recipe_version") + 1
+        )
+    job.status = RecipeImportJob.Status.COMMITTED
+    job.committed_at = timezone.now()
+    job.result = {
+        "rows": len(valid_rows),
+        "created": created,
+        "updated": updated,
+        "unchanged": unchanged,
+        "products": len(touched_products),
+        "duplicate_rows": job.rows.filter(
+            status=RecipeImportRow.Status.DUPLICATE
+        ).count(),
+        "ignored_rows": job.rows.filter(status=RecipeImportRow.Status.IGNORED).count(),
+    }
+    job.save(
+        update_fields=["status", "committed_at", "result", "updated_at"]
+    )
+    return job
+
+
+def build_recipe_library(cafe, query_params=None):
+    """Cafe recipe library: every non-archived product with its recipe lines."""
+    query_params = query_params or {}
+    products = (
+        CafeProduct.objects.filter(cafe=cafe)
+        .exclude(status=CafeProduct.Status.ARCHIVED)
+        .select_related("category")
+        .prefetch_related("recipe_items__ingredient")
+        .order_by("category__sort_order", "category_id", "name", "id")
+    )
+    search = (query_params.get("search") or query_params.get("q") or "").strip()
+    if search:
+        products = products.filter(name__icontains=search)
+    incomplete = str(query_params.get("incomplete") or "").strip().lower()
+    rows = []
+    for product in products:
+        items = list(product.recipe_items.all())
+        is_complete = bool(items)
+        if incomplete in {"true", "1"} and is_complete:
+            continue
+        if incomplete in {"false", "0"} and not is_complete:
+            continue
+        ingredients = []
+        total_cost = Decimal("0.00")
+        for item in items:
+            ingredient = item.ingredient
+            unit_cost = ingredient.average_cost or Decimal("0.0000")
+            line_cost = _money(item.quantity * unit_cost)
+            total_cost += line_cost
+            ingredients.append(
+                {
+                    "id": item.pk,
+                    "ingredient_id": ingredient.pk,
+                    "ingredient_name": ingredient.name,
+                    "unit": ingredient.unit,
+                    "unit_display": ingredient.get_unit_display(),
+                    "quantity": item.quantity,
+                    "unit_cost": unit_cost,
+                    "line_cost": line_cost,
+                }
+            )
+        rows.append(
+            {
+                "product_id": product.pk,
+                "product_name": product.name,
+                "product_status": product.status,
+                "category_id": product.category_id,
+                "category_name": product.category.name if product.category else "",
+                "recipe_version": product.recipe_version,
+                "is_complete": is_complete,
+                "ingredients": ingredients,
+                "total_cost": _money(total_cost),
+            }
+        )
+    return {"count": len(rows), "products": rows}
 
 
 @transaction.atomic

@@ -4,7 +4,7 @@ from config.routers import NoPutRouter
 
 from apps.cafes.views import AcceptCafeEmployeeInviteView
 
-from .views import UserViewSet
+from .views import CustomerProfileView, UserViewSet
 
 router = NoPutRouter()
 router.register("auth", UserViewSet, basename="auth")
@@ -20,6 +20,11 @@ urlpatterns = [
         "auth/register/",
         UserViewSet.as_view({"post": "create"}),
         name="auth-register",
+    ),
+    path(
+        "customer/profile/",
+        CustomerProfileView.as_view(),
+        name="customer-profile",
     ),
     path("", include(router.urls)),
 ]

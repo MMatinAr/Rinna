@@ -93,5 +93,7 @@ class CustomerOrderViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
-        order = run_service(cancel_buyer_order, order=self.get_object())
+        order = run_service(
+            cancel_buyer_order, order=self.get_object(), user=request.user
+        )
         return Response(RoasteryPurchaseOrderSerializer(order).data)

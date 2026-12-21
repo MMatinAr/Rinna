@@ -394,13 +394,14 @@ class CafeProduct(models.Model):
     status = models.CharField(
         max_length=40, choices=Status.choices, default=Status.DRAFT
     )
+    sort_order = models.IntegerField(default=0)
     # Incremented on every recipe change so invoice lines can snapshot it.
     recipe_version = models.PositiveIntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["id"]
+        ordering = ["sort_order", "id"]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(price__gte=0),
@@ -1729,3 +1730,111 @@ class CafeOperationalSettings(models.Model):
 
     def __str__(self) -> str:
         return f"تنظیمات عملیاتی {self.cafe}"
+
+
+class RecipeImportJob(models.Model):
+    """Staged recipe workbook import; rows are reviewed before they are committed."""
+
+    class Status(models.TextChoices):
+        NEEDS_REVIEW = "needs_review", "نیازمند بازبینی"
+        VALIDATED = "validated", "اعتبارسنجی‌شده"
+        COMMITTED = "committed", "ثبت‌شده"
+
+    cafe = models.ForeignKey(
+        Cafe, on_delete=models.CASCADE, related_name="recipe_import_jobs"
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="recipe_import_jobs",
+    )
+    original_filename = models.CharField(max_length=255)
+    sheet_name = models.CharField(max_length=120, blank=True)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.NEEDS_REVIEW
+    )
+    total_rows = models.PositiveIntegerField(default=0)
+    valid_rows = models.PositiveIntegerField(default=0)
+    review_rows = models.PositiveIntegerField(default=0)
+    skipped_rows = models.PositiveIntegerField(default=0)
+    result = models.JSONField(default=dict, blank=True)
+    validated_at = models.DateTimeField(null=True, blank=True)
+    committed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(
+                fields=["cafe", "status"], name="idx_recipe_import_cafe_status"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"ورود رسپی #{self.pk} ({self.original_filename})"
+
+
+class RecipeImportRow(models.Model):
+    """One extracted recipe line; unresolved lines stay for human review."""
+
+    class Status(models.TextChoices):
+        VALID = "valid", "معتبر"
+        NEEDS_REVIEW = "needs_review", "نیازمند بازبینی"
+        DUPLICATE = "duplicate", "تکراری"
+        IGNORED = "ignored", "نادیده‌گرفته‌شده"
+
+    job = models.ForeignKey(
+        RecipeImportJob, on_delete=models.CASCADE, related_name="rows"
+    )
+    row_number = models.PositiveIntegerField()
+    product_name = models.CharField(max_length=180, blank=True)
+    ingredient_name = models.CharField(max_length=180, blank=True)
+    quantity = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
+    yield_quantity = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
+    yield_unit = models.CharField(max_length=40, blank=True)
+    product = models.ForeignKey(
+        CafeProduct,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    ingredient = models.ForeignKey(
+        Ingredient,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.NEEDS_REVIEW
+    )
+    errors = models.JSONField(default=list, blank=True)
+    # Errors found while reading the cell value (non-numeric, too many decimals);
+    # kept apart from lookup errors so PATCH can replace the typed value cleanly.
+    input_errors = models.JSONField(default=list, blank=True)
+    is_ignored = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["row_number", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["job", "row_number"],
+                name="uq_recipe_import_row_number",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"ردیف {self.row_number}: {self.product_name} ← {self.ingredient_name}"
+
+
+from apps.upload_cleanup import register_image_cleanup as _register_image_cleanup
+
+_register_image_cleanup(Cafe, ["logo"])
+_register_image_cleanup(CafeProduct, ["image"])
+

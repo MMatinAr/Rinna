@@ -216,3 +216,88 @@ class PhoneUniquenessTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("phone", response.data)
+
+
+class CustomerProfileTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="customer_user", password="Cust0mer-pass-2026"
+        )
+        self.client.force_authenticate(self.user)
+        self.url = reverse("customer-profile")
+
+    def test_authentication_is_required(self):
+        self.client.force_authenticate(user=None)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_get_creates_and_returns_the_buyer_profile(self):
+        from apps.accounts.models import Customer
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(Customer.objects.filter(user=self.user).exists())
+        self.assertIsNone(response.data["birth_date"])
+        self.assertIsNone(response.data["latitude"])
+        self.assertIsNone(response.data["longitude"])
+
+    def test_patch_updates_birth_date_address_and_coordinates(self):
+        from decimal import Decimal
+
+        response = self.client.patch(
+            self.url,
+            {
+                "birth_date": "1990-05-10",
+                "province": "تهران",
+                "city": "تهران",
+                "default_address": "خیابان ولیعصر",
+                "latitude": "35.689200",
+                "longitude": "51.389000",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        profile = self.user.customer_profile
+        profile.refresh_from_db()
+        self.assertEqual(str(profile.birth_date), "1990-05-10")
+        self.assertEqual(profile.province, "تهران")
+        self.assertEqual(profile.latitude, Decimal("35.689200"))
+        self.assertEqual(profile.longitude, Decimal("51.389000"))
+        self.assertEqual(response.data["birth_date"], "1990-05-10")
+
+    def test_coordinates_are_validated_as_a_pair_in_range(self):
+        cases = (
+            {"latitude": "91", "longitude": "51"},
+            {"latitude": "-91", "longitude": "51"},
+            {"latitude": "35", "longitude": "181"},
+            {"latitude": "35", "longitude": "-181"},
+            {"latitude": "35.689200"},
+            {"longitude": "51.389000"},
+        )
+        for payload in cases:
+            with self.subTest(payload=payload):
+                response = self.client.patch(self.url, payload, format="json")
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(
+            self.user.customer_profile.__class__.objects.filter(
+                user=self.user
+            ).exclude(latitude__isnull=True).exists()
+        )
+
+    def test_invalid_operations_and_dates_are_rejected(self):
+        bad_date = self.client.patch(
+            self.url, {"birth_date": "not-a-date"}, format="json"
+        )
+
+        self.assertEqual(bad_date.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("birth_date", bad_date.data)
+
+        self.client.force_authenticate(self.user)
+        put = self.client.put(self.url, {}, format="json")
+        self.assertEqual(put.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+

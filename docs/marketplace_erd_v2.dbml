@@ -84,6 +84,7 @@ Enum partnership_request_status {
 Enum shipping_method_type {
   courier
   post
+  pickup
 }
 
 Enum cafe_product_status {
@@ -360,9 +361,16 @@ Table Customer {
   city varchar(120)
   postal_code varchar(20)
   default_address text [note: 'متن نشانی پیش‌فرض مشتری.']
+  birth_date date [note: 'تاریخ تولد اختیاری؛ از GET/PATCH /customer/profile/ قابل خواندن/ویرایش است.']
+  latitude decimal(9,6) [note: 'عرض جغرافیایی نشانی (اختیاری، بین ۹۰- تا ۹۰)؛ باید همراه longitude ثبت شود.']
+  longitude decimal(9,6) [note: 'طول جغرافیایی نشانی (اختیاری، بین ۱۸۰- تا ۱۸۰)؛ باید همراه latitude ثبت شود.']
   created_at timestamp
   updated_at timestamp
   Note: 'پروفایل مشتری به حساب مشترک متصل است. مشتری برای خرید مستقیم از رستری باید وارد حساب شود. پروفایل در اولین افزودن به سبد خرید خودکار ساخته می‌شود. جدول واقعی: accounts_customer.'
+  checks {
+    `latitude IS NULL OR (latitude >= -90 AND latitude <= 90)` [name: 'chk_customer_latitude_range']
+    `longitude IS NULL OR (longitude >= -180 AND longitude <= 180)` [name: 'chk_customer_longitude_range']
+  }
 }
 
 Table Roastery {
@@ -554,6 +562,8 @@ Table RoasteryProductVariant {
   roastery_product_id bigint [not null]
   quantity int [not null, note: 'مقدار بسته به واحد پایه؛ کیلوگرم و لیتر پیش از ذخیره به گرم و میلی‌لیتر تبدیل می‌شوند.']
   unit roastery_variant_unit [not null, default: 'gram', note: 'در پایگاه داده فقط gram و milliliter ذخیره می‌شوند.']
+  display_quantity int [note: 'مقدار اندازه بسته همان‌طور که کاربر وارد کرده (مثلاً ۱ برای ۱ کیلوگرم)؛ برای نمایش و برچسب سبد/سفارش/انبار.']
+  display_unit varchar(20) [default: '', note: 'واحد نمایشی انتخابی کاربر (همان انتخاب‌های unit، مثلاً kilogram یا liter).']
   price decimal(14,2) [not null]
   stock_quantity int [not null, default: 0, note: 'تعداد بسته آماده فروش، نه وزن تجمیعی.']
   catalog_item_id bigint [note: 'اتصال اختیاری این بسته به کالای مرجع commerce.CatalogItem؛ برای تبدیل واحد هنگام خرید کافه و ساخت رسید خرید از سفارش رستری.']
@@ -577,11 +587,15 @@ Table RoasteryProductReview {
   user_id bigint [not null]
   rating int [not null, note: 'محدوده اعتبارسنجی ۱ تا ۵ در بک‌اند/DB.']
   comment text
+  status varchar(20) [not null, default: 'pending', note: 'pending (پیش‌فرض)، approved (فقط این وضعیت در فهرست عمومی و میانگین امتیاز شمرده می‌شود)، rejected؛ صاحب نظر نظر خودش را در هر وضعیتی می‌بیند.']
+  reply text [default: '', note: 'پاسخ رستری به نظر؛ همراه replied_at با قید chk_roastery_review_reply_state هم‌خوان است.']
+  replied_at timestamp [note: 'زمان پاسخ رستری؛ فقط وقتی reply غیرخالی است مقدار دارد.']
   created_at timestamp
   updated_at timestamp
-  Note: 'میانگین امتیاز از این جدول محاسبه می‌شود؛ ثبت نظر فقط برای خریداری که سفارش تحویل‌شده از همان محصول دارد مجاز است و هر کاربر برای هر محصول یک نظر دارد. با حذف محصول نظرها هم حذف می‌شوند (CASCADE). جدول واقعی: roasteries_roasteryproductreview.'
+  Note: 'میانگین امتیاز فقط از نظرهای approved محاسبه می‌شود؛ ثبت نظر فقط برای خریداری که سفارش تحویل‌شده از همان محصول دارد مجاز است و هر کاربر برای هر محصول یک نظر دارد. ویرایش نظر آن را به pending برمی‌گرداند و پاسخ قبلی را پاک می‌کند. با حذف محصول نظرها هم حذف می‌شوند (CASCADE). جدول واقعی: roasteries_roasteryproductreview.'
   checks {
     `rating >= 1 AND rating <= 5` [name: 'chk_roastery_review_rating_range']
+    `(reply = '' AND replied_at IS NULL) OR (reply <> '' AND replied_at IS NOT NULL)` [name: 'chk_roastery_review_reply_state']
   }
   indexes {
     (roastery_product_id, user_id) [unique, name: 'uq_product_review_user']
@@ -592,14 +606,14 @@ Table RoasteryShippingMethod {
   id bigint [pk, increment]
   roastery_id bigint [not null]
   name varchar(120) [not null]
-  method_type shipping_method_type [not null, default: 'courier', note: 'نوع روش ارسال؛ پیک یا پست. در تعریف روش انتخاب می‌شود. خرید حضوری فعلاً خارج از دامنه است.']
+  method_type shipping_method_type [not null, default: 'courier', note: 'نوع روش ارسال؛ پیک، پست یا تحویل حضوری (pickup). در تعریف روش انتخاب می‌شود.']
   description text
-  shipping_cost decimal(14,2) [not null, default: 0]
+  shipping_cost decimal(14,2) [not null, default: 0, note: 'برای روش pickup باید صفر باشد (اعتبارسنجی سریالایزر و صفر اجباری در ثبت سفارش).']
   estimated_delivery varchar(120)
   is_active boolean [not null, default: true]
   created_at timestamp
   updated_at timestamp
-  Note: 'خریدار از میان روش‌های فعال همان رستری انتخاب می‌کند. جدول واقعی: roasteries_roasteryshippingmethod.'
+  Note: 'خریدار از میان روش‌های فعال همان رستری انتخاب می‌کند. برای pickup، استان/شهر/نشانی تحویل در ثبت سفارش اجباری نیست. جدول واقعی: roasteries_roasteryshippingmethod.'
   checks {
     `shipping_cost >= 0` [name: 'chk_roastery_shipping_cost_nonnegative']
   }
@@ -655,13 +669,13 @@ Table RoasteryPurchaseOrder {
   shipping_cost decimal(14,2) [not null, default: 0, note: 'Snapshot هزینه ارسال هنگام ثبت سفارش.']
   recipient_name varchar(180)
   recipient_phone varchar(32)
-  province varchar(120) [not null, note: 'Snapshot استان؛ در ثبت سفارش اجباری است.']
-  city varchar(120) [not null, note: 'Snapshot شهر؛ در ثبت سفارش اجباری است.']
+  province varchar(120) [note: 'Snapshot استان؛ برای روش‌های courier/post اجباری است، برای pickup می‌تواند خالی بماند.']
+  city varchar(120) [note: 'Snapshot شهر؛ برای روش‌های courier/post اجباری است، برای pickup می‌تواند خالی بماند.']
   postal_code varchar(20)
-  delivery_address text [not null, note: 'Snapshot آدرس نهایی؛ ویرایش سفارش نباید پروفایل را تغییر دهد.']
+  delivery_address text [note: 'Snapshot آدرس نهایی؛ ویرایش سفارش نباید پروفایل را تغییر دهد. برای pickup می‌تواند خالی بماند.']
   order_status roastery_order_status [not null, default: 'registered', note: 'سفارش بدون تأیید دستی رستری ثبت می‌شود؛ انتقال‌های مجاز در سرویس کنترل می‌شوند.']
-  payment_status varchar(40) [note: 'عمداً آزاد؛ در این گام هیچ قاعده‌ای ندارد.']
-  payment_method varchar(40) [note: 'عمداً آزاد؛ متن ارسالی خریدار در ثبت سفارش ذخیره می‌شود.']
+  payment_status varchar(20) [not null, default: 'unpaid', note: 'unpaid (پیش‌فرض هنگام ثبت سفارش)، paid، refunded؛ تغییر فقط با اکشن مدیر رستری POST /roastery/orders/<id>/payment/.']
+  payment_method varchar(40) [not null, default: 'cash-on-delivery', note: 'cash-on-delivery (پیش‌فرض) یا online؛ مقدار نامعتبر در ثبت سفارش رد می‌شود. اتصال روش online به درگاه هنوز پیاده نشده است.']
   subtotal decimal(14,2) [not null]
   total_price decimal(14,2) [not null]
   notes text
@@ -724,6 +738,7 @@ Table CafeProduct {
   price decimal(14,2) [not null]
   status cafe_product_status [not null, default: 'draft', note: 'draft (پیش‌نویس)، published (منتشرشده)، unavailable (موقتاً ناموجود؛ در منوی مشتری دیده می‌شود ولی قابل سفارش نیست)، archived (بایگانی‌شده).']
   recipe_version int [not null, default: 1, note: 'نسخهٔ دستور تهیه؛ با هر تغییر اقلام رسپی یک واحد افزایش می‌یابد و در ردیف فاکتور snapshot می‌شود.']
+  sort_order int [not null, default: 0, note: 'ترتیب نمایش در دسته؛ فهرست مدیر و منوی عمومی به ترتیب sort_order, id مرتب می‌شوند.']
   created_at timestamp
   updated_at timestamp
   Note: 'محصول قابل فروش در منو است و با ماده اولیه انبار تفاوت دارد. حذف محصول از طریق API آن را بایگانی می‌کند. اقلام دستور تهیه در ProductRecipeItem و شمارهٔ نسخهٔ آن در recipe_version نگهداری می‌شود. جدول واقعی: cafes_cafeproduct.'

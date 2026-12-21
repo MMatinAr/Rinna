@@ -1,7 +1,9 @@
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from uuid import uuid4
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Count, Sum
 from django.utils import timezone
 from apps.cafes.models import (
     Ingredient,
@@ -15,7 +17,7 @@ from apps.cafes.services import (
     _recalculate_ingredient_average_cost,
     create_purchase_receipt,
 )
-from .models import Distributor, DistributorEmployee, DistributorInventoryMovement, DistributorOrder, DistributorOrderEvent, DistributorOrderItem, DistributorProduct, DistributorPriceHistory, DistributorReturn, DistributorReturnItem
+from .models import Distributor, DistributorEmployee, DistributorInventoryMovement, DistributorInvoice, DistributorOrder, DistributorOrderEvent, DistributorOrderItem, DistributorPayment, DistributorProduct, DistributorPriceHistory, DistributorReturn, DistributorReturnItem
 from .units import convert_quantity
 
 
@@ -94,6 +96,10 @@ def transition_distributor_order(*, order, new_status, user):
     lines = list(locked.items.select_related("product").order_by("product_id"))
     previous_status = locked.status
     if new_status == DistributorOrder.Status.CANCELLED:
+        if locked.payments.exists():
+            raise ValidationError(
+                {"status": "سفارش دارای پرداخت ثبت‌شده قابل لغو نیست."}
+            )
         for line in lines:
             product = DistributorProduct.objects.select_for_update().get(pk=line.product_id)
             product.reserved_quantity -= line.quantity
@@ -615,4 +621,416 @@ def review_distributor_return(*, return_request, user, action, note=""):
         order=order, from_status=order.status, to_status=order.status,
         actor=user, note=f"تأیید مرجوعی #{locked.pk}",
     )
+    _sync_distributor_order_payment_status(order)
     return locked
+
+
+DISTRIBUTOR_PAYMENT_TERM_DAYS = 30
+
+
+def _money(value):
+    return Decimal(value or "0").quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _approved_return_credit(order):
+    total = DistributorReturnItem.objects.filter(
+        return_request__order=order,
+        return_request__status=DistributorReturn.Status.APPROVED,
+    ).aggregate(total=Sum("line_total"))["total"]
+    return _money(total)
+
+
+def distributor_order_financials(order, *, return_credit=None, paid_amount=None):
+    """Return credit, net total, paid amount and remaining balance of an order."""
+    if return_credit is None:
+        return_credit = _approved_return_credit(order)
+    if paid_amount is None:
+        paid_amount = order.payments.aggregate(total=Sum("amount"))["total"]
+    return_credit = _money(return_credit)
+    paid_amount = _money(paid_amount)
+    net_total = max(_money(order.total) - return_credit, Decimal("0.00"))
+    raw_balance = net_total - paid_amount
+    return {
+        "return_credit": return_credit,
+        "net_total": net_total,
+        "paid_amount": paid_amount,
+        "balance": max(raw_balance, Decimal("0.00")),
+        "credit_amount": max(-raw_balance, Decimal("0.00")),
+    }
+
+
+def _sync_distributor_order_payment_status(order):
+    if order.status == DistributorOrder.Status.CANCELLED:
+        return order
+    financials = distributor_order_financials(order)
+    if financials["balance"] <= 0 and (
+        financials["paid_amount"] > 0 or financials["net_total"] <= 0
+    ):
+        new_status = DistributorOrder.PaymentStatus.PAID
+    elif financials["paid_amount"] > 0:
+        new_status = DistributorOrder.PaymentStatus.PARTIAL
+    else:
+        new_status = DistributorOrder.PaymentStatus.UNPAID
+    if order.payment_status != new_status:
+        order.payment_status = new_status
+        order.save(update_fields=["payment_status", "updated_at"])
+    return order
+
+
+@transaction.atomic
+def issue_distributor_invoice(*, order, user, note=""):
+    """Issue the invoice of an order once; repeating the call returns the same invoice."""
+    locked = DistributorOrder.objects.select_for_update().select_related(
+        "cafe", "distributor"
+    ).get(pk=order.pk)
+    existing = DistributorInvoice.objects.filter(order=locked).first()
+    if existing is not None:
+        return existing, False
+    if locked.status == DistributorOrder.Status.CANCELLED:
+        raise ValidationError(
+            {"status": "برای سفارش لغوشده نمی‌توان صورت‌حساب صادر کرد."}
+        )
+    invoice = DistributorInvoice.objects.create(
+        order=locked,
+        distributor=locked.distributor,
+        cafe=locked.cafe,
+        invoice_number=f"INV-{locked.pk:07d}",
+        issued_by=user,
+        note=(note or "").strip(),
+    )
+    DistributorOrderEvent.objects.create(
+        order=locked,
+        from_status=locked.status,
+        to_status=locked.status,
+        actor=user,
+        note=f"صدور صورت‌حساب {invoice.invoice_number}",
+    )
+    return invoice, True
+
+
+@transaction.atomic
+def record_distributor_payment(
+    *, order, user, amount, method=DistributorPayment.Method.CASH,
+    reference="", note="", paid_at=None,
+):
+    """Record a payment against an order and refresh its payment status."""
+    if method not in DistributorPayment.Method.values:
+        raise ValidationError({"method": "روش پرداخت انتخاب‌شده معتبر نیست."})
+    try:
+        value = Decimal(str(amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError({"amount": "مبلغ پرداخت معتبر نیست."})
+    if value <= 0:
+        raise ValidationError({"amount": "مبلغ پرداخت باید بیشتر از صفر باشد."})
+    locked = DistributorOrder.objects.select_for_update().select_related(
+        "cafe", "distributor"
+    ).get(pk=order.pk)
+    if locked.status == DistributorOrder.Status.CANCELLED:
+        raise ValidationError({"status": "سفارش لغوشده قابل تسویه نیست."})
+    financials = distributor_order_financials(locked)
+    if financials["balance"] <= 0:
+        raise ValidationError({"amount": "این سفارش مانده بدهی ندارد."})
+    if value > financials["balance"]:
+        raise ValidationError(
+            {
+                "amount": "مبلغ پرداخت از مانده بدهی سفارش ("
+                f"{financials['balance']}) بیشتر است."
+            }
+        )
+    payment = DistributorPayment.objects.create(
+        order=locked,
+        distributor=locked.distributor,
+        cafe=locked.cafe,
+        amount=value,
+        method=method,
+        reference=(reference or "").strip()[:80],
+        note=(note or "").strip()[:240],
+        paid_at=paid_at or timezone.now(),
+        recorded_by=user,
+    )
+    _sync_distributor_order_payment_status(locked)
+    DistributorOrderEvent.objects.create(
+        order=locked,
+        from_status=locked.status,
+        to_status=locked.status,
+        actor=user,
+        note=f"ثبت پرداخت {value} ({payment.get_method_display()})",
+    )
+    return payment
+
+
+def parse_distributor_report_range(query_params, *, today=None):
+    """Parse inclusive ?from=&to= dates; defaults to the last 30 days."""
+    today = today or timezone.localdate()
+    raw_from = (query_params.get("from") or "").strip()
+    raw_to = (query_params.get("to") or "").strip()
+    errors = {}
+
+    def parse(value, field, label):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            errors[field] = f"{label} باید به شکل سال-ماه-روز باشد."
+
+    from_date = parse(raw_from, "from", "تاریخ شروع") if raw_from else None
+    to_date = parse(raw_to, "to", "تاریخ پایان") if raw_to else None
+    if errors:
+        raise ValidationError(errors)
+    if from_date is None and to_date is None:
+        to_date = today
+        from_date = today - timedelta(days=29)
+    elif from_date is None:
+        from_date = to_date - timedelta(days=29)
+    elif to_date is None:
+        to_date = today
+    if from_date > to_date:
+        raise ValidationError({"to": "تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد."})
+    return from_date, to_date
+
+
+def build_distributor_sales_report(*, distributor, from_date, to_date):
+    """Sales in an inclusive date range broken down by product and cafe."""
+    orders = DistributorOrder.objects.filter(
+        distributor=distributor,
+        created_at__date__gte=from_date,
+        created_at__date__lte=to_date,
+    )
+    active = orders.exclude(status=DistributorOrder.Status.CANCELLED)
+    totals = active.aggregate(
+        subtotal=Sum("subtotal"), shipping=Sum("shipping_fee"), total=Sum("total")
+    )
+    product_rows = (
+        DistributorOrderItem.objects.filter(order__in=active)
+        .values("product_id", "product_name", "sku", "package_label")
+        .annotate(
+            order_count=Count("order_id", distinct=True),
+            quantity=Sum("quantity"),
+            revenue=Sum("line_total"),
+        )
+        .order_by("-revenue", "product_name")
+    )
+    products = [
+        {
+            "product_id": row["product_id"],
+            "product_name": row["product_name"],
+            "sku": row["sku"],
+            "package_label": row["package_label"],
+            "order_count": row["order_count"],
+            "quantity": row["quantity"] or Decimal("0"),
+            "revenue": _money(row["revenue"]),
+        }
+        for row in product_rows
+    ]
+    cafe_rows = (
+        active.values("cafe_id", "cafe__name")
+        .annotate(
+            order_count=Count("id"),
+            subtotal=Sum("subtotal"),
+            total=Sum("total"),
+        )
+        .order_by("-total", "cafe__name")
+    )
+    cafes = [
+        {
+            "cafe_id": row["cafe_id"],
+            "cafe_name": row["cafe__name"],
+            "order_count": row["order_count"],
+            "subtotal": _money(row["subtotal"]),
+            "total": _money(row["total"]),
+        }
+        for row in cafe_rows
+    ]
+    return {
+        "from": from_date.isoformat(),
+        "to": to_date.isoformat(),
+        "summary": {
+            "order_count": active.count(),
+            "cancelled_count": orders.filter(
+                status=DistributorOrder.Status.CANCELLED
+            ).count(),
+            "item_quantity": sum(
+                (item["quantity"] for item in products), Decimal("0")
+            ),
+            "subtotal": _money(totals["subtotal"]),
+            "shipping": _money(totals["shipping"]),
+            "total": _money(totals["total"]),
+        },
+        "products": products,
+        "cafes": cafes,
+    }
+
+
+def build_distributor_inventory_report(*, distributor, low_stock=None, search=""):
+    """Current stock of distributor products with low-stock flags."""
+    products = (
+        DistributorProduct.objects.filter(distributor=distributor)
+        .select_related("catalog_item")
+        .order_by("catalog_item__name", "id")
+    )
+    search = (search or "").strip()
+    if search:
+        from django.db.models import Q as _Q
+
+        products = products.filter(
+            _Q(catalog_item__name__icontains=search)
+            | _Q(sku__icontains=search)
+            | _Q(catalog_item__category__icontains=search)
+        )
+    rows = []
+    for product in products:
+        available = product.available_quantity
+        is_low = available <= product.low_stock_threshold
+        if low_stock is True and not is_low:
+            continue
+        if low_stock is False and is_low:
+            continue
+        rows.append(
+            {
+                "product_id": product.pk,
+                "product_name": product.catalog_item.name,
+                "sku": product.sku,
+                "package_label": product.package_label,
+                "category": product.catalog_item.category,
+                "unit": product.catalog_item.base_unit,
+                "price": product.price,
+                "stock_quantity": product.stock_quantity,
+                "reserved_quantity": product.reserved_quantity,
+                "available_quantity": available,
+                "low_stock_threshold": product.low_stock_threshold,
+                "is_low_stock": is_low,
+                "is_out_of_stock": available <= 0,
+                "is_active": product.is_active,
+                "stock_value": _money(product.price * product.stock_quantity),
+            }
+        )
+    return {
+        "summary": {
+            "product_count": len(rows),
+            "low_stock_count": sum(1 for row in rows if row["is_low_stock"]),
+            "out_of_stock_count": sum(1 for row in rows if row["is_out_of_stock"]),
+            "total_available": sum(
+                (row["available_quantity"] for row in rows), Decimal("0")
+            ),
+            "stock_value": sum(
+                (row["stock_value"] for row in rows), Decimal("0.00")
+            ),
+        },
+        "products": rows,
+    }
+
+
+def build_distributor_outstanding_report(
+    *, distributor, term_days=DISTRIBUTOR_PAYMENT_TERM_DAYS, today=None
+):
+    """Unsettled balances of non-cancelled orders grouped by cafe."""
+    if term_days < 0:
+        raise ValidationError({"term_days": "مهلت پرداخت نمی‌تواند منفی باشد."})
+    today = today or timezone.localdate()
+    orders = (
+        DistributorOrder.objects.filter(distributor=distributor)
+        .exclude(status=DistributorOrder.Status.CANCELLED)
+        .select_related("cafe")
+        .order_by("-created_at", "-id")
+    )
+    return_credits = {
+        row["return_request__order_id"]: row["total"]
+        for row in DistributorReturnItem.objects.filter(
+            return_request__distributor=distributor,
+            return_request__status=DistributorReturn.Status.APPROVED,
+        )
+        .values("return_request__order_id")
+        .annotate(total=Sum("line_total"))
+    }
+    paid_amounts = {
+        row["order_id"]: row["total"]
+        for row in DistributorPayment.objects.filter(distributor=distributor)
+        .values("order_id")
+        .annotate(total=Sum("amount"))
+    }
+    invoices = dict(
+        DistributorInvoice.objects.filter(distributor=distributor).values_list(
+            "order_id", "invoice_number"
+        )
+    )
+    cafes = {}
+    order_rows = []
+    for order in orders:
+        financials = distributor_order_financials(
+            order,
+            return_credit=return_credits.get(order.pk, Decimal("0")),
+            paid_amount=paid_amounts.get(order.pk, Decimal("0")),
+        )
+        if financials["balance"] <= 0:
+            continue
+        delivered_on = (
+            timezone.localtime(order.delivered_at).date()
+            if order.delivered_at is not None
+            else None
+        )
+        due_date = delivered_on + timedelta(days=term_days) if delivered_on else None
+        days_overdue = (today - due_date).days if due_date and due_date < today else 0
+        bucket = cafes.setdefault(
+            order.cafe_id,
+            {
+                "cafe_id": order.cafe_id,
+                "cafe_name": order.cafe.name,
+                "order_count": 0,
+                "net_total": Decimal("0.00"),
+                "paid_amount": Decimal("0.00"),
+                "balance": Decimal("0.00"),
+                "overdue_amount": Decimal("0.00"),
+            },
+        )
+        bucket["order_count"] += 1
+        bucket["net_total"] += financials["net_total"]
+        bucket["paid_amount"] += financials["paid_amount"]
+        bucket["balance"] += financials["balance"]
+        if days_overdue > 0:
+            bucket["overdue_amount"] += financials["balance"]
+        order_rows.append(
+            {
+                "order_id": order.pk,
+                "order_number": order.order_number,
+                "cafe_id": order.cafe_id,
+                "cafe_name": order.cafe.name,
+                "status": order.status,
+                "payment_status": order.payment_status,
+                "invoice_number": invoices.get(order.pk, ""),
+                "total": _money(order.total),
+                "return_credit": financials["return_credit"],
+                "net_total": financials["net_total"],
+                "paid_amount": financials["paid_amount"],
+                "balance": financials["balance"],
+                "delivered_at": delivered_on,
+                "due_date": due_date,
+                "days_overdue": days_overdue,
+                "is_overdue": days_overdue > 0,
+            }
+        )
+    cafe_rows = sorted(
+        cafes.values(), key=lambda row: (-row["balance"], row["cafe_name"])
+    )
+    overdue_rows = [row for row in order_rows if row["is_overdue"]]
+    return {
+        "as_of": today.isoformat(),
+        "term_days": term_days,
+        "summary": {
+            "order_count": len(order_rows),
+            "cafe_count": len(cafe_rows),
+            "net_total": sum(
+                (row["net_total"] for row in order_rows), Decimal("0.00")
+            ),
+            "paid_amount": sum(
+                (row["paid_amount"] for row in order_rows), Decimal("0.00")
+            ),
+            "outstanding": sum(
+                (row["balance"] for row in order_rows), Decimal("0.00")
+            ),
+            "overdue_count": len(overdue_rows),
+            "overdue_amount": sum(
+                (row["balance"] for row in overdue_rows), Decimal("0.00")
+            ),
+        },
+        "cafes": cafe_rows,
+        "orders": order_rows,
+    }

@@ -7,9 +7,41 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from apps.cafes.models import Cafe, CafeEmployee
 from apps.roasteries.api_errors import run_service
-from .models import CatalogItem, Distributor, DistributorEmployee, DistributorInventoryMovement, DistributorOrder, DistributorProduct, DistributorReturn
-from .serializers import CatalogItemSerializer, DistributorOrderCreateSerializer, DistributorOrderSerializer, DistributorProductSerializer, DistributorReturnReviewSerializer, DistributorReturnSerializer, DistributorSerializer
-from .services import adjust_distributor_stock, create_distributor_order, receive_distributor_order, review_distributor_return, transition_distributor_order, update_distributor_product_price
+from apps.roasteries.exports import export_response, parse_export_format
+from .models import CatalogItem, Distributor, DistributorEmployee, DistributorInventoryMovement, DistributorInvoice, DistributorOrder, DistributorPayment, DistributorProduct, DistributorReturn
+from .serializers import (
+    CatalogItemSerializer,
+    DistributorInvoiceIssueSerializer,
+    DistributorInvoiceSerializer,
+    DistributorOrderCreateSerializer,
+    DistributorOrderSerializer,
+    DistributorPaymentCreateSerializer,
+    DistributorPaymentSerializer,
+    DistributorProductSerializer,
+    DistributorReturnReviewSerializer,
+    DistributorReturnSerializer,
+    DistributorSerializer,
+)
+from .services import (
+    DISTRIBUTOR_PAYMENT_TERM_DAYS,
+    adjust_distributor_stock,
+    build_distributor_inventory_report,
+    build_distributor_outstanding_report,
+    build_distributor_sales_report,
+    create_distributor_order,
+    issue_distributor_invoice,
+    parse_distributor_report_range,
+    receive_distributor_order,
+    record_distributor_payment,
+    review_distributor_return,
+    transition_distributor_order,
+    update_distributor_product_price,
+)
+
+PAYMENT_WRITE_ROLES = {
+    DistributorEmployee.Role.OWNER,
+    DistributorEmployee.Role.SALES,
+}
 
 
 class DistributorAccessMixin:
@@ -168,6 +200,279 @@ class DistributorOrderViewSet(DistributorAccessMixin, viewsets.ReadOnlyModelView
         updated = run_service(transition_distributor_order, order=order, new_status=new_status, user=request.user)
         return Response(DistributorOrderSerializer(updated).data)
 
+    def _invoice_queryset(self):
+        return DistributorInvoice.objects.filter(
+            distributor=self.get_distributor()
+        ).select_related(
+            "order", "cafe", "distributor", "issued_by"
+        ).prefetch_related("order__items", "order__payments__recorded_by")
+
+    @action(detail=True, methods=["get", "post"], url_path="invoice")
+    def invoice(self, request, pk=None):
+        order = self.get_object()
+        if request.method == "POST":
+            if self.membership.role not in PAYMENT_WRITE_ROLES:
+                raise PermissionDenied("مجوز صدور صورت‌حساب را ندارید.")
+            serializer = DistributorInvoiceIssueSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            invoice, created = run_service(
+                issue_distributor_invoice,
+                order=order,
+                user=request.user,
+                note=serializer.validated_data.get("note", ""),
+            )
+            invoice = self._invoice_queryset().get(pk=invoice.pk)
+            return Response(
+                DistributorInvoiceSerializer(invoice).data,
+                status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+            )
+        invoice = self._invoice_queryset().filter(order=order).first()
+        if invoice is None:
+            return Response(
+                {"detail": "صورت‌حسابی برای این سفارش صادر نشده است."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(DistributorInvoiceSerializer(invoice).data)
+
+    @action(detail=True, methods=["get", "post"], url_path="payments")
+    def payments(self, request, pk=None):
+        order = self.get_object()
+        if request.method == "POST":
+            if self.membership.role not in PAYMENT_WRITE_ROLES:
+                raise PermissionDenied("مجوز ثبت پرداخت را ندارید.")
+            serializer = DistributorPaymentCreateSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            payment = run_service(
+                record_distributor_payment,
+                order=order,
+                user=request.user,
+                amount=serializer.validated_data["amount"],
+                method=serializer.validated_data.get(
+                    "method", DistributorPayment.Method.CASH
+                ),
+                reference=serializer.validated_data.get("reference", ""),
+                note=serializer.validated_data.get("note", ""),
+                paid_at=serializer.validated_data.get("paid_at"),
+            )
+            payment = DistributorPayment.objects.select_related(
+                "order", "cafe", "distributor", "recorded_by"
+            ).get(pk=payment.pk)
+            return Response(
+                DistributorPaymentSerializer(payment).data,
+                status=status.HTTP_201_CREATED,
+            )
+        rows = DistributorPayment.objects.filter(order=order).select_related(
+            "order", "cafe", "distributor", "recorded_by"
+        )
+        return Response(DistributorPaymentSerializer(rows, many=True).data)
+
+
+class DistributorInvoiceViewSet(DistributorAccessMixin, viewsets.ReadOnlyModelViewSet):
+    serializer_class = DistributorInvoiceSerializer
+
+    def get_queryset(self):
+        queryset = (
+            DistributorInvoice.objects.filter(distributor=self.get_distributor())
+            .select_related("order", "cafe", "distributor", "issued_by")
+            .prefetch_related("order__items", "order__payments__recorded_by")
+        )
+        cafe_id = self.request.query_params.get("cafe")
+        if cafe_id:
+            if not cafe_id.isdigit():
+                raise ValidationError({"cafe": "شناسه کافه معتبر نیست."})
+            queryset = queryset.filter(cafe_id=int(cafe_id))
+        payment_status = self.request.query_params.get("payment_status")
+        if payment_status:
+            if payment_status not in DistributorOrder.PaymentStatus.values:
+                raise ValidationError({"payment_status": "وضعیت پرداخت معتبر نیست."})
+            queryset = queryset.filter(order__payment_status=payment_status)
+        search = (self.request.query_params.get("search") or "").strip()
+        if search:
+            queryset = queryset.filter(
+                Q(invoice_number__icontains=search)
+                | Q(order__order_number__icontains=search)
+                | Q(cafe__name__icontains=search)
+            )
+        return queryset
+
+
+class DistributorPaymentViewSet(DistributorAccessMixin, viewsets.ReadOnlyModelViewSet):
+    serializer_class = DistributorPaymentSerializer
+
+    def get_queryset(self):
+        queryset = DistributorPayment.objects.filter(
+            distributor=self.get_distributor()
+        ).select_related("order", "cafe", "distributor", "recorded_by")
+        cafe_id = self.request.query_params.get("cafe")
+        if cafe_id:
+            if not cafe_id.isdigit():
+                raise ValidationError({"cafe": "شناسه کافه معتبر نیست."})
+            queryset = queryset.filter(cafe_id=int(cafe_id))
+        order_id = self.request.query_params.get("order")
+        if order_id:
+            if not order_id.isdigit():
+                raise ValidationError({"order": "شناسه سفارش معتبر نیست."})
+            queryset = queryset.filter(order_id=int(order_id))
+        method = self.request.query_params.get("method")
+        if method:
+            if method not in DistributorPayment.Method.values:
+                raise ValidationError({"method": "روش پرداخت معتبر نیست."})
+            queryset = queryset.filter(method=method)
+        return queryset
+
+
+DISTRIBUTOR_INVENTORY_EXPORT_HEADERS = [
+    "شناسه کالا",
+    "نام کالا",
+    "کد کالا",
+    "بسته",
+    "موجودی",
+    "رزروشده",
+    "قابل فروش",
+    "حد هشدار",
+    "کمبود موجودی",
+    "قیمت",
+    "ارزش موجودی",
+]
+
+
+def _distributor_inventory_rows(report):
+    return [
+        [
+            row["product_id"],
+            row["product_name"],
+            row["sku"],
+            row["package_label"],
+            row["stock_quantity"],
+            row["reserved_quantity"],
+            row["available_quantity"],
+            row["low_stock_threshold"],
+            "بله" if row["is_low_stock"] else "خیر",
+            row["price"],
+            row["stock_value"],
+        ]
+        for row in report["products"]
+    ]
+
+
+class DistributorReportViewSet(DistributorAccessMixin, viewsets.ViewSet):
+    """Distributor sales, inventory and outstanding-balance reports."""
+
+    def _inventory_low_stock(self, request):
+        raw = request.query_params.get("low_stock")
+        if raw is None or raw == "":
+            return None
+        if raw.lower() == "true":
+            return True
+        if raw.lower() == "false":
+            return False
+        raise ValidationError({"low_stock": "مقدار فیلتر کمبود موجودی معتبر نیست."})
+
+    def sales(self, request):
+        from_date, to_date = run_service(
+            parse_distributor_report_range, query_params=request.query_params
+        )
+        report = build_distributor_sales_report(
+            distributor=self.get_distributor(), from_date=from_date, to_date=to_date
+        )
+        export = parse_export_format(request.query_params)
+        if export:
+            return export_response(
+                export,
+                base_filename=f"distributor-sales-{report['from']}-{report['to']}",
+                headers=[
+                    "نام محصول",
+                    "کد کالا",
+                    "بسته",
+                    "تعداد سفارش",
+                    "مقدار فروش",
+                    "درآمد",
+                ],
+                rows=[
+                    [
+                        row["product_name"],
+                        row["sku"],
+                        row["package_label"],
+                        row["order_count"],
+                        row["quantity"],
+                        row["revenue"],
+                    ]
+                    for row in report["products"]
+                ],
+            )
+        return Response(report)
+
+    def inventory(self, request):
+        report = build_distributor_inventory_report(
+            distributor=self.get_distributor(),
+            low_stock=self._inventory_low_stock(request),
+            search=request.query_params.get("search", ""),
+        )
+        export = parse_export_format(request.query_params)
+        if export:
+            return export_response(
+                export,
+                base_filename="distributor-inventory",
+                headers=DISTRIBUTOR_INVENTORY_EXPORT_HEADERS,
+                rows=_distributor_inventory_rows(report),
+            )
+        return Response(report)
+
+    def outstanding(self, request):
+        raw_term = request.query_params.get("term_days")
+        term_days = DISTRIBUTOR_PAYMENT_TERM_DAYS
+        if raw_term not in (None, ""):
+            if not raw_term.isdigit():
+                raise ValidationError(
+                    {"term_days": "مهلت پرداخت باید عدد صحیح نامنفی باشد."}
+                )
+            term_days = int(raw_term)
+        report = run_service(
+            build_distributor_outstanding_report,
+            distributor=self.get_distributor(),
+            term_days=term_days,
+        )
+        export = parse_export_format(request.query_params)
+        if export:
+            return export_response(
+                export,
+                base_filename="distributor-outstanding",
+                headers=[
+                    "شماره سفارش",
+                    "کافه",
+                    "وضعیت",
+                    "وضعیت پرداخت",
+                    "شماره صورت‌حساب",
+                    "مبلغ کل",
+                    "اعتبار مرجوعی",
+                    "مبلغ خالص",
+                    "پرداخت‌شده",
+                    "مانده بدهی",
+                    "تاریخ تحویل",
+                    "سررسید",
+                    "روز تأخیر",
+                ],
+                rows=[
+                    [
+                        row["order_number"],
+                        row["cafe_name"],
+                        row["status"],
+                        row["payment_status"],
+                        row["invoice_number"],
+                        row["total"],
+                        row["return_credit"],
+                        row["net_total"],
+                        row["paid_amount"],
+                        row["balance"],
+                        row["delivered_at"],
+                        row["due_date"],
+                        row["days_overdue"],
+                    ]
+                    for row in report["orders"]
+                ],
+            )
+        return Response(report)
+
 
 class DistributorReturnViewSet(DistributorAccessMixin, viewsets.ReadOnlyModelViewSet):
     serializer_class = DistributorReturnSerializer
@@ -254,6 +559,14 @@ class CafeProcurementViewSet(viewsets.ViewSet):
         if status_value:
             queryset = queryset.filter(status=status_value)
         return Response(DistributorOrderSerializer(queryset, many=True).data)
+
+    def invoices(self, request, *args, **kwargs):
+        queryset = (
+            DistributorInvoice.objects.filter(cafe=self.cafe)
+            .select_related("order", "cafe", "distributor", "issued_by")
+            .prefetch_related("order__items", "order__payments__recorded_by")
+        )
+        return Response(DistributorInvoiceSerializer(queryset, many=True).data)
 
     def receive(self, request, pk=None, *args, **kwargs):
         if self.membership.role not in {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}:

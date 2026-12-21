@@ -175,6 +175,12 @@ class RoasteryProductVariant(models.Model):
     catalog_item = models.ForeignKey("commerce.CatalogItem", on_delete=models.PROTECT, null=True, blank=True, related_name="roastery_variants")
     quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     unit = models.CharField(max_length=20, choices=Unit.choices, default=Unit.GRAM)
+    # The package size as the owner entered it (e.g. 1 kilogram) so display
+    # keeps the chosen unit while stock and pricing use the base unit.
+    display_quantity = models.PositiveIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(1)]
+    )
+    display_unit = models.CharField(max_length=20, choices=Unit.choices, blank=True)
     price = models.DecimalField(
         max_digits=14,
         decimal_places=2,
@@ -208,11 +214,40 @@ class RoasteryProductVariant(models.Model):
         ]
 
     def save(self, *args, **kwargs):
-        self.quantity, self.unit = to_base_unit(self.quantity, self.unit)
+        raw_quantity, raw_unit = self.quantity, self.unit
+        self.quantity, self.unit = to_base_unit(raw_quantity, raw_unit)
+        update_fields = kwargs.get("update_fields")
+        size_changed = self._state.adding or update_fields is None or bool(
+            {"quantity", "unit"} & set(update_fields or ())
+        )
+        large_units = (self.Unit.KILOGRAM, self.Unit.LITER)
+        if raw_unit in large_units:
+            self.display_quantity, self.display_unit = raw_quantity, raw_unit
+        elif (
+            self.display_quantity
+            and self.display_unit in large_units
+            and to_base_unit(self.display_quantity, self.display_unit)
+            == (self.quantity, self.unit)
+        ):
+            # Keep an explicitly preserved unit such as the "1 kilogram"
+            # entered through the API instead of rewriting it to grams.
+            pass
+        elif size_changed or not self.display_quantity or not self.display_unit:
+            self.display_quantity, self.display_unit = raw_quantity, raw_unit
+        if update_fields is not None and {"quantity", "unit"} & set(update_fields):
+            kwargs["update_fields"] = set(update_fields) | {
+                "display_quantity",
+                "display_unit",
+            }
         super().save(*args, **kwargs)
 
+    def package_size_display(self) -> str:
+        quantity = self.display_quantity or self.quantity
+        unit = self.display_unit or self.unit
+        return f"{quantity} {self.Unit(unit).label}"
+
     def __str__(self) -> str:
-        return f"{self.roastery_product} — {self.quantity} {self.get_unit_display()}"
+        return f"{self.roastery_product} — {self.package_size_display()}"
 
 
 def to_base_unit(quantity, unit):
@@ -229,6 +264,7 @@ class RoasteryShippingMethod(models.Model):
     class MethodType(models.TextChoices):
         COURIER = "courier", "پیک"
         POST = "post", "پست"
+        PICKUP = "pickup", "تحویل حضوری"
 
     roastery = models.ForeignKey(
         Roastery, on_delete=models.PROTECT, related_name="shipping_methods"
@@ -440,6 +476,15 @@ class RoasteryPurchaseOrder(models.Model):
         DELIVERED = "delivered", "تحویل‌شده"
         CANCELLED = "cancelled", "لغوشده"
 
+    class PaymentMethod(models.TextChoices):
+        CASH_ON_DELIVERY = "cash-on-delivery", "پرداخت در محل"
+        ONLINE = "online", "پرداخت آنلاین"
+
+    class PaymentStatus(models.TextChoices):
+        UNPAID = "unpaid", "پرداخت‌نشده"
+        PAID = "paid", "پرداخت‌شده"
+        REFUNDED = "refunded", "بازپرداخت‌شده"
+
     roastery = models.ForeignKey(
         Roastery, on_delete=models.PROTECT, related_name="purchase_orders"
     )
@@ -484,9 +529,16 @@ class RoasteryPurchaseOrder(models.Model):
     order_status = models.CharField(
         max_length=40, choices=Status.choices, default=Status.REGISTERED
     )
-    # Left free on purpose: the payment rules are not decided yet.
-    payment_status = models.CharField(max_length=40, blank=True)
-    payment_method = models.CharField(max_length=40, blank=True)
+    payment_status = models.CharField(
+        max_length=20,
+        choices=PaymentStatus.choices,
+        default=PaymentStatus.UNPAID,
+    )
+    payment_method = models.CharField(
+        max_length=40,
+        choices=PaymentMethod.choices,
+        default=PaymentMethod.CASH_ON_DELIVERY,
+    )
     subtotal = models.DecimalField(max_digits=14, decimal_places=2)
     total_price = models.DecimalField(max_digits=14, decimal_places=2)
     notes = models.TextField(blank=True)
@@ -572,6 +624,11 @@ class RoasteryPurchaseOrderItem(models.Model):
 class RoasteryProductReview(models.Model):
     """One buyer's rating and comment on a product they received."""
 
+    class Status(models.TextChoices):
+        PENDING = "pending", "در انتظار تأیید"
+        APPROVED = "approved", "تأییدشده"
+        REJECTED = "rejected", "ردشده"
+
     # A review describes its product, so it cannot outlive it.
     roastery_product = models.ForeignKey(
         RoasteryProduct, on_delete=models.CASCADE, related_name="reviews"
@@ -585,6 +642,11 @@ class RoasteryProductReview(models.Model):
         validators=[MinValueValidator(1), MaxValueValidator(5)]
     )
     comment = models.TextField(blank=True)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PENDING
+    )
+    reply = models.TextField(blank=True)
+    replied_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -599,7 +661,68 @@ class RoasteryProductReview(models.Model):
                 condition=models.Q(rating__gte=1) & models.Q(rating__lte=5),
                 name="chk_roastery_review_rating_range",
             ),
+            models.CheckConstraint(
+                condition=models.Q(reply="", replied_at__isnull=True)
+                | (~models.Q(reply="") & models.Q(replied_at__isnull=False)),
+                name="chk_roastery_review_reply_state",
+            ),
         ]
 
     def __str__(self) -> str:
         return f"{self.roastery_product} — {self.rating} از ۵"
+
+
+class RoasteryInventoryMovement(models.Model):
+    """Immutable ledger of every stock change on a roastery package variant."""
+
+    class Type(models.TextChoices):
+        OPENING = "opening", "موجودی اولیه"
+        ADJUSTMENT = "adjustment", "اصلاح موجودی"
+        SALE = "sale", "فروش سفارش"
+        CANCEL_RETURN = "cancel_return", "برگشت لغو سفارش"
+
+    roastery = models.ForeignKey(
+        Roastery, on_delete=models.PROTECT, related_name="inventory_movements"
+    )
+    variant = models.ForeignKey(
+        RoasteryProductVariant, on_delete=models.PROTECT, related_name="movements"
+    )
+    movement_type = models.CharField(max_length=20, choices=Type.choices)
+    quantity_delta = models.IntegerField()
+    stock_after = models.PositiveIntegerField()
+    order = models.ForeignKey(
+        RoasteryPurchaseOrder,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="inventory_movements",
+    )
+    reference = models.CharField(max_length=80, blank=True)
+    note = models.CharField(max_length=240, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="roastery_inventory_movements",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(quantity_delta=0),
+                name="chk_roastery_movement_nonzero",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.variant} — {self.get_movement_type_display()} ({self.quantity_delta})"
+
+
+from apps.upload_cleanup import register_image_cleanup as _register_image_cleanup
+
+_register_image_cleanup(Roastery, ["avatar"])
+_register_image_cleanup(RoasteryProduct, ["image"])
+

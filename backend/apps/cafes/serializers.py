@@ -45,6 +45,8 @@ from .models import (
     ProductRecipeItem,
     PurchaseReceipt,
     PurchaseReceiptItem,
+    RecipeImportJob,
+    RecipeImportRow,
     Supplier,
 )
 
@@ -572,6 +574,7 @@ class CafeProductSerializer(serializers.ModelSerializer):
             "clear_image",
             "price",
             "status",
+            "sort_order",
             "recipe_version",
             "addons",
             "companion_groups",
@@ -693,6 +696,7 @@ class PublicMenuProductSerializer(serializers.ModelSerializer):
             "image",
             "price",
             "status",
+            "sort_order",
             "is_orderable",
             "addons",
             "companion_groups",
@@ -1981,3 +1985,94 @@ class CafeSettingsSerializer(serializers.Serializer):
 
     def validate_timezone(self, value):
         return _validate_timezone_value(value)
+
+
+class RecipeImportRowSerializer(serializers.ModelSerializer):
+    product_name_resolved = serializers.SerializerMethodField()
+    ingredient_name_resolved = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RecipeImportRow
+        fields = [
+            "id",
+            "row_number",
+            "product_name",
+            "ingredient_name",
+            "quantity",
+            "yield_quantity",
+            "yield_unit",
+            "product",
+            "ingredient",
+            "product_name_resolved",
+            "ingredient_name_resolved",
+            "status",
+            "errors",
+            "is_ignored",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_product_name_resolved(self, obj):
+        return obj.product.name if obj.product_id else None
+
+    def get_ingredient_name_resolved(self, obj):
+        return obj.ingredient.name if obj.ingredient_id else None
+
+
+class RecipeImportRowUpdateSerializer(serializers.Serializer):
+    product_name = serializers.CharField(max_length=180, required=False, allow_blank=True)
+    ingredient_name = serializers.CharField(
+        max_length=180, required=False, allow_blank=True
+    )
+    quantity = serializers.DecimalField(
+        max_digits=14, decimal_places=3, required=False, allow_null=True
+    )
+    yield_quantity = serializers.DecimalField(
+        max_digits=14, decimal_places=3, required=False, allow_null=True
+    )
+    yield_unit = serializers.CharField(max_length=40, required=False, allow_blank=True)
+    is_ignored = serializers.BooleanField(required=False)
+
+    def validate_quantity(self, value):
+        if value is not None and value <= 0:
+            raise serializers.ValidationError("مقدار مصرف باید بزرگ‌تر از صفر باشد.")
+        return value
+
+    def validate_yield_quantity(self, value):
+        if value is not None and value <= 0:
+            raise serializers.ValidationError("مقدار خروجی باید بزرگ‌تر از صفر باشد.")
+        return value
+
+
+class RecipeImportJobSerializer(serializers.ModelSerializer):
+    rows = RecipeImportRowSerializer(many=True, read_only=True)
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RecipeImportJob
+        fields = [
+            "id",
+            "original_filename",
+            "sheet_name",
+            "status",
+            "total_rows",
+            "valid_rows",
+            "review_rows",
+            "skipped_rows",
+            "result",
+            "created_by",
+            "created_by_name",
+            "rows",
+            "validated_at",
+            "committed_at",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_created_by_name(self, obj):
+        user = obj.created_by
+        if user is None:
+            return ""
+        return user.get_full_name() or user.get_username()
