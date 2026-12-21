@@ -29,6 +29,12 @@ Enum roast_level {
   dark
 }
 
+Enum coffee_type {
+  arabica
+  robusta
+  blend
+}
+
 Enum roastery_status {
   pending
   active
@@ -145,6 +151,12 @@ Enum invitation_status {
   accepted
   revoked
   expired
+}
+
+Enum sms_message_status {
+  queued
+  sent
+  failed
 }
 
 Enum employee_activity_action {
@@ -345,7 +357,7 @@ Table CustomUser {
   password varchar(128) [not null, note: 'هش رمز عبور؛ هرگز رمز خام ذخیره نشود.']
   first_name varchar(150)
   last_name varchar(150)
-  email varchar(254)
+  email varchar(254) [not null, default: '', note: 'اختیاری؛ اگر وارد شود قالب ایمیل معتبر، ذخیرهٔ trim و lowercase، و یکتایی شرطی غیرخالی با قید uq_user_email_nonempty روی lower(email) دارد.']
   phone varchar(32) [not null, default: '', note: 'اگر خالی نباشد باید یکتا باشد (قید شرطی uq_user_phone_nonempty). شماره خالی برای حساب کارکنان مجاز است.']
   is_active boolean [not null, default: true]
   created_at timestamp
@@ -382,6 +394,8 @@ Table Roastery {
   city varchar(120)
   landline_phone varchar(32)
   mobile_phone varchar(32) [not null, default: '', note: 'در API اجباری است؛ ردیف‌های قدیمی می‌توانند خالی باشند.']
+  instagram_url varchar(500) [not null, default: '', note: 'اختیاری؛ نشانی صفحهٔ اینستاگرام رستری. اگر بدون طرحواره وارد شود، https:// اضافه می‌شود.']
+  website_url varchar(500) [not null, default: '', note: 'اختیاری؛ نشانی وب‌سایت رستری.']
   bio text
   slug varchar(180) [not null, unique, note: 'نامک می‌تواند فارسی باشد. نامک فقط‌خواندنی و خودکار است.']
   status roastery_status [not null, default: 'pending', note: 'تنها ملاک تأیید رستری؛ فیلد is_verified حذف شده است.']
@@ -467,14 +481,14 @@ Table CafeEmployeeInvitation {
   id bigint [pk, increment]
   cafe_id bigint [not null]
   membership_id bigint [not null, note: 'عضویت کارمندی که دعوت برای فعال‌سازی آن ساخته شده است.']
-  token_hash varchar(64) [not null, unique, note: 'هش SHA-256 توکن دعوت؛ توکن خام فقط یک بار در پاسخ API برگردانده می‌شود.']
+  token_hash varchar(64) [not null, unique, note: 'هش SHA-256 توکن دعوت؛ توکن خام فقط یک بار در پاسخ API و در لینک پیامک می‌آید.']
   status invitation_status [not null, default: 'pending', note: 'pending، accepted، revoked، expired.']
   expires_at timestamp [not null, note: 'مهلت پذیرش دعوت؛ پیش‌فرض ۷ روز پس از ساخت.']
   accepted_at timestamp
   created_by_id bigint [note: 'مدیر کافهٔ دعوت‌کننده.']
   created_at timestamp
   updated_at timestamp
-  Note: 'دعوت نام کاربری موجود به عضویت کافه با توکن فعال‌سازی یک‌بارمصرف؛ پذیرش از مسیر عمومی POST /auth/accept-invite/ انجام می‌شود. جدول واقعی: cafes_cafeemployeeinvitation.'
+  Note: 'دعوت کارمند کافه با شماره موبایل و نقش تعیین‌شدهٔ مدیر و توکن فعال‌سازی یک‌بارمصرف (اعتبار ۷ روز، وضعیت pending/accepted/revoked/expired). هنگام ساخت یا ارسال مجدد، پیامک حاوی نام کافه، نقش و لینک `<FRONTEND_BASE_URL>/invite/<token>` در صندوق خروجی SmsMessage ثبت می‌شود. جزئیات دعوت از GET /auth/accept-invite/<token>/ و پذیرش از POST /auth/accept-invite/ انجام می‌شود: شمارهٔ جدید نام کاربری/گذرواژه/ایمیل اختیاری ثبت می‌کند و شمارهٔ دارای حساب با ورود همان حساب عضویت را با نقش تعیین‌شده فعال می‌کند. جدول واقعی: cafes_cafeemployeeinvitation.'
   indexes {
     (membership_id) [unique, name: 'uq_pending_invitation_per_membership', note: 'شرطی: فقط وقتی status = pending']
   }
@@ -534,7 +548,7 @@ Table RoasteryProduct {
   roastery_id bigint [not null]
   name varchar(180) [not null]
   product_code varchar(80) [note: 'اختیاری؛ کد خالی به NULL تبدیل می‌شود تا چند محصول بدون کد با قید یکتایی تداخل نکنند.']
-  coffee_type varchar(100)
+  coffee_type coffee_type [note: 'اختیاری؛ enum با مقادیر arabica/robusta/blend؛ در مایگریشن 0019 مقادیر متنی قبلی نگاشت شدند.']
   roast_level roast_level
   roasted_at date [note: 'تاریخ رست؛ نمی‌تواند بعد از امروز باشد.']
   description text
@@ -1634,6 +1648,19 @@ Table Lead {
   status lead_status [not null, default: 'new', note: 'new / contacted / archived']
   created_at timestamp
   Note: 'فرم لید عمومی: POST /leads/. جدول واقعی: leads_lead.'
+}
+
+Table SmsMessage {
+  id bigint [pk, increment]
+  phone varchar(32) [not null, note: 'شمارهٔ گیرنده.']
+  body text [not null, note: 'متن کامل پیامک شامل لینک دعوت.']
+  purpose varchar(50) [not null, note: 'cafe_employee_invitation']
+  status sms_message_status [not null, default: 'queued', note: 'queued، sent، failed.']
+  metadata json [not null, default: '{}', note: 'شناسهٔ کافه، عضویت و دعوت.']
+  error text [not null, default: '']
+  created_at timestamp
+  updated_at timestamp
+  Note: 'صندوق خروجی پیامک؛ سرویس واقعی پیامک هنوز وصل نیست و پیام‌ها فعلاً فقط این‌جا ثبت می‌شوند تا لایهٔ ارسال بعداً آن‌ها را مصرف کند. جدول واقعی: notifications_smsmessage.'
 }
 
 // ---------- Foreign-key relationships ----------

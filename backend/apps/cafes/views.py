@@ -143,6 +143,7 @@ from .serializers import (
 from .services import (
     accept_cafe_employee_invitation,
     active_digital_menu_publication,
+    build_employee_invitation_link,
     digital_menu_public_payload,
     publish_digital_menu,
     unpublish_digital_menu,
@@ -182,6 +183,7 @@ from .services import (
     ensure_cafe_payment_methods,
     ensure_not_last_manager,
     finalize_cafe_shift,
+    get_cafe_employee_invitation,
     get_cafe_operational_settings,
     set_cafe_payment_methods,
     update_cafe_operational_settings,
@@ -481,6 +483,7 @@ class CafeEmployeeViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             {
                 "employee_id": membership.pk,
                 "invitation_token": token,
+                "invitation_link": build_employee_invitation_link(token),
                 "expires_at": invitation.expires_at.isoformat(),
             }
         )
@@ -514,6 +517,17 @@ class CafeEmployeeActivityViewSet(CafeAccessMixin, viewsets.ReadOnlyModelViewSet
         return queryset
 
 
+class CafeEmployeeInviteDetailView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth-login"
+
+    def get(self, request, token):
+        details = run_service(get_cafe_employee_invitation, token=token)
+        return Response(details, status=status.HTTP_200_OK)
+
+
 class AcceptCafeEmployeeInviteView(APIView):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
@@ -526,6 +540,8 @@ class AcceptCafeEmployeeInviteView(APIView):
         membership, user = run_service(
             accept_cafe_employee_invitation,
             token=serializer.validated_data["token"],
+            username=serializer.validated_data.get("username") or None,
+            email=serializer.validated_data.get("email") or None,
             password=serializer.validated_data.get("password") or None,
         )
         from apps.accounts.views import build_token_payload

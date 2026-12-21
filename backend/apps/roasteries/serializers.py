@@ -46,9 +46,22 @@ def normalize_iran_mobile(value: str) -> str:
     return f"0{match.group(1)}"
 
 
+def normalize_web_url(value: str) -> str:
+    value = (value or "").strip()
+    if value and "://" not in value:
+        value = f"https://{value}"
+    return value
+
+
 class RoasterySerializer(serializers.ModelSerializer):
     # Required for new shops, even though old rows carry an empty default.
     mobile_phone = serializers.CharField(max_length=32)
+    instagram_url = serializers.CharField(
+        max_length=500, required=False, allow_blank=True
+    )
+    website_url = serializers.CharField(
+        max_length=500, required=False, allow_blank=True
+    )
 
     class Meta:
         model = Roastery
@@ -61,6 +74,8 @@ class RoasterySerializer(serializers.ModelSerializer):
             "address_text",
             "landline_phone",
             "mobile_phone",
+            "instagram_url",
+            "website_url",
             "bio",
             "avatar",
             "status",
@@ -69,6 +84,24 @@ class RoasterySerializer(serializers.ModelSerializer):
         ]
         # Status is a platform decision and the slug is generated, not edited.
         read_only_fields = ["id", "slug", "status", "created_at", "updated_at"]
+
+    def validate_instagram_url(self, value):
+        value = normalize_web_url(value)
+        if value:
+            serializers.URLField(
+                max_length=500,
+                error_messages={"invalid": "نشانی صفحه اینستاگرام معتبر نیست."},
+            ).run_validation(value)
+        return value
+
+    def validate_website_url(self, value):
+        value = normalize_web_url(value)
+        if value:
+            serializers.URLField(
+                max_length=500,
+                error_messages={"invalid": "نشانی وب‌سایت معتبر نیست."},
+            ).run_validation(value)
+        return value
 
 
 class RoasteryEmployeeSerializer(serializers.ModelSerializer):
@@ -318,6 +351,8 @@ class PublicRoasteryDetailSerializer(PublicRoasterySerializer):
         fields = PublicRoasterySerializer.Meta.fields + [
             "landline_phone",
             "mobile_phone",
+            "instagram_url",
+            "website_url",
         ]
 
 

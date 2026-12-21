@@ -32,6 +32,12 @@ class Roastery(models.Model):
     address_text = models.TextField(blank=True)
     landline_phone = models.CharField(max_length=32, blank=True)
     mobile_phone = models.CharField(max_length=32, default="")
+    instagram_url = models.URLField(
+        "صفحه اینستاگرام", max_length=500, blank=True, default=""
+    )
+    website_url = models.URLField(
+        "وب‌سایت", max_length=500, blank=True, default=""
+    )
     bio = models.TextField(blank=True)
     slug = models.SlugField(max_length=180, unique=True, allow_unicode=True)
     avatar = models.ImageField(upload_to="roastery-avatars/", blank=True)
@@ -97,13 +103,23 @@ class RoasteryProduct(models.Model):
         SINGLE_ORIGIN = "single_origin", "تک‌خاستگاه"
         BLEND = "blend", "ترکیبی"
 
+    class CoffeeType(models.TextChoices):
+        ARABICA = "arabica", "عربیکا"
+        ROBUSTA = "robusta", "روبوستا"
+        BLEND = "blend", "ترکیبی (عربیکا و روبوستا)"
+
     roastery = models.ForeignKey(
         Roastery, on_delete=models.PROTECT, related_name="products"
     )
     name = models.CharField(max_length=180)
     # NULL keeps several code-less products legal inside the unique pair.
     product_code = models.CharField(max_length=80, null=True, blank=True)
-    coffee_type = models.CharField(max_length=100, blank=True)
+    coffee_type = models.CharField(
+        max_length=20,
+        choices=CoffeeType.choices,
+        blank=True,
+        help_text="نوع دانهٔ قهوه؛ عربیکا، روبوستا یا ترکیبی.",
+    )
     roast_level = models.CharField(max_length=20, choices=RoastLevel.choices, blank=True)
     roasted_at = models.DateField(
         null=True,

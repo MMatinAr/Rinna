@@ -790,6 +790,10 @@ def reply_to_review(
     *, review: RoasteryProductReview, reply: str
 ) -> RoasteryProductReview:
     """Publish the roastery's answer under an approved review."""
+    if review.status != RoasteryProductReview.Status.APPROVED:
+        raise ValidationError(
+            {"reply": "پاسخ فقط برای نظر تأییدشده قابل ثبت است."}
+        )
     reply = (reply or "").strip()
     if not reply:
         raise ValidationError({"reply": "متن پاسخ را وارد کنید."})
@@ -799,6 +803,17 @@ def reply_to_review(
     return review
 
 
+PAYMENT_STATUS_TRANSITIONS = {
+    RoasteryPurchaseOrder.PaymentStatus.UNPAID: frozenset(
+        {RoasteryPurchaseOrder.PaymentStatus.PAID}
+    ),
+    RoasteryPurchaseOrder.PaymentStatus.PAID: frozenset(
+        {RoasteryPurchaseOrder.PaymentStatus.REFUNDED}
+    ),
+    RoasteryPurchaseOrder.PaymentStatus.REFUNDED: frozenset(),
+}
+
+
 @transaction.atomic
 def update_order_payment_status(
     *, order: RoasteryPurchaseOrder, payment_status: str
@@ -806,6 +821,31 @@ def update_order_payment_status(
     if payment_status not in RoasteryPurchaseOrder.PaymentStatus.values:
         raise ValidationError({"payment_status": "وضعیت پرداخت معتبر نیست."})
     order = RoasteryPurchaseOrder.objects.select_for_update().get(pk=order.pk)
+    if payment_status == order.payment_status:
+        return order
+    allowed = PAYMENT_STATUS_TRANSITIONS.get(order.payment_status, frozenset())
+    if payment_status not in allowed:
+        raise ValidationError(
+            {
+                "payment_status": (
+                    "تغییر وضعیت پرداخت از «{}» به «{}» مجاز نیست.".format(
+                        order.get_payment_status_display(),
+                        RoasteryPurchaseOrder.PaymentStatus(payment_status).label,
+                    )
+                )
+            }
+        )
+    if (
+        payment_status == RoasteryPurchaseOrder.PaymentStatus.PAID
+        and order.order_status == RoasteryPurchaseOrder.Status.CANCELLED
+    ):
+        raise ValidationError(
+            {
+                "payment_status": (
+                    "سفارش لغوشده را نمی‌توان پرداخت‌شده ثبت کرد."
+                )
+            }
+        )
     order.payment_status = payment_status
     order.save(update_fields=["payment_status", "updated_at"])
     return order

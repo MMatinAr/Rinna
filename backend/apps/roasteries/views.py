@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, viewsets
@@ -183,15 +184,24 @@ class RoasteryProductVariantViewSet(RoasteryAccessMixin, viewsets.ModelViewSet):
         return context
 
     def perform_create(self, serializer):
-        variant = serializer.save(roastery_product=self.product)
-        record_roastery_opening_stock(variant=variant, user=self.request.user)
+        with transaction.atomic():
+            variant = serializer.save(roastery_product=self.product)
+            record_roastery_opening_stock(variant=variant, user=self.request.user)
 
     def perform_update(self, serializer):
-        previous_stock = serializer.instance.stock_quantity
-        variant = serializer.save()
-        record_roastery_variant_stock_edit(
-            variant=variant, previous_stock=previous_stock, user=self.request.user
-        )
+        with transaction.atomic():
+            # Lock the row so the ledger delta always matches the stock that
+            # was actually read before this edit.
+            locked = RoasteryProductVariant.objects.select_for_update().get(
+                pk=serializer.instance.pk
+            )
+            previous_stock = locked.stock_quantity
+            variant = serializer.save()
+            record_roastery_variant_stock_edit(
+                variant=variant,
+                previous_stock=previous_stock,
+                user=self.request.user,
+            )
 
     @action(detail=True, methods=["get"], url_path="stock-movements")
     def stock_movements(self, request, product_pk=None, pk=None):

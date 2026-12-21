@@ -195,16 +195,16 @@ class CustomerProfileView(APIView):
 
     permission_classes = [permissions.IsAuthenticated]
 
-    def get_object(self, user):
-        profile, _ = Customer.objects.get_or_create(user=user)
-        return profile
-
     def get(self, request):
-        profile = self.get_object(request.user)
+        profile = Customer.objects.filter(user=request.user).first()
+        if profile is None:
+            # Reading must not create a buyer profile (staff/employees who only
+            # open the page stay without one); PATCH creates it explicitly.
+            profile = Customer(user=request.user)
         return Response(CustomerProfileSerializer(profile).data)
 
     def patch(self, request):
-        profile = self.get_object(request.user)
+        profile, _ = Customer.objects.get_or_create(user=request.user)
         serializer = CustomerProfileSerializer(
             profile, data=request.data, partial=True
         )
