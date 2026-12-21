@@ -14,8 +14,12 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Prefetch, Q, Sum
 from django.utils import timezone
 from django.utils.text import slugify
+from rest_framework.exceptions import ValidationError as APIValidationError
 
+from apps.accounts.serializers import normalize_email, normalize_iran_mobile
 from apps.commerce.units import convert_quantity
+from apps.notifications.models import SmsMessage
+from apps.notifications.services import queue_sms
 
 from .models import (
     Addon,
@@ -173,6 +177,22 @@ def _hash_invitation_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def build_employee_invitation_link(token: str) -> str:
+    return f"{settings.FRONTEND_BASE_URL}/invite/{token}"
+
+
+def build_employee_invitation_sms_text(*, cafe_name, role, link):
+    role_label = (
+        CafeEmployee.Role(role).label
+        if role in CafeEmployee.Role.values
+        else role
+    )
+    return (
+        f"کافه {cafe_name} از شما درخواست همکاری در نقش {role_label} دارد. "
+        f"برای شروع همکاری از طریق لینک وارد سامانه شوید:\n{link}"
+    )
+
+
 def _log_employee_activity(*, membership, actor, action, details=None) -> None:
     CafeEmployeeActivity.objects.create(
         cafe=membership.cafe,
@@ -216,6 +236,20 @@ def _issue_employee_invitation(*, membership, actor):
         expires_at=now + INVITATION_TTL,
         created_by=actor,
     )
+    link = build_employee_invitation_link(token)
+    if membership.user.phone:
+        queue_sms(
+            phone=membership.user.phone,
+            body=build_employee_invitation_sms_text(
+                cafe_name=membership.cafe.name, role=membership.role, link=link
+            ),
+            purpose=SmsMessage.Purpose.CAFE_EMPLOYEE_INVITATION,
+            metadata={
+                "cafe_id": membership.cafe_id,
+                "membership_id": membership.pk,
+                "invitation_id": invitation.pk,
+            },
+        )
     return invitation, token
 
 
@@ -298,46 +332,104 @@ def resend_employee_invitation(*, membership, actor):
     return invitation, token
 
 
-@transaction.atomic
-def accept_cafe_employee_invitation(*, token, password=None):
+def _resolve_pending_invitation(token, *, for_update=False):
     if not token:
         raise ValidationError({"token": "توکن دعوت‌نامه لازم است."})
-    invitation = (
-        CafeEmployeeInvitation.objects.select_for_update()
-        .select_related("membership__user", "membership__cafe", "cafe")
-        .filter(token_hash=_hash_invitation_token(str(token).strip()))
-        .first()
+    queryset = CafeEmployeeInvitation.objects.select_related(
+        "membership__user", "membership__cafe", "cafe"
     )
+    if for_update:
+        queryset = queryset.select_for_update()
+    invitation = queryset.filter(
+        token_hash=_hash_invitation_token(str(token).strip())
+    ).first()
     if invitation is None:
         raise ValidationError({"token": "دعوت‌نامه معتبر نیست."})
     if invitation.status != CafeEmployeeInvitation.Status.PENDING:
         raise ValidationError({"token": "این دعوت‌نامه قبلاً استفاده یا لغو شده است."})
-    now = timezone.now()
-    if invitation.expires_at < now:
+    if invitation.expires_at < timezone.now():
         invitation.status = CafeEmployeeInvitation.Status.EXPIRED
         invitation.save(update_fields=["status", "updated_at"])
         raise ValidationError(
             {"token": "این دعوت‌نامه منقضی شده است؛ از مدیر کافه ارسال مجدد بخواهید."}
         )
+    return invitation
+
+
+def get_cafe_employee_invitation(*, token):
+    """Public invitation details shown on the self-registration page."""
+    invitation = _resolve_pending_invitation(token)
     membership = invitation.membership
     user = membership.user
+    return {
+        "cafe": {"name": membership.cafe.name, "slug": membership.cafe.slug},
+        "role": membership.role,
+        "role_display": membership.get_role_display(),
+        "phone": user.phone,
+        "expires_at": invitation.expires_at.isoformat(),
+        "mode": "login" if user.has_usable_password() else "register",
+    }
+
+
+@transaction.atomic
+def accept_cafe_employee_invitation(*, token, username=None, email=None, password=None):
+    User = get_user_model()
+    invitation = _resolve_pending_invitation(token, for_update=True)
+    membership = invitation.membership
+    user = membership.user
+    now = timezone.now()
+    username = (username or "").strip()
     if not user.has_usable_password():
+        if not username:
+            raise ValidationError({"username": "نام کاربری را وارد کنید."})
+        if (
+            User.objects.filter(username__iexact=username)
+            .exclude(pk=user.pk)
+            .exists()
+        ):
+            raise ValidationError({"username": "این نام کاربری قبلا ثبت شده است."})
+        normalized_email = normalize_email(email)
+        if normalized_email and (
+            User.objects.filter(email__iexact=normalized_email)
+            .exclude(pk=user.pk)
+            .exists()
+        ):
+            raise ValidationError({"email": "این رایانامه قبلا ثبت شده است."})
         if not password:
             raise ValidationError(
                 {"password": "تعیین گذرواژه برای فعال‌سازی حساب لازم است."}
             )
         from django.contrib.auth.password_validation import validate_password
 
+        user.username = username
+        user.email = normalized_email
         try:
             validate_password(password, user)
         except ValidationError as error:
             raise ValidationError({"password": list(error.messages)})
         user.set_password(password)
         user.is_active = True
-        user.save(update_fields=["password", "is_active"])
-    elif not user.is_active:
-        user.is_active = True
-        user.save(update_fields=["is_active"])
+        user.save(update_fields=["username", "email", "password", "is_active"])
+    else:
+        if not username:
+            raise ValidationError(
+                {"username": "نام کاربری یا شماره موبایل را وارد کنید."}
+            )
+        identifier_matches = username.casefold() == user.username.casefold()
+        if not identifier_matches:
+            try:
+                identifier_matches = normalize_iran_mobile(username) == user.phone
+            except APIValidationError:
+                identifier_matches = False
+        if not identifier_matches:
+            raise ValidationError(
+                {"username": "نام کاربری یا شماره موبایل با این دعوت‌نامه هم‌خوان نیست."}
+            )
+        if not password or not user.check_password(password):
+            raise ValidationError({"password": "گذرواژه نادرست است."})
+        if not user.is_active:
+            user.is_active = True
+            user.save(update_fields=["is_active"])
     membership.is_active = True
     membership.save(update_fields=["is_active", "updated_at"])
     invitation.status = CafeEmployeeInvitation.Status.ACCEPTED

@@ -52,6 +52,7 @@ from .models import (
 
 from .services import (
     add_existing_cafe_employee,
+    build_employee_invitation_link,
     invite_cafe_employee_by_phone,
     shift_payment_summary,
     table_qr_url,
@@ -208,6 +209,7 @@ class CafeEmployeeCreateSerializer(serializers.Serializer):
                 cafe=cafe, actor=actor, phone=validated_data["phone"], role=role
             )
             self.invitation_token = token
+            self.invitation_link = build_employee_invitation_link(token)
             self.invitation_expires_at = invitation.expires_at
             return membership
         return add_existing_cafe_employee(
@@ -220,6 +222,7 @@ class CafeEmployeeCreateSerializer(serializers.Serializer):
         if token:
             expires_at = getattr(self, "invitation_expires_at", None)
             data["invitation_token"] = token
+            data["invitation_link"] = build_employee_invitation_link(token)
             data["invitation_expires_at"] = (
                 expires_at.isoformat() if expires_at else None
             )
@@ -233,9 +236,48 @@ class CafeEmployeeUpdateSerializer(serializers.Serializer):
 
 class CafeEmployeeInviteAcceptSerializer(serializers.Serializer):
     token = serializers.CharField(max_length=200)
-    password = serializers.CharField(
-        max_length=128, required=False, allow_blank=True, write_only=True
+    username = serializers.CharField(
+        max_length=150, required=False, allow_blank=True
     )
+    email = serializers.EmailField(
+        max_length=254,
+        required=False,
+        allow_blank=True,
+        error_messages={
+            "invalid": "قالب رایانامه معتبر نیست.",
+            "max_length": "رایانامه نمی‌تواند بیشتر از ۲۵۴ نویسه باشد.",
+        },
+    )
+    password = serializers.CharField(
+        max_length=128,
+        required=False,
+        allow_blank=True,
+        write_only=True,
+        trim_whitespace=False,
+    )
+    password_confirm = serializers.CharField(
+        max_length=128,
+        required=False,
+        allow_blank=True,
+        write_only=True,
+        trim_whitespace=False,
+    )
+
+    def validate_username(self, value):
+        return value.strip()
+
+    def validate_email(self, value):
+        return (value or "").strip().lower()
+
+    def validate(self, attrs):
+        password = attrs.get("password") or None
+        password_confirm = attrs.pop("password_confirm", None)
+        if password_confirm not in (None, "") and password_confirm != password:
+            raise serializers.ValidationError(
+                {"password_confirm": "تکرار گذرواژه یکسان نیست."}
+            )
+        attrs["password"] = password
+        return attrs
 
 
 class CafeEmployeeActivitySerializer(serializers.ModelSerializer):
