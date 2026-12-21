@@ -3,7 +3,8 @@ import { ArrowLeft, ArrowRight, CheckCircle2, Coffee, Heart, KeyRound, Minus, Pl
 import Footer from "./Footer";
 import { clearCoffeeCart, getCoffeeCart, getCoffeeOrders, removeCoffeeCartItem, updateCoffeeCartQuantity, type CoffeeCartItem, type CoffeeOrder } from "../services/coffeeMarketCart";
 import { cancelBackendOrder, createOrder, currentCoffeeCartScope, fetchOrder, fetchOrders, fetchShippingMethods, mapBackendOrder, removeCartItem, updateCartItem, useServerCart, type BackendOrder, type BackendShippingMethod } from "../services/coffeeMarketServerCart";
-import { clearCoffeeAuthSession, getCoffeeAuthSession, loginCoffeeAccount, registerCoffeeBuyer, type CoffeeAccountRole, type CoffeeAuthSession } from "../services/coffeeMarketIdentity";
+import { clearCoffeeAuthSession, getCoffeeAuthSession, loginCoffeeAccount, registerCoffeeBuyer, saveCoffeeAuthSession, type CoffeeAccountRole, type CoffeeAuthSession } from "../services/coffeeMarketIdentity";
+import { fetchAccountProfile, fetchCustomerProfile, updateAccountProfile, updateCustomerProfile, type CustomerProfile } from "../services/customerProfileApi";
 import { beginAuthVerification } from "../services/authVerification";
 import "./CoffeeMarket.css";
 
@@ -15,7 +16,7 @@ const normalizeDigits = (value: string) => value
 
 function MarketHeader() {
   const session = getCoffeeAuthSession();
-  return <header className="cm-header"><a className="cm-brand" href="/coffeeMarket"><span className="cm-brand-mark"><Coffee size={22}/></span><span><b>RINNA</b><small>COFFEE MARKET</small></span></a><nav><a href="/coffeeMarket">خرید قهوه</a><a href="/coffeeMarket/roasteries">رُستری‌ها</a><a href="/coffeeMarket/articles">مجله قهوه</a></nav><div className="cm-header-actions"><a className="cm-orders-header-link" href="/coffeeMarket/orders">سفارش‌ها</a><a className="cm-wishlist-header-link" href="/coffeeMarket/wishlist"><Heart size={16}/> علاقه‌مندی‌ها</a><a className="cm-account-header-link" href={session ? "/coffeeMarket/orders" : "/coffeeMarket/account"}>{session ? <><UserRound size={15}/>{session.fullName}</> : <><KeyRound size={15}/> ورود / ثبت‌نام</>}</a>{session && <button className="cm-logout-header" type="button" onClick={() => { clearCoffeeAuthSession(); window.location.href = "/coffeeMarket"; }}>خروج</button>}</div></header>;
+  return <header className="cm-header"><a className="cm-brand" href="/coffeeMarket"><span className="cm-brand-mark"><Coffee size={22}/></span><span><b>RINNA</b><small>COFFEE MARKET</small></span></a><nav><a href="/coffeeMarket">خرید قهوه</a><a href="/coffeeMarket/roasteries">رُستری‌ها</a><a href="/coffeeMarket/articles">مجله قهوه</a></nav><div className="cm-header-actions"><a className="cm-orders-header-link" href="/coffeeMarket/orders">سفارش‌ها</a><a className="cm-wishlist-header-link" href="/coffeeMarket/wishlist"><Heart size={16}/> علاقه‌مندی‌ها</a><a className="cm-account-header-link" href={session ? "/coffeeMarket/profile" : "/coffeeMarket/account"}>{session ? <><UserRound size={15}/>{session.fullName}</> : <><KeyRound size={15}/> ورود / ثبت‌نام</>}</a>{session && <button className="cm-logout-header" type="button" onClick={() => { clearCoffeeAuthSession(); window.location.href = "/coffeeMarket"; }}>خروج</button>}</div></header>;
 }
 function CommerceShell({ children }: { children: ReactNode }) {
   return <><MarketHeader /><main className="cm-commerce" dir="rtl">{children}</main><Footer /></>;
@@ -199,6 +200,215 @@ export function CoffeeAccountPage({ next = "/coffeeMarket/checkout" }: { next?: 
   </CommerceShell>;
 }
 
+type AccountForm = { username: string; firstName: string; lastName: string; email: string; phone: string };
+type DeliveryForm = { province: string; city: string; postalCode: string; address: string; birthDate: string; description: string; latitude: string; longitude: string };
+const emptyAccountForm: AccountForm = { username: "", firstName: "", lastName: "", email: "", phone: "" };
+const emptyDeliveryForm: DeliveryForm = { province: "", city: "", postalCode: "", address: "", birthDate: "", description: "", latitude: "", longitude: "" };
+
+export function CoffeeProfilePage() {
+  const [session] = useState<CoffeeAuthSession | null>(() => getCoffeeAuthSession());
+  const [account, setAccount] = useState<AccountForm>(emptyAccountForm);
+  const [delivery, setDelivery] = useState<DeliveryForm>(emptyDeliveryForm);
+  const [loading, setLoading] = useState(true);
+  const [accountLoaded, setAccountLoaded] = useState(false);
+  const [deliveryLoaded, setDeliveryLoaded] = useState(false);
+  const [accountError, setAccountError] = useState("");
+  const [deliveryError, setDeliveryError] = useState("");
+  const [accountSaved, setAccountSaved] = useState("");
+  const [deliverySaved, setDeliverySaved] = useState("");
+  const [accountBusy, setAccountBusy] = useState(false);
+  const [deliveryBusy, setDeliveryBusy] = useState(false);
+
+  const applyProfile = (profile: CustomerProfile) => {
+    setDelivery({
+      province: profile.province || "",
+      city: profile.city || "",
+      postalCode: profile.postal_code || "",
+      address: profile.default_address || "",
+      birthDate: profile.birth_date || "",
+      description: profile.description || "",
+      latitude: profile.latitude ?? "",
+      longitude: profile.longitude ?? "",
+    });
+  };
+
+  const load = useCallback(async () => {
+    if (!session) return;
+    setLoading(true);
+    setAccountError("");
+    setDeliveryError("");
+    setAccountSaved("");
+    setDeliverySaved("");
+    const [accountResult, profileResult] = await Promise.allSettled([
+      fetchAccountProfile(),
+      fetchCustomerProfile(),
+    ]);
+    if (accountResult.status === "fulfilled") {
+      const user = accountResult.value;
+      setAccount({
+        username: user.username || session.username,
+        firstName: user.first_name || "",
+        lastName: user.last_name || "",
+        email: user.email || "",
+        phone: user.phone || "",
+      });
+      setAccountLoaded(true);
+    } else {
+      setAccountLoaded(false);
+      setAccountError(errorMessage(accountResult.reason, "دریافت اطلاعات حساب کاربری ناموفق بود."));
+    }
+    if (profileResult.status === "fulfilled") {
+      applyProfile(profileResult.value);
+      setDeliveryLoaded(true);
+    } else {
+      setDeliveryLoaded(false);
+      setDeliveryError(errorMessage(profileResult.reason, "دریافت پروفایل مشتری ناموفق بود."));
+    }
+    setLoading(false);
+  }, [session?.accountId]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const saveAccount = async (event: FormEvent) => {
+    event.preventDefault();
+    setAccountError("");
+    setAccountSaved("");
+    if (!accountLoaded) return;
+    const phoneDigits = normalizeDigits(account.phone).replace(/[\s-]/g, "");
+    const email = account.email.trim();
+    if (phoneDigits && !/^09\d{9}$/.test(phoneDigits)) {
+      setAccountError("شماره موبایل باید ۱۱ رقم و با ۰۹ شروع شود.");
+      return;
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setAccountError("قالب رایانامه درست نیست.");
+      return;
+    }
+    setAccountBusy(true);
+    try {
+      const updated = await updateAccountProfile({
+        first_name: account.firstName.trim(),
+        last_name: account.lastName.trim(),
+        email,
+        phone: phoneDigits,
+      });
+      const fullName = `${updated.first_name || ""} ${updated.last_name || ""}`.trim();
+      setAccount({
+        username: updated.username || account.username,
+        firstName: updated.first_name || "",
+        lastName: updated.last_name || "",
+        email: updated.email || "",
+        phone: updated.phone || "",
+      });
+      const current = getCoffeeAuthSession();
+      if (current) {
+        saveCoffeeAuthSession({
+          ...current,
+          username: updated.username || current.username,
+          fullName: fullName || current.fullName || updated.username,
+          phone: updated.phone || undefined,
+        });
+      }
+      setAccountSaved("اطلاعات حساب ذخیره شد.");
+    } catch (error) {
+      setAccountError(errorMessage(error, "ذخیره اطلاعات حساب کاربری ناموفق بود."));
+    } finally {
+      setAccountBusy(false);
+    }
+  };
+
+  const saveDelivery = async (event: FormEvent) => {
+    event.preventDefault();
+    setDeliveryError("");
+    setDeliverySaved("");
+    if (!deliveryLoaded) return;
+    const postal = normalizeDigits(delivery.postalCode).replace(/[\s-]/g, "");
+    const lat = normalizeDigits(delivery.latitude).trim().replace(/[٫,]/g, ".");
+    const lng = normalizeDigits(delivery.longitude).trim().replace(/[٫,]/g, ".");
+    const issues: string[] = [];
+    if (postal && !/^\d{10}$/.test(postal)) issues.push("کد پستی باید ۱۰ رقم باشد");
+    if (delivery.birthDate && (!/^\d{4}-\d{2}-\d{2}$/.test(delivery.birthDate) || Number.isNaN(new Date(delivery.birthDate + "T00:00:00").getTime()))) {
+      issues.push("تاریخ تولد معتبر نیست");
+    }
+    if (Boolean(lat) !== Boolean(lng)) issues.push("عرض و طول جغرافیایی باید با هم وارد شوند");
+    const coordPattern = /^-?\d{1,3}(\.\d{1,6})?$/;
+    if (lat && lng) {
+      if (!coordPattern.test(lat) || Number(lat) < -90 || Number(lat) > 90) issues.push("عرض جغرافیایی باید بین ۹۰- تا ۹۰ با حداکثر ۶ رقم اعشار باشد");
+      if (!coordPattern.test(lng) || Number(lng) < -180 || Number(lng) > 180) issues.push("طول جغرافیایی باید بین ۱۸۰- تا ۱۸۰ با حداکثر ۶ رقم اعشار باشد");
+    }
+    if (issues.length) {
+      setDeliveryError("لطفاً این موارد را بررسی کن: " + issues.join("، ") + ".");
+      return;
+    }
+    setDeliveryBusy(true);
+    try {
+      const updated = await updateCustomerProfile({
+        province: delivery.province.trim(),
+        city: delivery.city.trim(),
+        postal_code: postal,
+        default_address: delivery.address.trim(),
+        description: delivery.description.trim(),
+        birth_date: delivery.birthDate || null,
+        latitude: lat || null,
+        longitude: lng || null,
+      });
+      applyProfile(updated);
+      setDeliverySaved("نشانی و اطلاعات تحویل ذخیره شد.");
+    } catch (error) {
+      setDeliveryError(errorMessage(error, "ذخیره پروفایل مشتری ناموفق بود."));
+    } finally {
+      setDeliveryBusy(false);
+    }
+  };
+
+  if (!session) return <CoffeeAccountPage next="/coffeeMarket/profile" />;
+  if (loading) return <CommerceShell><div className="cm-commerce-empty"><UserRound size={42} /><h2>در حال دریافت پروفایل…</h2></div></CommerceShell>;
+  return <CommerceShell>
+    <a className="cm-back" href="/coffeeMarket"><ArrowRight size={16} /> بازگشت به بازار قهوه</a>
+    <div className="cm-commerce-title"><span className="cm-kicker">MY PROFILE</span><h1>پروفایل من</h1><p>{session.role === "cafe-owner" ? "اطلاعات حساب و نشانی پیش‌فرض کافه را کامل کن." : "اطلاعات حساب و نشانی پیش‌فرضت را برای خرید سریع‌تر کامل کن."}</p></div>
+    <div className="cm-profile-layout">
+      <form className="cm-checkout-form" onSubmit={saveAccount} noValidate>
+        <section>
+          <h2>مشخصات حساب</h2>
+          <div className="cm-checkout-fields">
+            <label>نام کاربری<input dir="ltr" value={account.username} readOnly autoComplete="username" /></label>
+            <label>شماره موبایل<input inputMode="tel" value={account.phone} onChange={e => setAccount(current => ({ ...current, phone: e.target.value }))} autoComplete="tel" placeholder="09xxxxxxxxx" /></label>
+            <label>نام<input value={account.firstName} onChange={e => setAccount(current => ({ ...current, firstName: e.target.value }))} autoComplete="given-name" placeholder="نام" /></label>
+            <label>نام خانوادگی<input value={account.lastName} onChange={e => setAccount(current => ({ ...current, lastName: e.target.value }))} autoComplete="family-name" placeholder="نام خانوادگی" /></label>
+            <label className="cm-field-wide">رایانامه<input dir="ltr" type="email" value={account.email} onChange={e => setAccount(current => ({ ...current, email: e.target.value }))} autoComplete="email" placeholder="name@example.com" /></label>
+          </div>
+          {accountError && <p className="cm-form-error">{accountError}</p>}
+          {accountSaved && <p className="cm-form-success">{accountSaved}</p>}
+          {!accountLoaded
+            ? <button className="cm-profile-retry" type="button" onClick={() => void load()}>تلاش دوباره برای دریافت حساب</button>
+            : <button className="cm-primary cm-profile-submit" type="submit" disabled={accountBusy}>{accountBusy ? "در حال ذخیره…" : "ذخیره مشخصات حساب"}</button>}
+        </section>
+      </form>
+      <form className="cm-checkout-form" onSubmit={saveDelivery} noValidate>
+        <section>
+          <h2>نشانی و اطلاعات تحویل</h2>
+          <div className="cm-checkout-fields">
+            <label>استان<input value={delivery.province} onChange={e => setDelivery(current => ({ ...current, province: e.target.value }))} autoComplete="address-level1" placeholder="استان" /></label>
+            <label>شهر<input value={delivery.city} onChange={e => setDelivery(current => ({ ...current, city: e.target.value }))} autoComplete="address-level2" placeholder="شهر" /></label>
+            <label className="cm-field-wide">نشانی پیش‌فرض<textarea rows={3} value={delivery.address} onChange={e => setDelivery(current => ({ ...current, address: e.target.value }))} autoComplete="street-address" placeholder="خیابان، کوچه، پلاک، واحد" /></label>
+            <label>کد پستی<input inputMode="numeric" value={delivery.postalCode} onChange={e => setDelivery(current => ({ ...current, postalCode: e.target.value }))} autoComplete="postal-code" placeholder="کد پستی ۱۰ رقمی" /></label>
+            <label>تاریخ تولد<input type="date" dir="ltr" value={delivery.birthDate} onChange={e => setDelivery(current => ({ ...current, birthDate: e.target.value }))} autoComplete="bday" /></label>
+            <label>عرض جغرافیایی<input dir="ltr" inputMode="decimal" value={delivery.latitude} onChange={e => setDelivery(current => ({ ...current, latitude: e.target.value }))} placeholder="مثلاً 35.689200" /></label>
+            <label>طول جغرافیایی<input dir="ltr" inputMode="decimal" value={delivery.longitude} onChange={e => setDelivery(current => ({ ...current, longitude: e.target.value }))} placeholder="مثلاً 51.389000" /></label>
+            <label className="cm-field-wide">توضیحات پروفایل<textarea rows={2} value={delivery.description} onChange={e => setDelivery(current => ({ ...current, description: e.target.value }))} placeholder="توضیحات دلخواه (اختیاری)" /></label>
+          </div>
+          <small className="cm-profile-hint">عرض و طول جغرافیایی اختیاری‌اند؛ اگر وارد می‌کنی باید هر دو با هم باشند. نشانی ذخیره‌شده هنگام ثبت سفارش به‌طور خودکار پر می‌شود.</small>
+          {deliveryError && <p className="cm-form-error">{deliveryError}</p>}
+          {deliverySaved && <p className="cm-form-success">{deliverySaved}</p>}
+          {!deliveryLoaded
+            ? <button className="cm-profile-retry" type="button" onClick={() => void load()}>تلاش دوباره برای دریافت پروفایل</button>
+            : <button className="cm-primary cm-profile-submit" type="submit" disabled={deliveryBusy}>{deliveryBusy ? "در حال ذخیره…" : "ذخیره نشانی و اطلاعات تحویل"}</button>}
+        </section>
+      </form>
+    </div>
+  </CommerceShell>;
+}
+
 export function CoffeeCheckoutPage() {
   const [session] = useState<CoffeeAuthSession | null>(() => getCoffeeAuthSession());
   const [scope] = useState(() => currentCoffeeCartScope());
@@ -214,6 +424,30 @@ export function CoffeeCheckoutPage() {
   const [errors, setErrors] = useState<string[]>([]);
   const [submitError, setSubmitError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    (async () => {
+      const [accountResult, profileResult] = await Promise.allSettled([fetchAccountProfile(), fetchCustomerProfile()]);
+      if (!active) return;
+      const account = accountResult.status === "fulfilled" ? accountResult.value : null;
+      const profile = profileResult.status === "fulfilled" ? profileResult.value : null;
+      if (!account && !profile) return;
+      setForm(current => {
+        const next = { ...current };
+        const fullName = account ? `${account.first_name || ""} ${account.last_name || ""}`.trim() : "";
+        if (fullName && (!next.fullName.trim() || next.fullName === session?.fullName)) next.fullName = fullName;
+        if (!next.phone.trim() && account?.phone) next.phone = account.phone;
+        if (!next.province.trim() && profile?.province) next.province = profile.province;
+        if (!next.city.trim() && profile?.city) next.city = profile.city;
+        if (!next.address.trim() && profile?.default_address) next.address = profile.default_address;
+        if (!next.postalCode.trim() && profile?.postal_code) next.postalCode = profile.postal_code;
+        return next;
+      });
+    })();
+    return () => { active = false; };
+  }, [session?.accountId]);
 
   useEffect(() => {
     if (!session || !server.carts.length) return;
