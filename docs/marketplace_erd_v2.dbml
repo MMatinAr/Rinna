@@ -345,7 +345,7 @@ Table CustomUser {
   password varchar(128) [not null, note: 'هش رمز عبور؛ هرگز رمز خام ذخیره نشود.']
   first_name varchar(150)
   last_name varchar(150)
-  email varchar(254)
+  email varchar(254) [not null, default: '', note: 'اختیاری؛ اگر وارد شود قالب ایمیل معتبر، ذخیرهٔ trim و lowercase، و یکتایی شرطی غیرخالی با قید uq_user_email_nonempty روی lower(email) دارد.']
   phone varchar(32) [not null, default: '', note: 'اگر خالی نباشد باید یکتا باشد (قید شرطی uq_user_phone_nonempty). شماره خالی برای حساب کارکنان مجاز است.']
   is_active boolean [not null, default: true]
   created_at timestamp

@@ -324,3 +324,142 @@ class CustomerProfileTests(APITestCase):
         put = self.client.put(self.url, {}, format="json")
         self.assertEqual(put.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
 
+
+class RegistrationAndEmailTests(APITestCase):
+    """Public registration fields and email validation rules."""
+
+    def setUp(self):
+        cache.clear()
+
+    def payload(self, **overrides):
+        data = {
+            "username": "email_user",
+            "phone": "09121110000",
+            "password": "Em4il-pass-2026",
+        }
+        data.update(overrides)
+        return data
+
+    def test_registration_accepts_optional_email_and_normalizes_it(self):
+        response = self.client.post(
+            reverse("auth-register"),
+            self.payload(email="  User@Example.COM "),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        user = User.objects.get(username="email_user")
+        self.assertEqual(user.email, "user@example.com")
+        self.assertEqual(response.data["user"]["email"], "user@example.com")
+
+    def test_registration_works_without_email_or_password_confirm(self):
+        response = self.client.post(
+            reverse("auth-register"), self.payload(), format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(User.objects.get(username="email_user").email, "")
+
+    def test_registration_allows_blank_email(self):
+        response = self.client.post(
+            reverse("auth-register"), self.payload(email=""), format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(User.objects.get(username="email_user").email, "")
+
+    def test_registration_rejects_invalid_email(self):
+        response = self.client.post(
+            reverse("auth-register"),
+            self.payload(email="not-an-email"),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("email", response.data)
+
+    def test_registration_rejects_a_used_email_case_insensitively(self):
+        User.objects.create_user(username="first", email="taken@example.com")
+
+        response = self.client.post(
+            reverse("auth-register"),
+            self.payload(email="TAKEN@example.com"),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("email", response.data)
+
+    def test_registration_requires_a_valid_mobile_phone(self):
+        for phone in ("", "12345"):
+            with self.subTest(phone=phone):
+                response = self.client.post(
+                    reverse("auth-register"),
+                    self.payload(phone=phone),
+                    format="json",
+                )
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("phone", response.data)
+
+    def test_registration_normalizes_mobile_phone(self):
+        response = self.client.post(
+            reverse("auth-register"),
+            self.payload(phone="+98 912 111 0000"),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(User.objects.get(username="email_user").phone, "09121110000")
+
+    def test_registration_rejects_mismatched_password_confirm(self):
+        response = self.client.post(
+            reverse("auth-register"),
+            self.payload(password_confirm="different-pass-2026"),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("password_confirm", response.data)
+
+    def test_database_rejects_duplicate_email_case_insensitively(self):
+        User.objects.create_user(username="one", email="same@example.com")
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            User.objects.create_user(username="two", email="SAME@example.com")
+
+    def test_blank_email_may_repeat(self):
+        User.objects.create_user(username="blank_one", email="")
+        User.objects.create_user(username="blank_two", email="")
+
+    def test_profile_update_validates_normalizes_and_clears_email(self):
+        User.objects.create_user(username="holder", email="holder@example.com")
+        user = User.objects.create_user(username="editor", email="editor@example.com")
+        self.client.force_authenticate(user)
+
+        taken = self.client.patch(
+            reverse("auth-me"), {"email": "HOLDER@example.com"}, format="json"
+        )
+        self.assertEqual(taken.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("email", taken.data)
+
+        invalid = self.client.patch(
+            reverse("auth-me"), {"email": "bad"}, format="json"
+        )
+        self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("email", invalid.data)
+
+        updated = self.client.patch(
+            reverse("auth-me"), {"email": " New@Example.COM "}, format="json"
+        )
+        self.assertEqual(updated.status_code, status.HTTP_200_OK, updated.data)
+        user.refresh_from_db()
+        self.assertEqual(user.email, "new@example.com")
+
+        cleared = self.client.patch(
+            reverse("auth-me"), {"email": ""}, format="json"
+        )
+        self.assertEqual(cleared.status_code, status.HTTP_200_OK)
+        user.refresh_from_db()
+        self.assertEqual(user.email, "")
+

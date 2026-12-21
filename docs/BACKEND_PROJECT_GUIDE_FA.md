@@ -175,7 +175,7 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 ## ۶. مدل دادهٔ پیاده‌شده
 
 ### `accounts`
-- `CustomUser`: `AbstractUser` + `phone` + زمان‌ها.
+- `CustomUser`: `AbstractUser` + `email` اختیاری (قالب معتبر، ذخیرهٔ trim/lowercase، یکتای شرطی غیرخالی با قید `uq_user_email_nonempty` روی `lower(email)`) + `phone` + زمان‌ها.
 - `Customer`: پروفایل خریدار؛ `user` یک‌به‌یک (`PROTECT`)، `province`، `city`، `postal_code`، `default_address`، `birth_date` اختیاری و `latitude`/`longitude` اعشاری `(9,6)` اختیاری (قیدهای `chk_customer_latitude_range` و `chk_customer_longitude_range`؛ در API باید با هم ثبت شوند). خواندن/ویرایش پروفایل با `GET/PATCH /customer/profile/` برای کاربر واردشده؛ `GET` هرگز ردیف `Customer` نمی‌سازد (برای کاربر بدون پروفایل مقادیر پیش‌فرض با `id=null`) و ردیف فقط با `PATCH` یا نخستین افزودن به سبد ساخته می‌شود.
 
 ### `leads` (قدیمی)
@@ -262,7 +262,7 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 ### احراز هویت و کاربران — ریشه `/`
 | متد و مسیر | دسترسی | کار |
 |---|---|---|
-| `POST /auth/` و `POST /auth/register/` | عمومی | ثبت‌نام + خروجی `{access, refresh, user}` (۲۰۱) |
+| `POST /auth/` و `POST /auth/register/` | عمومی | ثبت‌نام با `username`، `phone` اجباری (موبایل ایران، نرمال‌شده به `09xxxxxxxxx`)، `password` و `email` اختیاری (نرمال‌شده و یکتا) + خروجی `{access, refresh, user}` (۲۰۱)؛ `password_confirm` اختیاری است |
 | `POST /auth/login/` | عمومی | ورود با نام کاربری **یا** شماره موبایل |
 | `POST /auth/accept-invite/` | عمومی + throttle | پذیرش دعوت عضویت کافه با توکن دعوت (تعیین رمز برای کاربر جدید)؛ خروجی `{access, refresh, user, cafe, detail}` |
 | `POST /auth/refresh/` | عمومی | توکن تازه (چرخشی) |

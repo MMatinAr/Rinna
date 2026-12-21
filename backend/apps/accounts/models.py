@@ -2,11 +2,19 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.db.models.functions import Lower
 
 
 class CustomUser(AbstractUser):
+    email = models.EmailField(
+        "ایمیل",
+        max_length=254,
+        blank=True,
+        help_text="اختیاری؛ اگر وارد شود باید یکتا باشد.",
+    )
     phone = models.CharField(max_length=32, blank=True)
     # Set when sessions are revoked; JWT authentication rejects any token
     # issued at or before this instant (access tokens included).
@@ -21,8 +29,30 @@ class CustomUser(AbstractUser):
                 fields=["phone"],
                 condition=~models.Q(phone=""),
                 name="uq_user_phone_nonempty",
-            )
+            ),
+            # Email is optional; when present it is stored trimmed and
+            # lowercase, and may only exist once regardless of letter case.
+            models.UniqueConstraint(
+                Lower("email"),
+                condition=~models.Q(email=""),
+                name="uq_user_email_nonempty",
+                violation_error_message="این رایانامه قبلا ثبت شده است.",
+            ),
         ]
+
+    def clean(self):
+        super().clean()
+        email = (self.email or "").strip().lower()
+        if email:
+            queryset = CustomUser.objects.filter(email__iexact=email)
+            if self.pk:
+                queryset = queryset.exclude(pk=self.pk)
+            if queryset.exists():
+                raise ValidationError({"email": "این رایانامه قبلا ثبت شده است."})
+
+    def save(self, *args, **kwargs):
+        self.email = (self.email or "").strip().lower()
+        super().save(*args, **kwargs)
 
     def __str__(self) -> str:
         return self.get_username()

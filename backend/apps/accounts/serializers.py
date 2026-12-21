@@ -1,3 +1,5 @@
+import re
+
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
@@ -6,6 +8,27 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from .models import Customer
 
 User = get_user_model()
+
+PERSIAN_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
+ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩"
+IRAN_MOBILE_RE = re.compile(r"^(?:\+98|0098|98|0)?(9\d{9})$")
+
+
+def normalize_email(value: str) -> str:
+    return (value or "").strip().lower()
+
+
+def normalize_iran_mobile(value: str) -> str:
+    digits = value
+    for index, digit in enumerate(PERSIAN_DIGITS):
+        digits = digits.replace(digit, str(index))
+    for index, digit in enumerate(ARABIC_DIGITS):
+        digits = digits.replace(digit, str(index))
+    digits = re.sub(r"[\s()\-]", "", digits)
+    match = IRAN_MOBILE_RE.fullmatch(digits)
+    if not match:
+        raise serializers.ValidationError("شماره موبایل معتبر نیست.")
+    return f"0{match.group(1)}"
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -69,14 +92,22 @@ class LogoutSerializer(serializers.Serializer):
 
 
 class ProfileUpdateSerializer(serializers.ModelSerializer):
-    email = serializers.EmailField(required=False, allow_blank=True)
+    email = serializers.EmailField(
+        required=False,
+        allow_blank=True,
+        max_length=254,
+        error_messages={
+            "invalid": "قالب رایانامه معتبر نیست.",
+            "max_length": "رایانامه نمی‌تواند بیشتر از ۲۵۴ نویسه باشد.",
+        },
+    )
 
     class Meta:
         model = User
         fields = ["first_name", "last_name", "email", "phone"]
 
     def validate_email(self, value):
-        value = value.strip()
+        value = normalize_email(value)
         if not value:
             return ""
         queryset = User.objects.filter(email__iexact=value)
@@ -90,6 +121,7 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
         value = value.strip()
         if not value:
             return ""
+        value = normalize_iran_mobile(value)
         queryset = User.objects.filter(phone=value)
         if self.instance is not None:
             queryset = queryset.exclude(pk=self.instance.pk)
@@ -159,8 +191,21 @@ class ChangePasswordSerializer(serializers.Serializer):
 
 
 class RegisterSerializer(serializers.ModelSerializer):
+    username = serializers.CharField(max_length=150)
+    email = serializers.EmailField(
+        max_length=254,
+        required=False,
+        allow_blank=True,
+        error_messages={
+            "invalid": "قالب رایانامه معتبر نیست.",
+            "max_length": "رایانامه نمی‌تواند بیشتر از ۲۵۴ نویسه باشد.",
+        },
+    )
+    phone = serializers.CharField(max_length=32)
     password = serializers.CharField(max_length=128, write_only=True)
-    password_confirm = serializers.CharField(max_length=128, write_only=True)
+    password_confirm = serializers.CharField(
+        max_length=128, write_only=True, required=False, allow_blank=True
+    )
 
     class Meta:
         model = User
@@ -168,26 +213,32 @@ class RegisterSerializer(serializers.ModelSerializer):
 
     def validate_username(self, value):
         value = value.strip()
+        if not value:
+            raise serializers.ValidationError("نام کاربری را وارد کنید.")
         if User.objects.filter(username__iexact=value).exists():
             raise serializers.ValidationError("این نام کاربری قبلا ثبت شده است.")
         return value
 
     def validate_email(self, value):
-        value = value.strip()
-        if value and User.objects.filter(email__iexact=value).exists():
+        value = normalize_email(value)
+        if not value:
+            return ""
+        if User.objects.filter(email__iexact=value).exists():
             raise serializers.ValidationError("این رایانامه قبلا ثبت شده است.")
         return value
 
     def validate_phone(self, value):
         value = value.strip()
         if not value:
-            return ""
+            raise serializers.ValidationError("شماره موبایل را وارد کنید.")
+        value = normalize_iran_mobile(value)
         if User.objects.filter(phone=value).exists():
             raise serializers.ValidationError("این شماره تماس قبلا ثبت شده است.")
         return value
 
     def validate(self, attrs):
-        if attrs["password"] != attrs.pop("password_confirm"):
+        password_confirm = attrs.pop("password_confirm", None)
+        if password_confirm not in (None, "") and password_confirm != attrs["password"]:
             raise serializers.ValidationError(
                 {"password_confirm": "تکرار گذرواژه یکسان نیست."}
             )
