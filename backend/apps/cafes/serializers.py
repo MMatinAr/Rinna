@@ -51,8 +51,10 @@ from .models import (
 )
 
 from .services import (
+    QR_CUSTOM_COLOR_MAX_LUMINANCE,
     add_existing_cafe_employee,
     build_employee_invitation_link,
+    hex_color_luminance,
     invite_cafe_employee_by_phone,
     shift_payment_summary,
     table_qr_url,
@@ -74,8 +76,13 @@ class DigitalMenuSettingsSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         mode = attrs.get("qr_color_mode", getattr(self.instance, "qr_color_mode", "brand"))
         color = attrs.get("qr_custom_color", getattr(self.instance, "qr_custom_color", "#202020"))
-        if mode == DigitalMenuSettings.QrColorMode.CUSTOM and not color:
-            raise serializers.ValidationError({"qr_custom_color": "برای رنگ دلخواه، کد HEX لازم است."})
+        if mode == DigitalMenuSettings.QrColorMode.CUSTOM:
+            if not color:
+                raise serializers.ValidationError({"qr_custom_color": "برای رنگ دلخواه، کد HEX لازم است."})
+            if hex_color_luminance(color) > QR_CUSTOM_COLOR_MAX_LUMINANCE:
+                raise serializers.ValidationError({
+                    "qr_custom_color": "این رنگ برای اسکن QR بیش از حد روشن است؛ رنگ تیره‌تری انتخاب کنید."
+                })
         background_mode = attrs.get("qr_background_mode", getattr(self.instance, "qr_background_mode", "white"))
         background = attrs.get("qr_custom_background", getattr(self.instance, "qr_custom_background", "#ffffff"))
         if background_mode == DigitalMenuSettings.QrBackgroundMode.CUSTOM and not background:

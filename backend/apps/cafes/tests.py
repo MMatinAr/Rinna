@@ -2190,6 +2190,108 @@ class TableQrTests(CafeApiTestCase):
         self.assertEqual(response["Content-Type"], "image/png")
         self.assertTrue(response.content.startswith(bytes([137, 80, 78, 71])))
 
+    def _qr_colors(self, response):
+        from PIL import Image
+
+        image = Image.open(BytesIO(response.content)).convert("RGB")
+        return {color for _, color in image.getcolors(maxcolors=image.width * image.height)}
+
+    def test_custom_qr_color_and_background_are_saved_and_rendered(self):
+        self.authenticate(self.manager)
+
+        response = self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {
+                "qr_color_mode": "custom",
+                "qr_custom_color": "#123456",
+                "qr_background_mode": "custom",
+                "qr_custom_background": "#f5f5f5",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        settings_obj = DigitalMenuSettings.objects.get(cafe=self.cafe)
+        self.assertEqual(settings_obj.qr_custom_color, "#123456")
+        self.assertEqual(settings_obj.qr_custom_background, "#f5f5f5")
+        qr_response = self.client.get(self.url("cafe-digital-menu-qr"))
+        colors = self._qr_colors(qr_response)
+        self.assertIn((0x12, 0x34, 0x56), colors)
+        self.assertIn((0xF5, 0xF5, 0xF5), colors)
+
+    def test_custom_qr_color_must_be_dark_enough(self):
+        self.authenticate(self.manager)
+
+        for color in ("#ffffff", "#fff59d"):
+            with self.subTest(color=color):
+                response = self.client.patch(
+                    self.url("cafe-digital-menu-settings"),
+                    {"qr_color_mode": "custom", "qr_custom_color": color},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("qr_custom_color", response.data)
+
+    def test_switching_to_custom_rejects_low_contrast_saved_color(self):
+        DigitalMenuSettings.objects.create(
+            cafe=self.cafe,
+            qr_color_mode=DigitalMenuSettings.QrColorMode.BRAND,
+            qr_custom_color="#ffffff",
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {"qr_color_mode": "custom"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("qr_custom_color", response.data)
+
+    def test_custom_qr_background_must_be_hex(self):
+        self.authenticate(self.manager)
+
+        response = self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {"qr_background_mode": "custom", "qr_custom_background": "white"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("qr_custom_background", response.data)
+
+    def test_dark_qr_background_uses_white_modules(self):
+        DigitalMenuSettings.objects.create(
+            cafe=self.cafe,
+            qr_background_mode=DigitalMenuSettings.QrBackgroundMode.BLACK,
+            qr_color_mode=DigitalMenuSettings.QrColorMode.BLACK,
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.get(self.url("cafe-digital-menu-qr"))
+
+        colors = self._qr_colors(response)
+        self.assertIn((0x17, 0x17, 0x17), colors)
+        self.assertIn((255, 255, 255), colors)
+
+    def test_transparent_qr_background_has_alpha(self):
+        from PIL import Image
+
+        DigitalMenuSettings.objects.create(
+            cafe=self.cafe,
+            qr_background_mode=DigitalMenuSettings.QrBackgroundMode.TRANSPARENT,
+            qr_color_mode=DigitalMenuSettings.QrColorMode.CUSTOM,
+            qr_custom_color="#123456",
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.get(self.url("cafe-digital-menu-qr"))
+
+        image = Image.open(BytesIO(response.content)).convert("RGBA")
+        self.assertEqual(image.getpixel((0, 0))[3], 0)
+        self.assertIn((0x12, 0x34, 0x56, 255), set(image.getdata()))
+
     def test_qr_address_points_at_the_front_end_page(self):
         self.authenticate(self.manager)
 

@@ -886,7 +886,11 @@ def table_qr_url(table: CafeTable) -> str:
     return f"{settings.FRONTEND_BASE_URL}/menu/{table.cafe.slug}?tableToken={table.qr_token}"
 
 
-def _hex_luminance(color: str) -> float:
+QR_CUSTOM_COLOR_MAX_LUMINANCE = 0.48
+
+
+def hex_color_luminance(color: str) -> float:
+    """Relative luminance of a #RRGGBB color (same threshold as the frontend)."""
     try:
         channels = [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
         linear = [
@@ -918,13 +922,13 @@ def _digital_menu_qr_png(cafe: Cafe, data: str) -> bytes:
         elif background_mode == DigitalMenuSettings.QrBackgroundMode.CUSTOM:
             background = menu_settings.qr_custom_background or "white"
     if transparent:
-        if _hex_luminance(foreground) > 0.48:
+        if hex_color_luminance(foreground) > QR_CUSTOM_COLOR_MAX_LUMINANCE:
             foreground = "#171717"
     else:
-        background_luminance = _hex_luminance(background) if str(background).startswith("#") else 1.0
+        background_luminance = hex_color_luminance(background) if str(background).startswith("#") else 1.0
         # Always preserve a strong foreground/background contrast for reliable scanning.
         foreground = "#ffffff" if background_luminance < 0.35 else (
-            foreground if _hex_luminance(foreground) <= 0.48 else "#171717"
+            foreground if hex_color_luminance(foreground) <= QR_CUSTOM_COLOR_MAX_LUMINANCE else "#171717"
         )
     qr = qrcode.QRCode(
         error_correction=qrcode.constants.ERROR_CORRECT_H,
