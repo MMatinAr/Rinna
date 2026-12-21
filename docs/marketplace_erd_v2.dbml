@@ -29,6 +29,12 @@ Enum roast_level {
   dark
 }
 
+Enum coffee_type {
+  arabica
+  robusta
+  blend
+}
+
 Enum roastery_status {
   pending
   active
@@ -388,6 +394,8 @@ Table Roastery {
   city varchar(120)
   landline_phone varchar(32)
   mobile_phone varchar(32) [not null, default: '', note: 'در API اجباری است؛ ردیف‌های قدیمی می‌توانند خالی باشند.']
+  instagram_url varchar(500) [not null, default: '', note: 'اختیاری؛ نشانی صفحهٔ اینستاگرام رستری. اگر بدون طرحواره وارد شود، https:// اضافه می‌شود.']
+  website_url varchar(500) [not null, default: '', note: 'اختیاری؛ نشانی وب‌سایت رستری.']
   bio text
   slug varchar(180) [not null, unique, note: 'نامک می‌تواند فارسی باشد. نامک فقط‌خواندنی و خودکار است.']
   status roastery_status [not null, default: 'pending', note: 'تنها ملاک تأیید رستری؛ فیلد is_verified حذف شده است.']
@@ -540,7 +548,7 @@ Table RoasteryProduct {
   roastery_id bigint [not null]
   name varchar(180) [not null]
   product_code varchar(80) [note: 'اختیاری؛ کد خالی به NULL تبدیل می‌شود تا چند محصول بدون کد با قید یکتایی تداخل نکنند.']
-  coffee_type varchar(100)
+  coffee_type coffee_type [note: 'اختیاری؛ enum با مقادیر arabica/robusta/blend؛ در مایگریشن 0019 مقادیر متنی قبلی نگاشت شدند.']
   roast_level roast_level
   roasted_at date [note: 'تاریخ رست؛ نمی‌تواند بعد از امروز باشد.']
   description text

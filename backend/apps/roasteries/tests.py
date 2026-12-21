@@ -121,6 +121,48 @@ class AccessTests(RoasteryApiTestCase):
         self.assertEqual(self.roastery.landline_phone, "02188776655")
         self.assertEqual(self.roastery.mobile_phone, "09121234567")
 
+    def test_owner_saves_instagram_and_website_links(self):
+        self.authenticate(self.owner)
+
+        response = self.client.patch(
+            reverse("roastery-me"),
+            {
+                "instagram_url": "instagram.com/sample.roastery",
+                "website_url": "https://sample-roastery.ir",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.roastery.refresh_from_db()
+        self.assertEqual(
+            self.roastery.instagram_url,
+            "https://instagram.com/sample.roastery",
+        )
+        self.assertEqual(self.roastery.website_url, "https://sample-roastery.ir")
+        self.assertEqual(
+            response.data["instagram_url"],
+            "https://instagram.com/sample.roastery",
+        )
+
+        invalid = self.client.patch(
+            reverse("roastery-me"),
+            {"website_url": "not a url"},
+            format="json",
+        )
+        self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("website_url", invalid.data)
+
+        cleared = self.client.patch(
+            reverse("roastery-me"),
+            {"instagram_url": "", "website_url": ""},
+            format="json",
+        )
+        self.assertEqual(cleared.status_code, status.HTTP_200_OK)
+        self.roastery.refresh_from_db()
+        self.assertEqual(self.roastery.instagram_url, "")
+        self.assertEqual(self.roastery.website_url, "")
+
     def test_slug_is_not_editable(self):
         self.authenticate(self.owner)
         original_slug = self.roastery.slug
@@ -182,6 +224,25 @@ class AccessTests(RoasteryApiTestCase):
 
 
 class ProductTests(RoasteryApiTestCase):
+    def test_product_coffee_type_uses_enum_choices(self):
+        self.authenticate(self.owner)
+
+        created = self.client.post(
+            reverse("roastery-product-list"),
+            {"name": "عربیکا تست", "coffee_type": RoasteryProduct.CoffeeType.ARABICA},
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(created.data["coffee_type"], "arabica")
+
+        invalid = self.client.post(
+            reverse("roastery-product-list"),
+            {"name": "نامعتبر", "coffee_type": "عربیکا"},
+            format="json",
+        )
+        self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("coffee_type", invalid.data)
+
     def test_owner_creates_product_and_variant(self):
         self.authenticate(self.owner)
         product_response = self.client.post(
@@ -1070,11 +1131,11 @@ class PublicCatalogTests(RoasteryApiTestCase):
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_filters_by_coffee_type(self):
-        self.published.coffee_type = "عربیکا"
+        self.published.coffee_type = RoasteryProduct.CoffeeType.ARABICA
         self.published.save(update_fields=["coffee_type"])
-        self.create_published("روبوستا", coffee_type="روبوستا")
+        self.create_published("روبوستا", coffee_type=RoasteryProduct.CoffeeType.ROBUSTA)
 
-        response = self.list_products(coffee_type="عربیکا")
+        response = self.list_products(coffee_type=RoasteryProduct.CoffeeType.ARABICA)
 
         self.assertEqual(
             [item["name"] for item in response.data["results"]], ["اتیوپی سیدامو"]
@@ -1201,8 +1262,17 @@ class PublicRoasteryTests(RoasteryApiTestCase):
         self.roastery.bio = "رستری تخصصی قهوه"
         self.roastery.landline_phone = "02188776655"
         self.roastery.mobile_phone = "09121234567"
+        self.roastery.instagram_url = "https://instagram.com/sample.roastery"
+        self.roastery.website_url = "https://sample-roastery.ir"
         self.roastery.save(
-            update_fields=["city", "bio", "landline_phone", "mobile_phone"]
+            update_fields=[
+                "city",
+                "bio",
+                "landline_phone",
+                "mobile_phone",
+                "instagram_url",
+                "website_url",
+            ]
         )
         RoasteryProduct.objects.create(
             roastery=self.roastery,
@@ -1287,6 +1357,13 @@ class PublicRoasteryTests(RoasteryApiTestCase):
         self.assertEqual(response.data["slug"], "sample-roastery")
         self.assertEqual(response.data["landline_phone"], "02188776655")
         self.assertEqual(response.data["mobile_phone"], "09121234567")
+        self.assertEqual(
+            response.data["instagram_url"],
+            "https://instagram.com/sample.roastery",
+        )
+        self.assertEqual(
+            response.data["website_url"], "https://sample-roastery.ir"
+        )
         self.assertEqual(response.data["product_count"], 1)
 
     def test_roastery_page_is_read_by_persian_slug(self):
