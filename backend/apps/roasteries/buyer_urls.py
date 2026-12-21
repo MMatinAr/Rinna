@@ -4,6 +4,7 @@ from .buyer_views import (
     CustomerCartItemViewSet,
     CustomerCartViewSet,
     CustomerOrderViewSet,
+    CustomerWishlistViewSet,
 )
 
 urlpatterns = [
@@ -36,5 +37,15 @@ urlpatterns = [
         "orders/<int:pk>/cancel/",
         CustomerOrderViewSet.as_view({"post": "cancel"}),
         name="market-order-cancel",
+    ),
+    path(
+        "wishlist/",
+        CustomerWishlistViewSet.as_view({"get": "list", "post": "create"}),
+        name="market-wishlist-list",
+    ),
+    path(
+        "wishlist/<int:product_id>/",
+        CustomerWishlistViewSet.as_view({"delete": "destroy_by_product"}),
+        name="market-wishlist-product-detail",
     ),
 ]

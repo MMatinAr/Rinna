@@ -2757,6 +2757,60 @@ class CafeRoasteryBuyerTests(CafeApiTestCase):
         )
         self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
 
+    def test_manager_can_manage_wishlist_and_staff_can_only_read(self):
+        self.authenticate(self.manager)
+        added = self.client.post(
+            self.url("cafe-roastery-wishlist-list"),
+            {"roastery_product": self.product.id},
+            format="json",
+        )
+        self.assertEqual(added.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(added.data["product"]["id"], self.product.id)
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-roastery-wishlist-list"),
+                {"roastery_product": self.product.id},
+                format="json",
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+
+        self.authenticate(self.staff)
+        listed = self.client.get(self.url("cafe-roastery-wishlist-list"))
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual(listed.data["count"], 1)
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-roastery-wishlist-list"),
+                {"roastery_product": self.product.id},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.delete(
+                self.url(
+                    "cafe-roastery-wishlist-product-detail",
+                    product_id=self.product.id,
+                )
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.authenticate(self.manager)
+        self.assertEqual(
+            self.client.delete(
+                self.url(
+                    "cafe-roastery-wishlist-product-detail",
+                    product_id=self.product.id,
+                )
+            ).status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+        self.assertEqual(
+            self.client.get(self.url("cafe-roastery-wishlist-list")).data["count"], 0
+        )
+
     def test_pickup_order_does_not_require_cafe_address_and_is_free(self):
         self.cafe.province = ""
         self.cafe.city = ""

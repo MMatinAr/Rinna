@@ -1,4 +1,12 @@
 import { addCartItem, currentCoffeeCartScope, COFFEE_CART_EVENT } from "./coffeeMarketServerCart";
+import {
+  addWishlistProduct,
+  isServerWishlistProductId,
+  mapBackendWishlistItem,
+  noteWishlistMutation,
+  removeWishlistProduct,
+  writeWishlistCache
+} from "./coffeeMarketServerWishlist";
 
 export type CoffeeCartItem = {
   productId: string;
@@ -83,15 +91,35 @@ export function saveCoffeeOrder(order: CoffeeOrder) {
 export type CoffeeWishlistItem = Omit<CoffeeCartItem, "quantity">;
 export function getCoffeeWishlist(): CoffeeWishlistItem[] { return read(WISHLIST_KEY, [] as CoffeeWishlistItem[]); }
 export function isCoffeeWishlisted(productId: string) { return getCoffeeWishlist().some(item => item.productId === productId); }
-export function toggleCoffeeWishlist(item: CoffeeWishlistItem) {
+/**
+ * Signed-in buyers save catalog products on the server; guests and showcase
+ * products keep the local browser list. Resolves to the new saved state.
+ */
+export async function toggleCoffeeWishlist(item: CoffeeWishlistItem): Promise<boolean> {
+  const scope = currentCoffeeCartScope();
   const current = getCoffeeWishlist();
   const exists = current.some(row => row.productId === item.productId);
+  if (scope && isServerWishlistProductId(item.productId)) {
+    noteWishlistMutation();
+    if (!exists) {
+      const saved = mapBackendWishlistItem(await addWishlistProduct(scope, Number(item.productId)));
+      if (saved) {
+        writeWishlistCache([saved, ...current.filter(row => row.productId !== item.productId)]);
+        return true;
+      }
+    } else {
+      await removeWishlistProduct(scope, Number(item.productId));
+    }
+  }
   const next = exists ? current.filter(row => row.productId !== item.productId) : [item, ...current];
-  localStorage.setItem(WISHLIST_KEY, JSON.stringify(next));
-  window.dispatchEvent(new CustomEvent("rinna:coffee-wishlist-updated"));
+  writeWishlistCache(next);
   return !exists;
 }
-export function removeCoffeeWishlistItem(productId: string) {
-  localStorage.setItem(WISHLIST_KEY, JSON.stringify(getCoffeeWishlist().filter(item => item.productId !== productId)));
-  window.dispatchEvent(new CustomEvent("rinna:coffee-wishlist-updated"));
+export async function removeCoffeeWishlistItem(productId: string): Promise<void> {
+  const scope = currentCoffeeCartScope();
+  if (scope && isServerWishlistProductId(productId)) {
+    noteWishlistMutation();
+    await removeWishlistProduct(scope, Number(productId));
+  }
+  writeWishlistCache(getCoffeeWishlist().filter(item => item.productId !== productId));
 }

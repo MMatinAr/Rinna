@@ -17,11 +17,12 @@ from .models import (
     RoasteryPurchaseOrder,
     RoasteryPurchaseOrderItem,
     RoasteryShippingMethod,
+    RoasteryWishlistItem,
     to_base_unit,
 )
 from apps.commerce.units import units_compatible
 
-from .services import orderable_variants
+from .services import buyer_visible_products, orderable_variants
 
 PERSIAN_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
 ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩"
@@ -492,6 +493,61 @@ class CartItemCreateSerializer(serializers.Serializer):
         if variant is None:
             raise serializers.ValidationError("این بسته برای خرید در دسترس نیست.")
         return variant
+
+
+class WishlistVariantSerializer(serializers.ModelSerializer):
+    package_size = serializers.SerializerMethodField()
+    weight_grams = serializers.IntegerField(source="quantity", read_only=True)
+
+    class Meta:
+        model = RoasteryProductVariant
+        fields = ["id", "package_size", "weight_grams", "price", "stock_quantity"]
+
+    def get_package_size(self, obj):
+        return obj.package_size_display()
+
+
+class RoasteryWishlistItemSerializer(serializers.ModelSerializer):
+    product = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RoasteryWishlistItem
+        fields = ["id", "product", "created_at"]
+        read_only_fields = fields
+
+    def get_product(self, obj):
+        product = obj.roastery_product
+        variants = getattr(product, "active_variants", None)
+        if variants is None:
+            variants = list(product.variants.filter(is_active=True))
+        # The catalog shows the cheapest active package as the product's base price.
+        variant = min(variants, key=lambda item: item.price) if variants else None
+        return {
+            "id": product.id,
+            "name": product.name,
+            "roastery": PublicRoasterySummarySerializer(product.roastery).data,
+            "variant": (
+                WishlistVariantSerializer(variant).data if variant is not None else None
+            ),
+        }
+
+
+class WishlistItemCreateSerializer(serializers.Serializer):
+    roastery_product = serializers.IntegerField(
+        error_messages={"invalid": "شناسه محصول معتبر نیست."}
+    )
+
+    def validate_roastery_product(self, value):
+        product = buyer_visible_products().filter(pk=value).first()
+        if product is None:
+            raise serializers.ValidationError(
+                "این محصول در بازار قهوه در دسترس نیست."
+            )
+        if not product.variants.filter(is_active=True).exists():
+            raise serializers.ValidationError(
+                "این محصول هنوز بسته فعالی برای خرید ندارد."
+            )
+        return product
 
 
 class CartItemUpdateSerializer(serializers.Serializer):

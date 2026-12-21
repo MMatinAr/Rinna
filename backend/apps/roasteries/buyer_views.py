@@ -1,9 +1,18 @@
+from django.db.models import Prefetch
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from .api_errors import run_service
-from .models import RoasteryCart, RoasteryCartItem, RoasteryPurchaseOrder
+from .models import (
+    Roastery,
+    RoasteryCart,
+    RoasteryCartItem,
+    RoasteryProduct,
+    RoasteryProductVariant,
+    RoasteryPurchaseOrder,
+    RoasteryWishlistItem,
+)
 from .serializers import (
     CartItemCreateSerializer,
     CartItemUpdateSerializer,
@@ -11,10 +20,13 @@ from .serializers import (
     RoasteryCartSerializer,
     RoasteryOrderCreateSerializer,
     RoasteryPurchaseOrderSerializer,
+    RoasteryWishlistItemSerializer,
+    WishlistItemCreateSerializer,
 )
 from .services import (
     add_to_cart,
     cancel_buyer_order,
+    get_customer_profile,
     place_order,
     set_cart_item_quantity,
 )
@@ -65,6 +77,52 @@ class CustomerCartItemViewSet(viewsets.ModelViewSet):
         item = self.get_object()
         item.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CustomerWishlistViewSet(viewsets.ModelViewSet):
+    """Products the signed-in buyer saved; private to that buyer's account."""
+
+    serializer_class = RoasteryWishlistItemSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return (
+            RoasteryWishlistItem.objects.filter(
+                customer__user=self.request.user,
+                roastery_product__publication_status=RoasteryProduct.PublicationStatus.PUBLISHED,
+                roastery_product__roastery__status=Roastery.Status.ACTIVE,
+            )
+            .select_related("roastery_product__roastery")
+            .prefetch_related(
+                Prefetch(
+                    "roastery_product__variants",
+                    queryset=RoasteryProductVariant.objects.filter(is_active=True),
+                    to_attr="active_variants",
+                )
+            )
+        )
+
+    def create(self, request, *args, **kwargs):
+        serializer = WishlistItemCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        product = serializer.validated_data["roastery_product"]
+        customer = get_customer_profile(request.user)
+        item, created = RoasteryWishlistItem.objects.get_or_create(
+            customer=customer, roastery_product=product
+        )
+        return Response(
+            RoasteryWishlistItemSerializer(self._reload(item)).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+    def destroy_by_product(self, request, product_id=None):
+        RoasteryWishlistItem.objects.filter(
+            customer__user=request.user, roastery_product_id=product_id
+        ).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def _reload(self, item):
+        return self.get_queryset().get(pk=item.pk)
 
 
 class CustomerOrderViewSet(viewsets.ModelViewSet):

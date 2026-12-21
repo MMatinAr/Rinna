@@ -2228,6 +2228,83 @@ class CheckoutTests(RoasteryCommerceTestCase):
         self.assertEqual(self.cart.items.count(), 1)
 
 
+class WishlistTests(RoasteryCommerceTestCase):
+    def add_wishlist(self, product=None):
+        return self.client.post(
+            reverse("market-wishlist-list"),
+            {"roastery_product": (product or self.product).id},
+            format="json",
+        )
+
+    def test_anonymous_request_is_rejected(self):
+        self.client.force_authenticate(user=None)
+        response = self.client.get(reverse("market-wishlist-list"))
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_buyer_can_save_list_and_remove_a_product(self):
+        response = self.add_wishlist()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        data = response.data["product"]
+        self.assertEqual(data["id"], self.product.id)
+        self.assertEqual(data["name"], "بلند خانه")
+        self.assertEqual(data["roastery"]["slug"], "sample-roastery")
+        self.assertEqual(data["variant"]["id"], self.variant.id)
+        self.assertEqual(data["variant"]["package_size"], "250 گرم")
+        self.assertEqual(data["variant"]["weight_grams"], 250)
+        self.assertEqual(Decimal(data["variant"]["price"]), Decimal("640000.00"))
+
+        listing = self.client.get(reverse("market-wishlist-list"))
+        self.assertEqual(listing.status_code, status.HTTP_200_OK)
+        self.assertEqual(listing.data["count"], 1)
+
+        deleted = self.client.delete(
+            reverse("market-wishlist-product-detail", kwargs={"product_id": self.product.id})
+        )
+        self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(
+            self.client.get(reverse("market-wishlist-list")).data["count"], 0
+        )
+
+    def test_saving_the_same_product_twice_does_not_duplicate_it(self):
+        first = self.add_wishlist()
+        second = self.add_wishlist()
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self.client.get(reverse("market-wishlist-list")).data["count"], 1
+        )
+
+    def test_wishlist_is_private_to_each_buyer(self):
+        self.add_wishlist()
+        self.client.force_authenticate(self.other_buyer)
+
+        listing = self.client.get(reverse("market-wishlist-list"))
+
+        self.assertEqual(listing.status_code, status.HTTP_200_OK)
+        self.assertEqual(listing.data["count"], 0)
+
+    def test_unpublished_product_or_inactive_variant_is_rejected(self):
+        draft = RoasteryProduct.objects.create(roastery=self.roastery, name="پیش‌نویس")
+        self.assertEqual(self.add_wishlist(draft).status_code, status.HTTP_400_BAD_REQUEST)
+
+        empty = RoasteryProduct.objects.create(
+            roastery=self.roastery,
+            name="بدون بسته فعال",
+            publication_status=RoasteryProduct.PublicationStatus.PUBLISHED,
+        )
+        RoasteryProductVariant.objects.create(
+            roastery_product=empty,
+            quantity=250,
+            unit=RoasteryProductVariant.Unit.GRAM,
+            price=Decimal("500000.00"),
+            stock_quantity=2,
+            is_active=False,
+        )
+        self.assertEqual(self.add_wishlist(empty).status_code, status.HTTP_400_BAD_REQUEST)
+
+
 class CustomerOrderTests(RoasteryCommerceTestCase):
     def setUp(self):
         super().setUp()

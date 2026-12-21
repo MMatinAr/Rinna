@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import F, Prefetch, Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, status, viewsets
@@ -18,9 +18,13 @@ from rest_framework.views import APIView
 
 from apps.roasteries.api_errors import run_service
 from apps.roasteries.models import (
+    Roastery,
     RoasteryCart,
     RoasteryCartItem,
+    RoasteryProduct,
+    RoasteryProductVariant,
     RoasteryPurchaseOrder,
+    RoasteryWishlistItem,
 )
 from apps.roasteries.serializers import (
     CafeRoasteryOrderCreateSerializer,
@@ -29,6 +33,8 @@ from apps.roasteries.serializers import (
     RoasteryCartItemSerializer,
     RoasteryCartSerializer,
     RoasteryPurchaseOrderSerializer,
+    RoasteryWishlistItemSerializer,
+    WishlistItemCreateSerializer,
 )
 from apps.roasteries.services import (
     add_to_cart as add_to_roastery_cart,
@@ -1930,6 +1936,50 @@ class CafeRoasteryCartItemViewSet(CafeAccessMixin, viewsets.ModelViewSet):
         item = self.get_object()
         item.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CafeRoasteryWishlistViewSet(CafeAccessMixin, viewsets.ModelViewSet):
+    """Products the cafe's staff saved; all staff read, only managers modify."""
+
+    serializer_class = RoasteryWishlistItemSerializer
+
+    def get_queryset(self):
+        return (
+            RoasteryWishlistItem.objects.filter(
+                cafe=self.membership.cafe,
+                roastery_product__publication_status=RoasteryProduct.PublicationStatus.PUBLISHED,
+                roastery_product__roastery__status=Roastery.Status.ACTIVE,
+            )
+            .select_related("roastery_product__roastery")
+            .prefetch_related(
+                Prefetch(
+                    "roastery_product__variants",
+                    queryset=RoasteryProductVariant.objects.filter(is_active=True),
+                    to_attr="active_variants",
+                )
+            )
+        )
+
+    def create(self, request, *args, **kwargs):
+        serializer = WishlistItemCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        product = serializer.validated_data["roastery_product"]
+        item, created = RoasteryWishlistItem.objects.get_or_create(
+            cafe=self.membership.cafe, roastery_product=product
+        )
+        return Response(
+            RoasteryWishlistItemSerializer(self._reload(item)).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+    def destroy_by_product(self, request, product_id=None, *args, **kwargs):
+        RoasteryWishlistItem.objects.filter(
+            cafe=self.membership.cafe, roastery_product_id=product_id
+        ).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def _reload(self, item):
+        return self.get_queryset().get(pk=item.pk)
 
 
 class CafeRoasteryOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):

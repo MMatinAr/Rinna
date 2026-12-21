@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { ArrowLeft, Award, Bean, Check, Coffee, Crown, Gift, Plus, Scale, Settings2, ShieldCheck, ShoppingBag, Sparkles, Star, Store, Truck } from "lucide-react";
 import { getCoffeeAuthSession } from "../services/coffeeMarketIdentity";
+import { syncCoffeeWishlistFromServer } from "../services/coffeeMarketServerWishlist";
 import { createCoffeeReview, fetchCoffeeReviews, updateCoffeeReview, type CoffeeProductReview } from "../services/coffeeMarketReviews";
 
 export type GrowthCoffeeProduct = {
@@ -186,7 +187,7 @@ function Loyalty({money}:{money:(n:number)=>string}){
 export function CoffeePersonalizedShelf({products,money}:{products:GrowthCoffeeProduct[];money:(n:number)=>string}){
  const [history,setHistory]=useState<string[]>(()=>readLocal("rinna-coffee-recently-viewed-v1",[]));
  const [wish,setWish]=useState<string[]>(()=>readLocal<Array<{productId:string}>>("rinna-coffee-wishlist-v1",[]).map(x=>x.productId));
- useEffect(()=>{const refresh=()=>{setHistory(readLocal("rinna-coffee-recently-viewed-v1",[]));setWish(readLocal<Array<{productId:string}>>("rinna-coffee-wishlist-v1",[]).map(x=>x.productId));};window.addEventListener("rinna:coffee-wishlist-updated",refresh);window.addEventListener("rinna:coffee-history-updated",refresh);return()=>{window.removeEventListener("rinna:coffee-wishlist-updated",refresh);window.removeEventListener("rinna:coffee-history-updated",refresh);};},[]);
+ useEffect(()=>{const refresh=()=>{setHistory(readLocal("rinna-coffee-recently-viewed-v1",[]));setWish(readLocal<Array<{productId:string}>>("rinna-coffee-wishlist-v1",[]).map(x=>x.productId));};window.addEventListener("rinna:coffee-wishlist-updated",refresh);window.addEventListener("rinna:coffee-history-updated",refresh);void syncCoffeeWishlistFromServer();return()=>{window.removeEventListener("rinna:coffee-wishlist-updated",refresh);window.removeEventListener("rinna:coffee-history-updated",refresh);};},[]);
  const signals=[...new Set([...wish,...history])];const anchors=products.filter(p=>signals.includes(p.id));const recommendations=products.filter(p=>!signals.includes(p.id)).map(p=>({p,score:anchors.reduce((sum,a)=>sum+(a.kind===p.kind?2:0)+p.notes.filter(n=>a.notes.includes(n)).length*2+(a.roasteryId===p.roasteryId?1:0),0)})).sort((a,b)=>b.score-a.score).slice(0,3).map(x=>x.p);
  const items=recommendations.length?recommendations:products.filter(p=>p.featured).slice(0,3);
  return <section className="cm-personalized-shelf" dir="rtl"><div className="cm-section-heading"><div><span className="cm-kicker">PICKED AROUND YOUR TASTE</span><h2>{signals.length?"شاید این قهوه‌ها هم به سلیقه‌ات بخورند":"برای شروع، این‌ها را کشف کن"}</h2><p>{signals.length?"بر اساس علاقه‌مندی‌ها و محصولاتی که اخیراً دیده‌ای.":"با دیدن و ذخیره کردن قهوه‌ها، پیشنهادها مرتبط‌تر می‌شوند."}</p></div><a className="cm-text-link" href="/coffeeMarket/finder">تنظیم سلیقه <ArrowLeft size={15}/></a></div><div className="cm-products-grid">{items.map(p=><ProductMini key={p.id} item={p} money={money}/>)}</div></section>;
