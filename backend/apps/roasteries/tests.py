@@ -1,11 +1,14 @@
+import importlib
 from datetime import timedelta
 from decimal import Decimal
 from io import BytesIO
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
+from django.db.migrations.loader import MigrationLoader
 from django.db.models import ProtectedError
 from django.urls import reverse
 from django.utils import timezone
@@ -2422,11 +2425,56 @@ class RoasteryOrderTests(RoasteryCommerceTestCase):
         self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("payment_status", invalid.data)
 
+        self.assertEqual(self.order.payment_status, "unpaid")
+        refund_unpaid = self.client.post(
+            url, {"payment_status": "refunded"}, format="json"
+        )
+        self.assertEqual(refund_unpaid.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("payment_status", refund_unpaid.data)
+
         paid = self.client.post(url, {"payment_status": "paid"}, format="json")
         self.assertEqual(paid.status_code, status.HTTP_200_OK)
         self.assertEqual(paid.data["payment_status"], "paid")
         self.order.refresh_from_db()
         self.assertEqual(self.order.payment_status, "paid")
+
+        # Repeating the same status is an idempotent no-op.
+        same = self.client.post(url, {"payment_status": "paid"}, format="json")
+        self.assertEqual(same.status_code, status.HTTP_200_OK)
+        self.assertEqual(same.data["payment_status"], "paid")
+
+        unpaid_again = self.client.post(
+            url, {"payment_status": "unpaid"}, format="json"
+        )
+        self.assertEqual(unpaid_again.status_code, status.HTTP_400_BAD_REQUEST)
+
+        refunded = self.client.post(
+            url, {"payment_status": "refunded"}, format="json"
+        )
+        self.assertEqual(refunded.status_code, status.HTTP_200_OK)
+        self.assertEqual(refunded.data["payment_status"], "refunded")
+
+        # refunded is terminal.
+        back_to_paid = self.client.post(
+            url, {"payment_status": "paid"}, format="json"
+        )
+        self.assertEqual(back_to_paid.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_cancelled_order_cannot_be_marked_paid(self):
+        self.client.force_authenticate(self.owner)
+        cancelled = self.change_status("cancelled")
+        self.assertEqual(cancelled.status_code, status.HTTP_200_OK)
+
+        response = self.client.post(
+            reverse("roastery-order-payment", args=[self.order.id]),
+            {"payment_status": "paid"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("payment_status", response.data)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.payment_status, "unpaid")
 
     def test_roastery_cancels_before_shipping_and_stock_returns(self):
         self.client.force_authenticate(self.owner)
@@ -2869,6 +2917,26 @@ class RoasteryReviewModerationTests(RoasteryCommerceTestCase):
         self.client.force_authenticate(user=None)
         self.assertEqual(self.client.get(self.list_url).data["count"], 0)
 
+    def test_reply_is_rejected_unless_review_is_approved(self):
+        self.client.force_authenticate(self.owner)
+        reply_url = reverse("roastery-review-reply", args=[self.review.id])
+
+        pending = self.client.post(
+            reply_url, {"reply": "پاسخ زودهنگام"}, format="json"
+        )
+        self.assertEqual(pending.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("reply", pending.data)
+
+        self.client.post(reverse("roastery-review-reject", args=[self.review.id]))
+        rejected = self.client.post(
+            reply_url, {"reply": "پاسخ روی نظر ردشده"}, format="json"
+        )
+        self.assertEqual(rejected.status_code, status.HTTP_400_BAD_REQUEST)
+
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.reply, "")
+        self.assertIsNone(self.review.replied_at)
+
     def test_owner_replies_and_edit_resets_review_to_pending(self):
         self.client.force_authenticate(self.owner)
         self.client.post(reverse("roastery-review-approve", args=[self.review.id]))
@@ -2982,6 +3050,70 @@ class RoasteryInventoryAndReportTests(RoasteryCommerceTestCase):
         self.assertEqual(edit.movement_type, RoasteryInventoryMovement.Type.ADJUSTMENT)
         self.assertEqual(edit.quantity_delta, 2)
         self.assertEqual(edit.stock_after, 9)
+
+    def test_variant_edit_rolls_back_stock_when_ledger_write_fails(self):
+        self.client.force_authenticate(self.owner)
+        before = RoasteryInventoryMovement.objects.count()
+        url = reverse("roastery-variant-detail", args=[self.product.pk, self.variant.pk])
+
+        with mock.patch(
+            "apps.roasteries.views.record_roastery_variant_stock_edit",
+            side_effect=RuntimeError("ledger failure"),
+        ):
+            with self.assertRaises(RuntimeError):
+                self.client.patch(url, {"stock_quantity": 4}, format="json")
+
+        self.variant.refresh_from_db()
+        self.assertEqual(self.variant.stock_quantity, 10)
+        self.assertEqual(RoasteryInventoryMovement.objects.count(), before)
+
+    def test_backfill_migration_gives_legacy_variants_an_opening_movement(self):
+        loader = MigrationLoader(connection, ignore_no_migrations=True)
+        historical_apps = loader.project_state().apps
+        module = importlib.import_module(
+            "apps.roasteries.migrations.0018_backfill_variant_opening_movements"
+        )
+
+        # The shared fixture variant has stock 10 and no movements yet, like a
+        # variant created before the ledger existed.
+        zero = RoasteryProductVariant.objects.create(
+            roastery_product=self.product,
+            quantity=500,
+            unit=RoasteryProductVariant.Unit.GRAM,
+            price=Decimal("900000.00"),
+            stock_quantity=0,
+        )
+        recorded = RoasteryProductVariant.objects.create(
+            roastery_product=self.product,
+            quantity=1000,
+            unit=RoasteryProductVariant.Unit.GRAM,
+            price=Decimal("1200000.00"),
+            stock_quantity=3,
+        )
+        RoasteryInventoryMovement.objects.create(
+            roastery=self.roastery,
+            variant=recorded,
+            movement_type=RoasteryInventoryMovement.Type.SALE,
+            quantity_delta=-1,
+            stock_after=3,
+        )
+
+        module.backfill_opening_stock(historical_apps, None)
+
+        opening = self.variant.movements.get()
+        self.assertEqual(opening.movement_type, RoasteryInventoryMovement.Type.OPENING)
+        self.assertEqual(opening.quantity_delta, 10)
+        self.assertEqual(opening.stock_after, 10)
+        self.assertEqual(opening.roastery, self.roastery)
+        self.assertIsNone(opening.created_by)
+        self.assertFalse(zero.movements.exists())
+        self.assertEqual(recorded.movements.count(), 1)
+
+        # Running it again is a no-op for variants that already have a row.
+        module.backfill_opening_stock(historical_apps, None)
+        self.assertEqual(self.variant.movements.count(), 1)
+        self.assertEqual(recorded.movements.count(), 1)
+        self.assertFalse(zero.movements.exists())
 
     def test_checkout_and_cancel_record_sale_and_return_movements(self):
         checkout = self.checkout()

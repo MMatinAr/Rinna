@@ -8036,37 +8036,129 @@ class DigitalMenuBackfillMigrationTests(APITestCase):
         self.historical_apps = state.apps
 
     def _run_backfill(self):
-        module = importlib.import_module(
-            "apps.cafes.migrations.0026_fix_digital_menu_publication_backfill"
-        )
-        module.backfill_published_menus(self.historical_apps, None)
+        for name in (
+            "0023_backfill_digital_menu_publications",
+            "0026_fix_digital_menu_publication_backfill",
+            "0029_repair_backfilled_digital_menu_snapshots",
+        ):
+            module = importlib.import_module(f"apps.cafes.migrations.{name}")
+            if name.startswith("0023"):
+                module.backfill_published_menus(self.historical_apps, None)
+            elif name.startswith("0026"):
+                module.backfill_published_menus(self.historical_apps, None)
+            else:
+                module.repair_backfilled_snapshots(self.historical_apps, None)
 
-    def test_0023_is_noop_and_does_not_import_live_services(self):
+    def test_backfill_migrations_do_not_import_live_services(self):
         import inspect
+
+        for name in (
+            "0023_backfill_digital_menu_publications",
+            "0026_fix_digital_menu_publication_backfill",
+            "0029_repair_backfilled_digital_menu_snapshots",
+        ):
+            with self.subTest(migration=name):
+                module = importlib.import_module(f"apps.cafes.migrations.{name}")
+                source = inspect.getsource(module)
+                self.assertNotIn("apps.cafes.services", source)
+                self.assertNotIn("apps.cafes.models", source)
+                self.assertNotIn("publish_digital_menu", source)
+
+    def test_0023_backfill_creates_version_for_published_and_skips_hidden(self):
+        published = Cafe.objects.create(
+            name="کافه منتشرشده", slug="noop-published-cafe", mobile_phone="09120000021"
+        )
+        DigitalMenuSettings.objects.create(cafe=published, is_published=True)
+        hidden = Cafe.objects.create(
+            name="کافه پنهان", slug="noop-hidden-cafe", mobile_phone="09120000026"
+        )
+        DigitalMenuSettings.objects.create(cafe=hidden, is_published=False)
 
         module = importlib.import_module(
             "apps.cafes.migrations.0023_backfill_digital_menu_publications"
         )
-        source = inspect.getsource(module)
-        self.assertNotIn("apps.cafes.services", source)
-        self.assertNotIn("apps.cafes.models", source)
-        self.assertNotIn("publish_digital_menu", source)
+        module.backfill_published_menus(self.historical_apps, None)
 
-        cafe = Cafe.objects.create(
-            name="کافه منتشرشده", slug="noop-published-cafe", mobile_phone="09120000021"
-        )
-        DigitalMenuSettings.objects.create(cafe=cafe, is_published=True)
-
-        # 0023 must be safe to call with no real migration apps and must not
-        # create anything; 0026 owns the backfill.
-        module.backfill_published_menus(None, None)
-
+        settings_obj = DigitalMenuSettings.objects.get(cafe=published)
+        self.assertIsNotNone(settings_obj.active_publication_id)
+        self.assertEqual(settings_obj.active_publication.version, 1)
+        self.assertIsNone(settings_obj.active_publication.published_by_id)
         self.assertFalse(
-            DigitalMenuPublication.objects.filter(cafe=cafe).exists()
+            DigitalMenuPublication.objects.filter(cafe=hidden).exists()
         )
-        self.assertIsNone(
-            DigitalMenuSettings.objects.get(cafe=cafe).active_publication_id
+
+    def test_repair_migration_fixes_stale_backfill_snapshot(self):
+        cafe = Cafe.objects.create(
+            name="کافه قدیمی", slug="stale-snapshot-cafe", mobile_phone="09120000027"
         )
+        inactive_category = ProductCategory.objects.create(
+            cafe=cafe, name="غیرفعال", is_active=False
+        )
+        CafeProduct.objects.create(
+            cafe=cafe,
+            category=inactive_category,
+            name="محصول دستهٔ غیرفعال",
+            price=Decimal("50000"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        active_product = CafeProduct.objects.create(
+            cafe=cafe,
+            name="اسپرسو",
+            price=Decimal("85000"),
+            status=CafeProduct.Status.PUBLISHED,
+            sort_order=3,
+        )
+        stale = DigitalMenuPublication.objects.create(
+            cafe=cafe,
+            version=1,
+            published_by=None,
+            note="نسخهٔ اولیه (انتقال منوهای منتشرشدهٔ قبلی)",
+            snapshot={"cafe": {"slug": "stale-snapshot-cafe"}, "categories": []},
+        )
+        DigitalMenuSettings.objects.create(
+            cafe=cafe,
+            is_published=True,
+            active_publication=stale,
+        )
+
+        module = importlib.import_module(
+            "apps.cafes.migrations.0029_repair_backfilled_digital_menu_snapshots"
+        )
+        module.repair_backfilled_snapshots(self.historical_apps, None)
+
+        stale.refresh_from_db()
+        self.assertEqual(stale.snapshot["cafe"]["slug"], "stale-snapshot-cafe")
+        rows = stale.snapshot["uncategorized_products"]
+        self.assertEqual([row["name"] for row in rows], ["اسپرسو"])
+        self.assertEqual(rows[0]["sort_order"], 3)
+        self.assertEqual(rows[0]["id"], active_product.pk)
+        self.assertNotIn(
+            "محصول دستهٔ غیرفعال",
+            [row["name"] for row in rows],
+        )
+
+        # A manually published snapshot is never rewritten.
+        manual_cafe = Cafe.objects.create(
+            name="کافه دستی", slug="manual-snapshot-cafe", mobile_phone="09120000028"
+        )
+        manual = DigitalMenuPublication.objects.create(
+            cafe=manual_cafe,
+            version=1,
+            published_by=self._admin_user(),
+            snapshot={"cafe": {"slug": "manual-snapshot-cafe"}},
+        )
+        DigitalMenuSettings.objects.create(
+            cafe=manual_cafe, is_published=True, active_publication=manual
+        )
+
+        module.repair_backfilled_snapshots(self.historical_apps, None)
+
+        manual.refresh_from_db()
+        self.assertEqual(manual.snapshot, {"cafe": {"slug": "manual-snapshot-cafe"}})
+
+    def _admin_user(self):
+        user, _ = User.objects.get_or_create(username="snapshot_admin_user")
+        return user
 
     def test_backfill_creates_missing_settings_and_advances_version(self):
         no_settings_cafe = Cafe.objects.create(
@@ -9329,25 +9421,95 @@ class ImageCleanupTests(APITestCase):
         self.addCleanup(shutil.rmtree, media_root, True)
         with override_settings(MEDIA_ROOT=media_root):
             cafe = Cafe.objects.create(name="کافه تصویر", slug="image-cafe")
-            cafe.logo.save("logo-one.png", ContentFile(b"one"), save=True)
+            with self.captureOnCommitCallbacks(execute=True):
+                cafe.logo.save("logo-one.png", ContentFile(b"one"), save=True)
             first_logo = cafe.logo.path
-            cafe.logo.save("logo-two.png", ContentFile(b"two"), save=True)
+            with self.captureOnCommitCallbacks(execute=True):
+                cafe.logo.save("logo-two.png", ContentFile(b"two"), save=True)
             self.assertFalse(os.path.exists(first_logo))
             second_logo = cafe.logo.path
 
             product = CafeProduct.objects.create(
                 cafe=cafe, name="اسپرسو", price=85000
             )
-            product.image.save("product-one.jpg", ContentFile(b"one"), save=True)
+            with self.captureOnCommitCallbacks(execute=True):
+                product.image.save("product-one.jpg", ContentFile(b"one"), save=True)
             first_image = product.image.path
-            product.image.save("product-two.jpg", ContentFile(b"two"), save=True)
+            with self.captureOnCommitCallbacks(execute=True):
+                product.image.save("product-two.jpg", ContentFile(b"two"), save=True)
             self.assertFalse(os.path.exists(first_image))
             second_image = product.image.path
 
-            product.delete()
+            with self.captureOnCommitCallbacks(execute=True):
+                product.delete()
             self.assertFalse(os.path.exists(second_image))
-            cafe.delete()
+            with self.captureOnCommitCallbacks(execute=True):
+                cafe.delete()
             self.assertFalse(os.path.exists(second_logo))
+
+    def test_file_survives_a_rolled_back_save_and_stale_update_fields(self):
+        import os
+        import shutil
+        import tempfile
+
+        from django.core.files.base import ContentFile
+        from django.db import transaction
+        from django.test import override_settings
+
+        media_root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, media_root, True)
+        with override_settings(MEDIA_ROOT=media_root):
+            cafe = Cafe.objects.create(name="کافه تصویر", slug="image-cafe")
+            with self.captureOnCommitCallbacks(execute=True):
+                cafe.logo.save("logo-one.png", ContentFile(b"one"), save=True)
+            first_logo = cafe.logo.path
+            stale = Cafe.objects.get(pk=cafe.pk)
+
+            with self.captureOnCommitCallbacks(execute=True):
+                with self.assertRaises(RuntimeError):
+                    with transaction.atomic():
+                        cafe.logo.save("logo-two.png", ContentFile(b"two"), save=True)
+                        raise RuntimeError("rollback")
+            cafe.refresh_from_db()
+            self.assertEqual(cafe.logo.name, stale.logo.name)
+            self.assertTrue(os.path.exists(first_logo))
+
+            with self.captureOnCommitCallbacks(execute=True):
+                cafe.logo.save("logo-three.png", ContentFile(b"three"), save=True)
+            current_logo = cafe.logo.path
+            # The stale instance still holds the old name but does not write
+            # the logo field, so the current file must not be touched.
+            stale.name = "کافه تغییرنام‌یافته"
+            stale.save(update_fields=["name"])
+            self.assertTrue(os.path.exists(current_logo))
+            self.assertEqual(
+                Cafe.objects.get(pk=cafe.pk).logo.name, cafe.logo.name
+            )
+
+    def test_file_still_referenced_by_another_row_is_kept(self):
+        import os
+        import shutil
+        import tempfile
+
+        from django.core.files.base import ContentFile
+        from django.test import override_settings
+
+        media_root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, media_root, True)
+        with override_settings(MEDIA_ROOT=media_root):
+            first = Cafe.objects.create(name="اول", slug="image-first")
+            with self.captureOnCommitCallbacks(execute=True):
+                first.logo.save("shared.png", ContentFile(b"shared"), save=True)
+            shared_name = first.logo.name
+            shared_path = first.logo.path
+            second = Cafe.objects.create(name="دوم", slug="image-second")
+            second.logo.name = shared_name
+            second.save(update_fields=["logo"])
+
+            with self.captureOnCommitCallbacks(execute=True):
+                first.logo.save("replacement.png", ContentFile(b"new"), save=True)
+
+            self.assertTrue(os.path.exists(shared_path))
 
 
 class RoasteryImageCleanupTests(APITestCase):
@@ -9364,23 +9526,29 @@ class RoasteryImageCleanupTests(APITestCase):
         with override_settings(MEDIA_ROOT=media_root):
             owner = User.objects.create_user(username="image_owner")
             roastery = Roastery.objects.create(owner=owner, name="رستری تصویر")
-            roastery.avatar.save("avatar-one.png", ContentFile(b"one"), save=True)
+            with self.captureOnCommitCallbacks(execute=True):
+                roastery.avatar.save("avatar-one.png", ContentFile(b"one"), save=True)
             first_avatar = roastery.avatar.path
-            roastery.avatar.save("avatar-two.png", ContentFile(b"two"), save=True)
+            with self.captureOnCommitCallbacks(execute=True):
+                roastery.avatar.save("avatar-two.png", ContentFile(b"two"), save=True)
             self.assertFalse(os.path.exists(first_avatar))
             second_avatar = roastery.avatar.path
 
             product = RoasteryProduct.objects.create(
                 roastery=roastery, name="محصول تصویر"
             )
-            product.image.save("roast-one.jpg", ContentFile(b"one"), save=True)
+            with self.captureOnCommitCallbacks(execute=True):
+                product.image.save("roast-one.jpg", ContentFile(b"one"), save=True)
             first_image = product.image.path
-            product.image.save("roast-two.jpg", ContentFile(b"two"), save=True)
+            with self.captureOnCommitCallbacks(execute=True):
+                product.image.save("roast-two.jpg", ContentFile(b"two"), save=True)
             self.assertFalse(os.path.exists(first_image))
             second_image = product.image.path
 
-            product.delete()
+            with self.captureOnCommitCallbacks(execute=True):
+                product.delete()
             self.assertFalse(os.path.exists(second_image))
-            roastery.delete()
+            with self.captureOnCommitCallbacks(execute=True):
+                roastery.delete()
             self.assertFalse(os.path.exists(second_avatar))
 

@@ -233,16 +233,39 @@ class CustomerProfileTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
-    def test_get_creates_and_returns_the_buyer_profile(self):
+    def test_get_returns_defaults_without_creating_a_row(self):
         from apps.accounts.models import Customer
 
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertTrue(Customer.objects.filter(user=self.user).exists())
+        self.assertFalse(Customer.objects.filter(user=self.user).exists())
+        self.assertIsNone(response.data["id"])
         self.assertIsNone(response.data["birth_date"])
         self.assertIsNone(response.data["latitude"])
         self.assertIsNone(response.data["longitude"])
+
+        staff = User.objects.create_user(
+            username="staff_reader", password="Staff-pass-2026", is_staff=True
+        )
+        self.client.force_authenticate(staff)
+        staff_response = self.client.get(self.url)
+        self.assertEqual(staff_response.status_code, status.HTTP_200_OK)
+        self.assertFalse(Customer.objects.filter(user=staff).exists())
+
+    def test_patch_creates_the_profile_and_returns_its_id(self):
+        from apps.accounts.models import Customer
+
+        response = self.client.patch(
+            self.url, {"city": "تهران"}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(Customer.objects.filter(user=self.user).exists())
+        self.assertEqual(response.data["city"], "تهران")
+        self.assertEqual(
+            response.data["id"], Customer.objects.get(user=self.user).pk
+        )
 
     def test_patch_updates_birth_date_address_and_coordinates(self):
         from decimal import Decimal
