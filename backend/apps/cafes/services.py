@@ -96,15 +96,22 @@ def approve_partnership_request(
 ) -> Cafe:
     """Create the cafe for an approved request and give its manager access.
 
-    The manager is the already-registered user whose phone matches the request.
+    The manager is the signed-in applicant; requests created before sign-in was
+    required fall back to the registered user whose phone matches the request.
     """
     partnership_request = _lock_pending_request(partnership_request)
 
-    manager = get_user_model().objects.filter(phone=partnership_request.phone).first()
+    manager = partnership_request.applicant
+    if manager is None:
+        manager = (
+            get_user_model().objects.filter(phone=partnership_request.phone).first()
+        )
     if manager is None:
         raise ValidationError(
             {"phone": "کاربری با این شماره در سامانه ثبت‌نام نکرده است."}
         )
+    if not manager.is_active:
+        raise ValidationError({"applicant": "حساب کاربری متقاضی غیرفعال است."})
 
     cafe = Cafe.objects.create(
         name=partnership_request.cafe_name,

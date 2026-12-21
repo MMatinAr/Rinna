@@ -11,6 +11,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from .api_errors import run_service
 from .models import (
     Roastery,
+    RoasteryPartnershipRequest,
     RoasteryProductReview,
     RoasteryProductVariant,
     RoasteryShippingMethod,
@@ -21,6 +22,7 @@ from .serializers import (
     PublicRoasterySerializer,
     PublicRoasteryShippingMethodSerializer,
     RoasteryPartnershipRequestCreateSerializer,
+    RoasteryPartnershipRequestSerializer,
     RoasteryProductReviewSerializer,
     RoasteryProductReviewWriteSerializer,
 )
@@ -234,22 +236,46 @@ class PublicRoasteryShippingMethodViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class PublicRoasteryPartnershipRequestViewSet(viewsets.ModelViewSet):
-    """Anonymous submission of a roastery partnership request; only create is routed."""
+    """Signed-in user's roastery partnership request; only create and me are routed."""
 
-    permission_classes = [permissions.AllowAny]
-    authentication_classes = []
+    permission_classes = [permissions.IsAuthenticated]
     serializer_class = RoasteryPartnershipRequestCreateSerializer
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "partnership-requests"
 
+    def get_throttles(self):
+        if self.action != "create":
+            return []
+        return super().get_throttles()
+
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        partnership_request = serializer.save()
+        partnership_request = serializer.save(applicant=request.user)
         return Response(
             {
                 "request_id": partnership_request.id,
                 "status": partnership_request.status,
+                "detail": "درخواست همکاری رستری ثبت شد و در انتظار بررسی مدیر است.",
             },
             status=status.HTTP_201_CREATED,
+        )
+
+    def me(self, request):
+        """GET /roastery/partnership-requests/me/ — the caller's latest request."""
+        latest = (
+            RoasteryPartnershipRequest.objects.filter(applicant=request.user)
+            .select_related("applicant", "reviewed_by")
+            .order_by("-created_at", "-id")
+            .first()
+        )
+        return Response(
+            {
+                "has_request": latest is not None,
+                "request": (
+                    RoasteryPartnershipRequestSerializer(latest).data
+                    if latest is not None
+                    else None
+                ),
+            }
         )

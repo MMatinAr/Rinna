@@ -18,7 +18,9 @@ class AdminRoasteryPartnershipRequestViewSet(viewsets.ModelViewSet):
 
     serializer_class = RoasteryPartnershipRequestSerializer
     permission_classes = [permissions.IsAdminUser]
-    queryset = RoasteryPartnershipRequest.objects.select_related("reviewed_by")
+    queryset = RoasteryPartnershipRequest.objects.select_related(
+        "applicant", "reviewed_by"
+    )
 
     def get_queryset(self):
         queryset = super().get_queryset()

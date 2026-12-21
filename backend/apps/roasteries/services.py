@@ -145,15 +145,20 @@ def approve_partnership_request(
 ) -> Roastery:
     """Create the roastery for an approved request and bind its owner account.
 
-    The owner is the already-registered user whose phone matches the request.
+    The owner is the signed-in applicant; requests created before sign-in was
+    required fall back to the registered user whose phone matches the request.
     """
     partnership_request = _lock_pending_request(partnership_request)
 
-    owner = get_user_model().objects.filter(phone=partnership_request.phone).first()
+    owner = partnership_request.applicant
+    if owner is None:
+        owner = get_user_model().objects.filter(phone=partnership_request.phone).first()
     if owner is None:
         raise ValidationError(
             {"phone": "کاربری با این شماره در سامانه ثبت‌نام نکرده است."}
         )
+    if not owner.is_active:
+        raise ValidationError({"applicant": "حساب کاربری متقاضی غیرفعال است."})
     roastery = Roastery.objects.create(
         owner=owner,
         name=partnership_request.roastery_name,

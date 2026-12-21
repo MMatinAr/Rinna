@@ -97,6 +97,11 @@ urlpatterns = [
         name="cafe-partnership-request-create",
     ),
     path(
+        "partnership-requests/me/",
+        PublicCafePartnershipRequestViewSet.as_view({"get": "me"}),
+        name="cafe-partnership-request-me",
+    ),
+    path(
         "<str:cafe_slug>/me/",
         CafeViewSet.as_view({"get": "me", "patch": "me"}),
         name="cafe-me",

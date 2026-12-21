@@ -41,14 +41,22 @@ class CafeTableAdmin(admin.ModelAdmin):
 
 @admin.register(CafePartnershipRequest)
 class CafePartnershipRequestAdmin(PartnershipRequestReviewMixin, admin.ModelAdmin):
-    list_display = ["cafe_name", "manager_full_name", "phone", "city", "status"]
+    list_display = [
+        "cafe_name",
+        "manager_full_name",
+        "phone",
+        "city",
+        "applicant",
+        "status",
+    ]
     list_filter = ["status", "city"]
-    search_fields = ["cafe_name", "manager_full_name", "phone"]
+    search_fields = ["cafe_name", "manager_full_name", "phone", "applicant__username"]
     readonly_fields = [
         "cafe_name",
         "manager_full_name",
         "phone",
         "city",
+        "applicant",
         "status",
         "cafe",
         "reviewed_by",

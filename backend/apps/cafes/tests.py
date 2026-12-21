@@ -920,6 +920,7 @@ class TableTests(CafeApiTestCase):
 
 class PartnershipRequestSubmissionTests(CafeApiTestCase):
     url = reverse("cafe-partnership-request-create")
+    me_url = reverse("cafe-partnership-request-me")
     payload = {
         "cafe_name": "کافه کوهستان",
         "manager_full_name": "سارا محمدی",
@@ -930,17 +931,34 @@ class PartnershipRequestSubmissionTests(CafeApiTestCase):
     def setUp(self):
         super().setUp()
         cache.clear()
+        self.applicant = User.objects.create_user(
+            username="applicant_user",
+            password="Applicant-pass-26",
+            phone="09121234567",
+        )
+        self.authenticate(self.applicant)
 
     def submit(self, **overrides):
         return self.client.post(self.url, {**self.payload, **overrides}, format="json")
 
-    def test_anonymous_applicant_submits_request(self):
+    def test_anonymous_applicant_is_rejected(self):
+        self.authenticate(None)
+
         response = self.submit()
 
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertFalse(CafePartnershipRequest.objects.exists())
+
+    def test_registered_user_submits_request(self):
+        self.assertEqual(self.applicant.role, User.Role.USER)
+
+        response = self.submit()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         partnership_request = CafePartnershipRequest.objects.get()
         self.assertEqual(response.data["request_id"], partnership_request.id)
         self.assertEqual(response.data["status"], "pending")
+        self.assertEqual(partnership_request.applicant, self.applicant)
         self.assertEqual(
             partnership_request.status, CafePartnershipRequest.Status.PENDING
         )
@@ -957,6 +975,12 @@ class PartnershipRequestSubmissionTests(CafeApiTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(CafePartnershipRequest.objects.get().phone, "09121234567")
+
+    def test_phone_different_from_account_still_links_the_applicant(self):
+        response = self.submit(phone="09351234567")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(CafePartnershipRequest.objects.get().applicant, self.applicant)
 
     def test_invalid_phone_is_rejected(self):
         response = self.submit(phone="12345")
@@ -977,6 +1001,80 @@ class PartnershipRequestSubmissionTests(CafeApiTestCase):
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertIn(field, response.data)
         self.assertFalse(CafePartnershipRequest.objects.exists())
+
+    def test_duplicate_pending_request_is_rejected(self):
+        first = self.submit()
+        second = self.submit()
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(CafePartnershipRequest.objects.count(), 1)
+
+    def test_rejected_request_allows_a_new_submission(self):
+        rejected = CafePartnershipRequest.objects.create(
+            cafe_name="کافه قدیمی",
+            manager_full_name="سارا محمدی",
+            phone="09121234567",
+            city="تهران",
+            applicant=self.applicant,
+            status=CafePartnershipRequest.Status.REJECTED,
+            reviewed_by=self.outsider,
+            reviewed_at=timezone.now(),
+        )
+        self.assertTrue(rejected.pk)
+
+        response = self.submit()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(CafePartnershipRequest.objects.count(), 2)
+
+    def test_me_returns_only_the_callers_latest_request(self):
+        other = User.objects.create_user(
+            username="other_applicant",
+            password="Other-pass-2026",
+            phone="09350000000",
+        )
+        CafePartnershipRequest.objects.create(
+            cafe_name="کافه دیگر",
+            manager_full_name="علی رضایی",
+            phone="09350000000",
+            city="اصفهان",
+            applicant=other,
+        )
+        CafePartnershipRequest.objects.create(
+            cafe_name="کافه قبلی",
+            manager_full_name="سارا محمدی",
+            phone="09121234567",
+            city="تهران",
+            applicant=self.applicant,
+            status=CafePartnershipRequest.Status.REJECTED,
+            reviewed_by=self.outsider,
+            reviewed_at=timezone.now() - timedelta(days=1),
+        )
+        latest = self.submit()
+        latest_request = CafePartnershipRequest.objects.get(pk=latest.data["request_id"])
+
+        response = self.client.get(self.me_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data["has_request"])
+        self.assertEqual(response.data["request"]["id"], latest_request.id)
+        self.assertEqual(response.data["request"]["applicant"], "applicant_user")
+        self.assertNotEqual(response.data["request"]["cafe_name"], "کافه دیگر")
+
+    def test_me_without_a_request_returns_null(self):
+        response = self.client.get(self.me_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(response.data["has_request"])
+        self.assertIsNone(response.data["request"])
+
+    def test_me_requires_authentication(self):
+        self.authenticate(None)
+
+        response = self.client.get(self.me_url)
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_listing_requests_is_not_routed(self):
         response = self.client.get(self.url)
@@ -1127,6 +1225,34 @@ class PartnershipRequestAdminTests(CafeApiTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("phone", response.data)
+        self.assert_still_pending()
+
+    def test_approval_uses_the_linked_applicant_even_if_request_phone_differs(self):
+        self.partnership_request.applicant = self.applicant
+        self.partnership_request.phone = "09351234567"
+        self.partnership_request.save(update_fields=["applicant", "phone", "updated_at"])
+        self.authenticate(self.admin_user)
+
+        response = self.approve()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.partnership_request.refresh_from_db()
+        cafe = self.partnership_request.cafe
+        self.assertEqual(cafe.mobile_phone, "09351234567")
+        membership = CafeEmployee.objects.get(cafe=cafe)
+        self.assertEqual(membership.user, self.applicant)
+        self.assertEqual(membership.role, CafeEmployee.Role.MANAGER)
+
+    def test_inactive_applicant_cannot_be_approved(self):
+        self.partnership_request.applicant = self.applicant
+        self.partnership_request.save(update_fields=["applicant", "updated_at"])
+        User.objects.filter(pk=self.applicant.pk).update(is_active=False)
+        self.authenticate(self.admin_user)
+
+        response = self.approve()
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("applicant", response.data)
         self.assert_still_pending()
 
     def test_request_cannot_be_decided_twice(self):

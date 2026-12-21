@@ -79,14 +79,27 @@ class RoasteryShippingMethodAdmin(admin.ModelAdmin):
 class RoasteryPartnershipRequestAdmin(
     PartnershipRequestReviewMixin, admin.ModelAdmin
 ):
-    list_display = ["roastery_name", "manager_full_name", "phone", "city", "status"]
+    list_display = [
+        "roastery_name",
+        "manager_full_name",
+        "phone",
+        "city",
+        "applicant",
+        "status",
+    ]
     list_filter = ["status", "city"]
-    search_fields = ["roastery_name", "manager_full_name", "phone"]
+    search_fields = [
+        "roastery_name",
+        "manager_full_name",
+        "phone",
+        "applicant__username",
+    ]
     readonly_fields = [
         "roastery_name",
         "manager_full_name",
         "phone",
         "city",
+        "applicant",
         "status",
         "roastery",
         "reviewed_by",

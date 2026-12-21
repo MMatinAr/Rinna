@@ -19,7 +19,9 @@ class AdminCafePartnershipRequestViewSet(viewsets.ModelViewSet):
 
     serializer_class = CafePartnershipRequestSerializer
     permission_classes = [permissions.IsAdminUser]
-    queryset = CafePartnershipRequest.objects.select_related("reviewed_by")
+    queryset = CafePartnershipRequest.objects.select_related(
+        "applicant", "reviewed_by"
+    )
 
     def get_queryset(self):
         queryset = super().get_queryset()

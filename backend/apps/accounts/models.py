@@ -1,4 +1,5 @@
 from decimal import Decimal
+from uuid import uuid4
 
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
@@ -9,6 +10,13 @@ from django.db.models.functions import Lower
 
 
 class CustomUser(AbstractUser):
+    class Role(models.TextChoices):
+        USER = "user", "کاربر"
+        ADMIN = "admin", "مدیر سامانه"
+
+    role = models.CharField(
+        max_length=20, choices=Role.choices, default=Role.USER
+    )
     email = models.EmailField(
         "ایمیل",
         max_length=254,
@@ -111,3 +119,44 @@ class Customer(models.Model):
 
     def __str__(self) -> str:
         return f"مشتری {self.user}"
+
+
+class RegistrationChallenge(models.Model):
+    """A pending sign-up awaiting phone verification; no user exists until verified."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "در انتظار تأیید"
+        VERIFIED = "verified", "تأییدشده"
+        CANCELLED = "cancelled", "باطل‌شده"
+
+    challenge_id = models.UUIDField(default=uuid4, unique=True, editable=False)
+    username = models.CharField(max_length=150)
+    email = models.EmailField(max_length=254, blank=True)
+    phone = models.CharField(max_length=32)
+    # The password is stored pre-hashed so the raw value never lives in the DB;
+    # it is copied onto the user only after the phone is verified.
+    password_hash = models.CharField(max_length=128)
+    code_hash = models.CharField(max_length=128)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PENDING
+    )
+    attempts = models.PositiveSmallIntegerField(default=0)
+    expires_at = models.DateTimeField()
+    last_sent_at = models.DateTimeField()
+    verified_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["status", "phone"], name="idx_reg_challenge_phone"
+            ),
+            models.Index(
+                fields=["status", "username"], name="idx_reg_challenge_username"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.username} — {self.get_status_display()}"

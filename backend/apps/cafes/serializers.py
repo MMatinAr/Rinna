@@ -367,8 +367,26 @@ class CafePartnershipRequestCreateSerializer(serializers.ModelSerializer):
     def validate_phone(self, value):
         return normalize_iran_mobile(value)
 
+    def validate(self, attrs):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if (
+            user is not None
+            and user.is_authenticated
+            and CafePartnershipRequest.objects.filter(
+                applicant=user,
+                status=CafePartnershipRequest.Status.PENDING,
+            ).exists()
+        ):
+            raise serializers.ValidationError(
+                "شما یک درخواست همکاری کافه در انتظار بررسی دارید؛ "
+                "تا تعیین وضعیت آن، درخواست جدید ثبت نمی‌شود."
+            )
+        return attrs
+
 
 class CafePartnershipRequestSerializer(serializers.ModelSerializer):
+    applicant = serializers.SerializerMethodField()
     reviewed_by = serializers.SerializerMethodField()
 
     class Meta:
@@ -379,6 +397,7 @@ class CafePartnershipRequestSerializer(serializers.ModelSerializer):
             "manager_full_name",
             "phone",
             "city",
+            "applicant",
             "status",
             "cafe",
             "reviewed_by",
@@ -387,6 +406,9 @@ class CafePartnershipRequestSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = fields
+
+    def get_applicant(self, obj):
+        return obj.applicant.username if obj.applicant else None
 
     def get_reviewed_by(self, obj):
         return obj.reviewed_by.username if obj.reviewed_by else None

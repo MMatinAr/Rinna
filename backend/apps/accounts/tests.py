@@ -1,14 +1,31 @@
+import re
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework.throttling import ScopedRateThrottle
 
+from apps.accounts import services as account_services
+from apps.accounts.models import RegistrationChallenge
+from apps.notifications.models import SmsMessage
+
 User = get_user_model()
+
+
+def sms_code(phone, index=0):
+    messages = list(
+        SmsMessage.objects.filter(
+            phone=phone, purpose=SmsMessage.Purpose.REGISTRATION_OTP
+        ).order_by("id")
+    )
+    match = re.search(r"\b(\d{4})\b", messages[index].body)
+    return match.group(1)
 
 
 class LoginTests(APITestCase):
@@ -326,7 +343,7 @@ class CustomerProfileTests(APITestCase):
 
 
 class RegistrationAndEmailTests(APITestCase):
-    """Public registration fields and email validation rules."""
+    """Phone-verified public registration and email validation rules."""
 
     def setUp(self):
         cache.clear()
@@ -340,52 +357,110 @@ class RegistrationAndEmailTests(APITestCase):
         data.update(overrides)
         return data
 
-    def test_registration_accepts_optional_email_and_normalizes_it(self):
-        response = self.client.post(
-            reverse("auth-register"),
-            self.payload(email="  User@Example.COM "),
+    def register(self, **overrides):
+        return self.client.post(
+            reverse("auth-register"), self.payload(**overrides), format="json"
+        )
+
+    def verify(self, challenge_id, code):
+        return self.client.post(
+            reverse("auth-register-verify"),
+            {"challenge_id": challenge_id, "code": code},
             format="json",
         )
 
+    def register_and_verify(self, **overrides):
+        start = self.register(**overrides)
+        self.assertEqual(start.status_code, status.HTTP_201_CREATED, start.data)
+        code = sms_code(start.data["phone"])
+        verified = self.verify(start.data["challenge_id"], code)
+        self.assertEqual(verified.status_code, status.HTTP_200_OK, verified.data)
+        return verified
+
+    def test_registration_queues_otp_without_creating_user_or_tokens(self):
+        with patch.object(account_services, "_generate_code", return_value="1234"):
+            response = self.register(email="  User@Example.COM ")
+
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertNotIn("access", response.data)
+        self.assertNotIn("refresh", response.data)
+        self.assertEqual(response.data["next_step"], "otp")
+        self.assertEqual(response.data["masked_destination"], "0912***00")
+        for key, value in response.data.items():
+            if key != "challenge_id":
+                self.assertNotIn("1234", str(value))
+        self.assertFalse(User.objects.filter(username="email_user").exists())
+
+        challenge = RegistrationChallenge.objects.get()
+        self.assertEqual(challenge.status, RegistrationChallenge.Status.PENDING)
+        self.assertNotEqual(challenge.code_hash, "1234")
+        self.assertNotIn("Em4il-pass-2026", challenge.password_hash)
+        sms = SmsMessage.objects.get(
+            phone="09121110000", purpose=SmsMessage.Purpose.REGISTRATION_OTP
+        )
+        self.assertEqual(sms.status, SmsMessage.Status.QUEUED)
+        self.assertIn("1234", sms.body)
+        self.assertEqual(sms.metadata["challenge_id"], str(challenge.challenge_id))
+
+    def test_registration_does_not_allow_login_before_verification(self):
+        start = self.register()
+
+        self.assertEqual(start.status_code, status.HTTP_201_CREATED, start.data)
+        login = self.client.post(
+            reverse("auth-login"),
+            {"username": "email_user", "password": "Em4il-pass-2026"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(User.objects.filter(username="email_user").exists())
+
+    def test_registration_accepts_optional_email_and_normalizes_it(self):
+        response = self.register_and_verify(email="  User@Example.COM ")
+
         user = User.objects.get(username="email_user")
         self.assertEqual(user.email, "user@example.com")
+        self.assertEqual(user.role, User.Role.USER)
         self.assertEqual(response.data["user"]["email"], "user@example.com")
-
-    def test_registration_works_without_email_or_password_confirm(self):
-        response = self.client.post(
-            reverse("auth-register"), self.payload(), format="json"
+        self.assertEqual(response.data["user"]["role"], "user")
+        self.assertIn("access", response.data)
+        self.assertIn("refresh", response.data)
+        self.assertEqual(
+            RegistrationChallenge.objects.get().status,
+            RegistrationChallenge.Status.VERIFIED,
         )
 
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+    def test_registered_user_can_login_after_verification(self):
+        self.register_and_verify()
+
+        login = self.client.post(
+            reverse("auth-login"),
+            {"username": "email_user", "password": "Em4il-pass-2026"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, status.HTTP_200_OK)
+        self.assertEqual(login.data["user"]["username"], "email_user")
+
+    def test_registration_works_without_email_or_password_confirm(self):
+        self.register_and_verify()
+
         self.assertEqual(User.objects.get(username="email_user").email, "")
 
     def test_registration_allows_blank_email(self):
-        response = self.client.post(
-            reverse("auth-register"), self.payload(email=""), format="json"
-        )
+        self.register_and_verify(email="")
 
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertEqual(User.objects.get(username="email_user").email, "")
 
     def test_registration_rejects_invalid_email(self):
-        response = self.client.post(
-            reverse("auth-register"),
-            self.payload(email="not-an-email"),
-            format="json",
-        )
+        response = self.register(email="not-an-email")
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("email", response.data)
+        self.assertFalse(RegistrationChallenge.objects.exists())
 
     def test_registration_rejects_a_used_email_case_insensitively(self):
         User.objects.create_user(username="first", email="taken@example.com")
 
-        response = self.client.post(
-            reverse("auth-register"),
-            self.payload(email="TAKEN@example.com"),
-            format="json",
-        )
+        response = self.register(email="TAKEN@example.com")
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("email", response.data)
@@ -393,34 +468,164 @@ class RegistrationAndEmailTests(APITestCase):
     def test_registration_requires_a_valid_mobile_phone(self):
         for phone in ("", "12345"):
             with self.subTest(phone=phone):
-                response = self.client.post(
-                    reverse("auth-register"),
-                    self.payload(phone=phone),
-                    format="json",
-                )
+                response = self.register(phone=phone)
 
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertIn("phone", response.data)
 
     def test_registration_normalizes_mobile_phone(self):
-        response = self.client.post(
-            reverse("auth-register"),
-            self.payload(phone="+98 912 111 0000"),
-            format="json",
-        )
+        response = self.register_and_verify(phone="+98 912 111 0000")
 
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["user"]["phone"], "09121110000")
         self.assertEqual(User.objects.get(username="email_user").phone, "09121110000")
+        self.assertTrue(SmsMessage.objects.filter(phone="09121110000").exists())
 
     def test_registration_rejects_mismatched_password_confirm(self):
-        response = self.client.post(
-            reverse("auth-register"),
-            self.payload(password_confirm="different-pass-2026"),
-            format="json",
-        )
+        response = self.register(password_confirm="different-pass-2026")
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("password_confirm", response.data)
+
+    def test_verification_rejects_wrong_code_and_keeps_challenge_usable(self):
+        start = self.register()
+        code = sms_code(start.data["phone"])
+        wrong = "0000" if code != "0000" else "1111"
+
+        first = self.verify(start.data["challenge_id"], wrong)
+        self.assertEqual(first.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("code", first.data)
+        self.assertFalse(User.objects.filter(username="email_user").exists())
+        challenge = RegistrationChallenge.objects.get()
+        self.assertEqual(challenge.attempts, 1)
+        self.assertEqual(challenge.status, RegistrationChallenge.Status.PENDING)
+
+        second = self.verify(start.data["challenge_id"], code)
+        self.assertEqual(second.status_code, status.HTTP_200_OK, second.data)
+        self.assertTrue(User.objects.filter(username="email_user").exists())
+
+    def test_verification_accepts_persian_digits(self):
+        with patch.object(account_services, "_generate_code", return_value="1234"):
+            start = self.register()
+
+        persian = "".join("۰۱۲۳۴۵۶۷۸۹"[int(digit)] for digit in "1234")
+        response = self.verify(start.data["challenge_id"], persian)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(User.objects.filter(username="email_user").exists())
+
+    def test_verification_rejects_a_malformed_code(self):
+        start = self.register()
+
+        response = self.verify(start.data["challenge_id"], "12")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("code", response.data)
+
+    def test_code_can_only_be_used_once(self):
+        with patch.object(account_services, "_generate_code", return_value="1234"):
+            start = self.register()
+
+        first = self.verify(start.data["challenge_id"], "1234")
+        second = self.verify(start.data["challenge_id"], "1234")
+
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(User.objects.filter(username="email_user").count(), 1)
+
+    def test_verification_rejects_an_expired_code(self):
+        with patch.object(account_services, "_generate_code", return_value="1234"):
+            start = self.register()
+        RegistrationChallenge.objects.filter(
+            challenge_id=start.data["challenge_id"]
+        ).update(expires_at=timezone.now() - timedelta(seconds=1))
+
+        response = self.verify(start.data["challenge_id"], "1234")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("code", response.data)
+        self.assertFalse(User.objects.filter(username="email_user").exists())
+
+    def test_verification_locks_challenge_after_max_attempts(self):
+        with patch.object(account_services, "_generate_code", return_value="1234"):
+            start = self.register()
+
+        for _ in range(account_services.REGISTRATION_OTP_MAX_ATTEMPTS):
+            response = self.verify(start.data["challenge_id"], "9999")
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+        challenge = RegistrationChallenge.objects.get()
+        self.assertEqual(challenge.status, RegistrationChallenge.Status.CANCELLED)
+        self.assertEqual(
+            challenge.attempts, account_services.REGISTRATION_OTP_MAX_ATTEMPTS
+        )
+        late = self.verify(start.data["challenge_id"], "1234")
+        self.assertEqual(late.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(User.objects.filter(username="email_user").exists())
+
+    def test_resend_requires_cooldown_then_replaces_the_code(self):
+        with patch.object(
+            account_services, "_generate_code", side_effect=["1234", "5678"]
+        ):
+            start = self.register()
+            challenge_id = start.data["challenge_id"]
+
+            too_soon = self.client.post(
+                reverse("auth-register-resend"),
+                {"challenge_id": challenge_id},
+                format="json",
+            )
+            self.assertEqual(too_soon.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("detail", too_soon.data)
+
+            RegistrationChallenge.objects.filter(challenge_id=challenge_id).update(
+                last_sent_at=timezone.now() - timedelta(seconds=120)
+            )
+            resent = self.client.post(
+                reverse("auth-register-resend"),
+                {"challenge_id": challenge_id},
+                format="json",
+            )
+            self.assertEqual(resent.status_code, status.HTTP_200_OK, resent.data)
+            self.assertEqual(len(SmsMessage.objects.filter(phone="09121110000")), 2)
+
+            old_code = self.verify(challenge_id, "1234")
+            self.assertEqual(old_code.status_code, status.HTTP_400_BAD_REQUEST)
+            new_code = self.verify(challenge_id, "5678")
+            self.assertEqual(new_code.status_code, status.HTTP_200_OK, new_code.data)
+
+    def test_resend_extends_an_expired_challenge(self):
+        with patch.object(
+            account_services, "_generate_code", side_effect=["1234", "5678"]
+        ):
+            start = self.register()
+            challenge_id = start.data["challenge_id"]
+            RegistrationChallenge.objects.filter(challenge_id=challenge_id).update(
+                expires_at=timezone.now() - timedelta(seconds=1),
+                last_sent_at=timezone.now() - timedelta(seconds=120),
+            )
+
+            resent = self.client.post(
+                reverse("auth-register-resend"),
+                {"challenge_id": challenge_id},
+                format="json",
+            )
+            self.assertEqual(resent.status_code, status.HTTP_200_OK, resent.data)
+            verified = self.verify(challenge_id, "5678")
+            self.assertEqual(verified.status_code, status.HTTP_200_OK, verified.data)
+
+    def test_new_registration_cancels_previous_pending_challenge(self):
+        with patch.object(
+            account_services, "_generate_code", side_effect=["1111", "2222"]
+        ):
+            first = self.register(username="first_user")
+            second = self.register(username="second_user")
+            old = self.verify(first.data["challenge_id"], "1111")
+            new = self.verify(second.data["challenge_id"], "2222")
+
+        self.assertEqual(old.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(new.status_code, status.HTTP_200_OK, new.data)
+        self.assertFalse(User.objects.filter(username="first_user").exists())
+        self.assertTrue(User.objects.filter(username="second_user").exists())
 
     def test_database_rejects_duplicate_email_case_insensitively(self):
         User.objects.create_user(username="one", email="same@example.com")

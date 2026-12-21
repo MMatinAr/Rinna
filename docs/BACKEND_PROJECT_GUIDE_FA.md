@@ -56,6 +56,7 @@
 18. فاز رستری ۲ و توزیع‌کننده (دفتر گردش موجودی و گزارش‌ها، صورت‌حساب/تسویه): مدل `RoasteryInventoryMovement` (مایگریشن `roasteries/0016`) با ثبت خودکار در ساخت/ویرایش واریانت، فروش و برگشت لغو خریدار؛ ساخت/ویرایش بسته اتمیک با قفل ردیف واریانت است و مایگریشن داده‌ای `roasteries/0018_backfill_variant_opening_movements` برای بسته‌های قدیمی دارای موجودی مثبت و بدون حرکت، حرکت `opening` با `created_by=None` می‌سازد (idempotent)؛ اصلاح موجودی فقط مدیر با علت اجباری؛ گزارش‌های فروش/موجودی/بدهکاران رستری و مسیرهای `inventory/` با خروجی CSV/XLSX؛ مدل‌های `DistributorInvoice` و `DistributorPayment` (مایگریشن `commerce/0004`) با صدور تکرارپذیر صورت‌حساب، ثبت پرداخت با سقف مانده و به‌روزرسانی خودکار `payment_status` (با احتساب اعتبار مرجوعی‌های تأییدشده)، فهرست صورت‌حساب/پرداخت‌ها برای شرکت پخش و صورت‌حساب‌های کافه در `procurement/invoices/`، گزارش‌های فروش/موجودی/مانده‌های سررسیدگذشته توزیع‌کننده با خروجی CSV/XLSX؛ اصلاح امضای اکشن‌های `CafeProcurementViewSet` برای پذیرش `cafe_slug` و افزودن ردیف لحظه‌ای گزارش/خروجی.
 19. فاز تکمیلی بخش ۴ یادداشت‌های ERD (مایگریشن‌های `cafes/0028`، `roasteries/0017`، `accounts/0006`): ترتیب نمایش محصولات منو (`CafeProduct.sort_order` با ترتیب `sort_order, id` در فهرست مدیر و منوی عمومی)؛ نگه‌داشتن واحد نمایشی بستهٔ رستری (`display_quantity`/`display_unit`، برچسب `package_size_display()` در سریالایزرها/سبد/سفارش/گزارش انبار)؛ قواعد پرداخت رستری (`PaymentMethod`: `cash-on-delivery`/`online`، `PaymentStatus`: `unpaid`/`paid`/`refunded`، اعتبارسنجی `payment_method` در ثبت سفارش و اکشن مدیر `POST /roastery/orders/<id>/payment/` با نقشهٔ انتقال `unpaid → paid → refunded`، رد پرداخت سفارش لغوشده و no-op بودن تکرار همان وضعیت)؛ روش ارسال `pickup` با هزینهٔ صفر اجباری و بدون نیاز به نشانی در ثبت سفارش؛ تأیید/رد نظرها (`pending/approved/rejected`) و پاسخ رستری (`reply`/`replied_at`) با میانگین فقط از نظرهای `approved`، مسیرهای `/roastery/reviews/...` و اجازهٔ پاسخ فقط برای نظر `approved`؛ پروفایل مشتری (`birth_date`، `latitude`/`longitude` با قیدهای بازه و مسیر `GET/PATCH /customer/profile/` که `GET` ردیف نمی‌سازد و فقط `PATCH`/افزودن به سبد ردیف را می‌سازد)؛ و پاک‌سازی فایل تصاویر قدیمی هنگام جایگزینی/حذف (`apps/upload_cleanup.py` با `transaction.on_commit`، احترام به `update_fields` و حفظ فایل دارای ارجاع دیگر). صفحه‌بندی فهرست سفارش‌های کافه به‌صورت عمدی استاندارد DRF نگه داشته شد.
 20. تغییرات پس از تست: ایمیل اختیاری یکتای کاربران (`accounts/0007`)؛ صندوق خروجی پیامک `SmsMessage` (`notifications/0001`) و دعوت همکاری کارمند کافه با لینک، متن پیامک، اطلاعات دعوت و ثبت‌نام/ورود در `/auth/accept-invite/`؛ افزودن `instagram_url`/`website_url` به رستری و تبدیل `RoasteryProduct.coffee_type` به enum (`roasteries/0019`).
+21. تأیید پیامکی ثبت‌نام و اتصال درخواست همکاری به کاربر (`accounts/0008`، `notifications/0002`، `cafes/0031`، `roasteries/0020`): ثبت‌نام دیگر بلافاصله کاربر و توکن نمی‌سازد؛ با `POST /auth/register/` چالش کوتاه‌مدت (`RegistrationChallenge`؛ کد ۴ رقمی هش‌شده، اعتبار ۵ دقیقه، حداکثر ۵ تلاش، کد یک‌بارمصرف) ساخته و پیامک با `purpose=registration_otp` در صندوق خروجی ثبت می‌شود؛ `POST /auth/register/verify/` کاربر با `role=user` را می‌سازد و توکن می‌دهد و `POST /auth/register/resend/` پس از ۶۰ ثانیه کد تازه می‌فرستد. درخواست همکاری کافه/رستری فقط برای کاربر واردشده پذیرفته می‌شود، `applicant` به کاربر متصل می‌گردد و `GET .../partnership-requests/me/` آخرین درخواست کاربر را برمی‌گرداند؛ تأیید مدیر کاربر متصل را مدیر/مالک می‌کند و فقط برای درخواست‌های قدیمی بدون `applicant` به تطبیق شماره برمی‌گردد.
 
 آمار سلامت (۲۰۲۶-۱۲-۲۱): `manage.py check` بدون خطا، `makemigrations --check --dry-run` بدون تغییر؛ اجرای کامل `manage.py test --noinput` با ۵۵۹ تست سبز در حدود ۸۴۰ ثانیه (بدون هشدار `min_value` در DRF). تست‌ها حتماً با `--noinput` اجرا شوند تا پرسش دیتابیس تست پیش نیاید. مایگریشن‌های موجود در کد: `accounts/0001..0007` (0005 `tokens_revoked_at`؛ 0006 تاریخ تولد و مختصات مشتری؛ 0007 ایمیل اختیاری یکتا و نرمال‌سازی ایمیل‌های قبلی)، `notifications/0001` (صندوق خروجی `SmsMessage`)، `leads` و `marketplace` اولیه، `cafes/0001..0029` (0022 شامل `DigitalMenuPublication` و `active_publication`؛ 0023 مایگریشن داده‌ای backfill منوهای منتشرشده با نسخهٔ اصلی؛ 0024 قیدهای کیفیت ردیف رسید خرید؛ 0025 فیلد `due_date` رسید خرید؛ 0026 مکمل backfill نسخهٔ فعال منو؛ 0027 مدل‌های `RecipeImportJob`/`RecipeImportRow`؛ 0028 `CafeProduct.sort_order`؛ 0029 بازسازی snapshot انتشارهای فعال بک‌فیل‌شده)، `commerce/0001..0004` (0003 مدل‌های مرجوعی توزیع‌کننده؛ 0004 صورت‌حساب و پرداخت توزیع‌کننده)، `roasteries/0001..0019` (0016 دفتر گردش موجودی رستری؛ 0017 واحد نمایشی بسته، پرداخت/pickup سفارش و تأیید/پاسخ نظرها همراه backfill داده‌های قبلی؛ 0018 backfill حرکت `opening` برای بسته‌های قدیمی دارای موجودی؛ 0019 اینستاگرام/وب‌سایت رستری و تبدیل `coffee_type` به enum همراه نگاشت داده‌های قبلی)، `finance/0001..0003` (0003 برای بازگشایی دوره و اتصال سند اصلاحی؛ و `token_blacklist`).
 
@@ -96,7 +97,9 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe manage.py runserver
 | `PARTNERSHIP_REQUESTS_THROTTLE_RATE` | محدودیت درخواست همکاری رستری | `10/hour` |
 | `CAFE_PARTNERSHIP_REQUESTS_THROTTLE_RATE` | محدودیت درخواست همکاری کافه | `10/hour` |
 | `AUTH_LOGIN_THROTTLE_RATE` | محدودیت ورود | `10/min` |
-| `AUTH_REGISTER_THROTTLE_RATE` | محدودیت ثبت‌نام | `5/hour` |
+| `AUTH_REGISTER_THROTTLE_RATE` | محدودیت شروع ثبت‌نام | `5/hour` |
+| `AUTH_REGISTER_VERIFY_THROTTLE_RATE` | محدودیت تأیید کد ثبت‌نام | `10/min` |
+| `AUTH_REGISTER_RESEND_THROTTLE_RATE` | محدودیت ارسال دوبارهٔ کد ثبت‌نام | `5/hour` |
 | `CAFE_QR_THROTTLE_RATE` | محدودیت خواندن مسیرهای مهمان کافه | `200/min` |
 | `CAFE_QR_WRITE_THROTTLE_RATE` | محدودیت نوشتن مسیرهای مهمان کافه | `120/min` |
 | `CAFE_CART_EXPIRY_HOURS` | مهلت عدم فعالیت سبد مهمان به ساعت | `3` |
@@ -131,7 +134,7 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 |---|---|---|
 | `/admin/partnership-requests/...` و `/admin/cafe-partnership-requests/...` | `roasteries.admin_urls`، `cafes.admin_urls` | **قبل از** `admin.site.urls` قرار می‌گیرند؛ وگرنه ادمین جنگو آن‌ها را می‌بلعد |
 | `/admin/` | پنل ادمین جنگو | |
-| `/auth/...` | `accounts.urls` | ثبت‌نام/ورود/توکن/پروفایل و `POST /auth/accept-invite/` (پذیرش دعوت کارمند کافه) |
+| `/auth/...` | `accounts.urls` | ثبت‌نام تأییدپیامکی (`register/`، `register/verify/`، `register/resend/`)/ورود/توکن/پروفایل و `POST /auth/accept-invite/` (پذیرش دعوت کارمند کافه) |
 | `/roastery/...` | `roasteries.urls` | کارتابل رستری |
 | `/cafe/...` | `cafes.urls` + `commerce.cafe_urls` + `finance.urls` | کارتابل کافه، منوی عمومی، تأمین کافه از شرکت‌های پخش و مالی/حسابداری کافه |
 | `/public/...` | `cafes.public_urls` | مسیر عمومی قرارداد منوی دیجیتال: `GET /public/cafes/<slug>/menu/` (بدون ورود) |
@@ -264,8 +267,10 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 ### احراز هویت و کاربران — ریشه `/`
 | متد و مسیر | دسترسی | کار |
 |---|---|---|
-| `POST /auth/` و `POST /auth/register/` | عمومی | ثبت‌نام با `username`، `phone` اجباری (موبایل ایران، نرمال‌شده به `09xxxxxxxxx`)، `password` و `email` اختیاری (نرمال‌شده و یکتا) + خروجی `{access, refresh, user}` (۲۰۱)؛ `password_confirm` اختیاری است |
-| `POST /auth/login/` | عمومی | ورود با نام کاربری **یا** شماره موبایل |
+| `POST /auth/` و `POST /auth/register/` | عمومی + throttle | شروع ثبت‌نام با `username`، `phone` اجباری (موبایل ایران، نرمال‌شده به `09xxxxxxxxx`)، `password` و `email` اختیاری (نرمال‌شده و یکتا)؛ `password_confirm` اختیاری است. کاربر ساخته نمی‌شود و کد ۴ رقمی به صندوق `SmsMessage` (`purpose=registration_otp`) می‌رود؛ خروجی ۲۰۱ `{challenge_id, phone, masked_destination, expires_in, next_step: "otp", detail}` (کد در پاسخ API نیست) |
+| `POST /auth/register/verify/` | عمومی + throttle | تأیید ثبت‌نام با `{challenge_id, code}` (ارقام فارسی هم پذیرفته می‌شود)؛ کد ۵ دقیقه اعتبار، حداکثر ۵ تلاش و یک‌بارمصرف است؛ در صورت موفقیت کاربر با `role="user"` ساخته می‌شود و `{access, refresh, user, detail}` (۲۰۰؛ `user` شامل `role`) برمی‌گردد |
+| `POST /auth/register/resend/` | عمومی + throttle | `{challenge_id}`؛ پس از ۶۰ ثانیه از ارسال قبلی کد تازه با اعتبار و شمارندهٔ تلاش نو صادر و کد قبلی باطل می‌شود؛ خروجی مانند شروع ثبت‌نام |
+| `POST /auth/login/` | عمومی | ورود با نام کاربری **یا** شماره موبایل (فقط پس از تأیید ثبت‌نام) |
 | `GET /auth/accept-invite/<token>/` | عمومی + throttle | جزئیات دعوت کافه (`cafe`, `role`, `role_display`, `phone`, `expires_at`, `mode`: `register`/`login`) برای صفحهٔ ثبت‌نام یا ورود |
 | `POST /auth/accept-invite/` | عمومی + throttle | پذیرش دعوت عضویت کافه با `token`: شمارهٔ جدید `username`، `password` و `email` اختیاری ثبت می‌کند؛ حساب موجود `username` (نام کاربری/موبایل) و `password` فعلی می‌خواهد؛ خروجی `{access, refresh, user, cafe, detail}` |
 | `POST /auth/refresh/` | عمومی | توکن تازه (چرخشی) |
@@ -295,7 +300,8 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 | `POST /roastery/inventory/<id>/adjustments/` | فقط مدیر — اصلاح موجودی بسته با `delta` عدد صحیح غیرصفر و `note` اجباری |
 | `GET /roastery/reports/sales/` | عضو — گزارش فروش بازهٔ شامل `from`/`to` (پیش‌فرض ۳۰ روز) به تفکیک محصول؛ سفارش لغوشده جدا شمرده می‌شود؛ `?export=csv\|xlsx` |
 | `GET /roastery/reports/outstanding/` | عضو — سفارش‌های غیرلغو و غیرپرداخت‌شده به تفکیک خریدار (کافه/مشتری)؛ `?export=csv\|xlsx` |
-| `POST /roastery/partnership-requests/` | عمومی + throttle |
+| `POST /roastery/partnership-requests/` | ورود + throttle — ثبت درخواست همکاری رستری با `roastery_name`، `manager_full_name`، `phone`، `city`؛ `applicant` خودکار به کاربر متصل می‌شود؛ هر کاربر فقط یک درخواست `pending` می‌تواند داشته باشد؛ خروجی ۲۰۱ `{request_id, status, detail}` |
+| `GET /roastery/partnership-requests/me/` | ورود — آخرین درخواست همکاری رستری خود کاربر `{has_request, request}` (یا `request=null`) |
 
 ### بازار رستری — `/market/`
 | متد و مسیر | دسترسی |
@@ -311,17 +317,18 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 ### مدیریت سامانه — `/admin/`
 | متد و مسیر | دسترسی |
 |---|---|
-| `GET /admin/partnership-requests/` و `/<id>/`، `POST /admin/partnership-requests/<id>/approve/` و `reject/` | staff؛ تأیید/رد بدون فیلد ورودی؛ مالک = کاربر ثبت‌نام‌شده با شمارهٔ همان درخواست |
-| `GET /admin/cafe-partnership-requests/` و `/<id>/`، `POST /admin/cafe-partnership-requests/<id>/approve/` و `reject/` | staff؛ تأیید/رد بدون فیلد ورودی؛ مدیر = کاربر ثبت‌نام‌شده با شمارهٔ همان درخواست |
+| `GET /admin/partnership-requests/` و `/<id>/`، `POST /admin/partnership-requests/<id>/approve/` و `reject/` | staff؛ تأیید/رد بدون فیلد ورودی؛ مالک = `applicant` درخواست (برای درخواست‌های قدیمی بدون `applicant`: کاربر ثبت‌نام‌شده با شمارهٔ همان درخواست) |
+| `GET /admin/cafe-partnership-requests/` و `/<id>/`، `POST /admin/cafe-partnership-requests/<id>/approve/` و `reject/` | staff؛ تأیید/رد بدون فیلد ورودی؛ مدیر = `applicant` درخواست (برای درخواست‌های قدیمی بدون `applicant`: کاربر ثبت‌نام‌شده با شمارهٔ همان درخواست) |
 | پنل جنگو برای درخواست‌های همکاری کافه و رستری | اطلاعات فقط‌خواندنی؛ فقط دکمه‌های «قبول درخواست» و «رد درخواست»؛ افزودن و حذف غیرفعال |
 | `/admin/` | پنل جنگو |
 
-مدیر سامانه در پنل جنگو و API فقط می‌تواند درخواست همکاری را قبول یا رد کند و هیچ فیلد ورودی دیگری ندارد؛ در پنل جنگو اطلاعات فقط‌خواندنی است و فقط دو دکمهٔ قبول/رد نمایش داده می‌شود. تأیید درخواست، کافه/رستری و عضویت مدیر را برای کاربر ثبت‌نام‌شده‌ای می‌سازد که شمارهٔ موبایلش با شمارهٔ همان درخواست یکسان است؛ اگر چنین کاربری نباشد خطای `phone` برمی‌گردد.
+مدیر سامانه در پنل جنگو و API فقط می‌تواند درخواست همکاری را قبول یا رد کند و هیچ فیلد ورودی دیگری ندارد؛ در پنل جنگو اطلاعات فقط‌خواندنی است و فقط دو دکمهٔ قبول/رد نمایش داده می‌شود. تأیید درخواست، کافه/رستری و عضویت مدیر را برای `applicant` همان درخواست می‌سازد؛ فقط درخواست‌های قدیمی که `applicant` ندارند با تطبیق شمارهٔ موبایل کاربر پیدا می‌شوند و اگر چنین کاربری نباشد خطای `phone` برمی‌گردد. حساب غیرفعال با خطای `applicant` رد می‌شود.
 
 ### کارتابل کافه — `/cafe/`
 | متد و مسیر | دسترسی |
 |---|---|
-| `POST /cafe/partnership-requests/` | عمومی + throttle |
+| `POST /cafe/partnership-requests/` | ورود + throttle — ثبت درخواست همکاری کافه با `cafe_name`، `manager_full_name`، `phone`، `city`؛ `applicant` خودکار به کاربر متصل می‌شود؛ هر کاربر فقط یک درخواست `pending` می‌تواند داشته باشد؛ خروجی ۲۰۱ `{request_id, status, detail}` |
+| `GET /cafe/partnership-requests/me/` | ورود — آخرین درخواست همکاری کافهٔ خود کاربر `{has_request, request}` (یا `request=null`) |
 | `GET/PATCH /cafe/<slug>/me/` | عضو کافه (نوشتن: مدیر) |
 | CRUD `/cafe/<slug>/employees/` | عضو (نوشتن: مدیر) |
 | `GET /cafe/<slug>/employees/activity/` | فقط مدیر کافه — تاریخچهٔ عملیات کارکنان |
@@ -473,6 +480,7 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 - نقش حسابدار به عضویت کافه اضافه شده و ثبت/ویرایش/ابطال هزینه‌ها، مدیریت تأمین‌کنندگان/رسیدهای خرید/سفارش‌های تأمین/خرید از شرکت‌های پخش و کل حسابداری (دفتر، دوره‌ها، گزارش‌ها، تسویه) را همراه مدیر انجام می‌دهد؛ نام کاربری و نقش‌ها فعلی: مدیر، حسابدار، صندوق‌دار، کارمند. مجوزهای ریزتر و تفکیک کامل Permissionها هنوز پیاده نشده است.
 - «همراه‌غذا اجباری» فعلاً مدل نشده؛ گروه‌های همراه‌غذا با حداقل انتخاب صفر پیاده شده‌اند و فعال‌کردن اجبار فقط با تغییر داده/قاعده در آینده انجام می‌شود. نوع جداگانه برای افزودنی (مصرفی/کالای همراه) هم هنوز اضافه نشده و هر دو افزودنی فعلی‌اند.
 - دعوت کارمند با پیامک در صندوق خروجی `SmsMessage` ثبت می‌شود (سرویس واقعی پیامک هنوز وصل نیست)؛ لینک `{FRONTEND_BASE_URL}/invite/{token}` و توکن در پاسخ API هم می‌آیند، جزئیات با `GET /auth/accept-invite/<token>/` و پذیرش/ثبت‌نام با `POST /auth/accept-invite/` انجام می‌شود؛ تاریخچهٔ عملیات کارکنان ثبت می‌شود.
+- کد تأیید ثبت‌نام هم فعلاً به‌صورت پیامک در صندوق خروجی `SmsMessage` با `purpose=registration_otp` ثبت می‌شود (سرویس واقعی پیامک هنوز وصل نیست)؛ کد خام فقط داخل متن پیامک است و در دیتابیس هش و در پاسخ API هرگز برنمی‌گردد. تأیید با `POST /auth/register/verify/` است و تا آن زمان کاربری ساخته نمی‌شود.
 - دستور پخت، انبار، بهای میانگین موزون، رسید خرید تأمین‌کننده، نسخه‌بندی رسپی، گزارش سود ناخالص، مالیات فروش، سرفصل/دفتر حسابداری دوطرفه و دورهٔ مالی پیاده شده‌اند. اتصال رسید خرید به سفارش‌های تأمین رینا (توزیع‌کننده و رستری)، دریافت جزئی/مغایرت تعداد و کیفیت روی ردیف‌های سفارش و رسید خرید (`received_quantity`، `rejected_quantity`، `discrepancy_note`، `shortfall_quantity`)، مدل‌های `DistributorReturn`/`DistributorReturnItem` با درخواست کافه و بررسی شرکت پخش، و سند حسابداری `purchase_return` پیاده شده‌اند؛ اعتبارسنجی عددی API محصول توزیع‌کننده هم اضافه شد؛ سرفصل‌های غیرسیستمی قابل‌مدیریت، سند اختتامیه خودکار دوره مالی (انتقال به حساب ۳۱۰۰ سود و زیان انباشته) و گزارش سن بدهی تأمین‌کنندگان با سررسید رسید خرید ساخته شده‌اند. فاکتور دستی، تخفیف، ابطال، مرجوعی و `Idempotency-Key` اختیاری پیاده شده‌اند.
 - **نسخه‌بندی منوی دیجیتال پیاده شده است** (مایگریشن `cafes/0022`، مدل `DigitalMenuPublication`): هر انتشار یک نسخهٔ تغییرناپذیر با snapshot کامل می‌سازد؛ مسیرهای عمومی (دو مسیر قدیمی منو/QR و مسیر قراردادی جدید `/public/cafes/<slug>/menu/`) فقط از نسخهٔ فعال سرو می‌کنند و بدون آن ۴۰۴ می‌دهند؛ لغو انتشار فقط `is_published` را برمی‌دارد (تاریخچهٔ نسخه‌ها و شمارش بازدید حفظ می‌شود؛ منو مخفی می‌شود و آمار `is_published=false` و `active_version=null` می‌دهد)؛ تنظیمات زندهٔ کافه (مثل `ordering_enabled`) بدون انتشار جدید اعمال می‌شوند؛ `scan_count` با هر بازدید موفق عمومی افزایش می‌یابد؛ `PATCH settings` با `is_published` برای سازگاری با فرانت قدیمی به انتشار/لغو نسخه‌دار نگاشت می‌شود و ثبت سفارش عمومی هم نسخهٔ فعال می‌خواهد.
 
