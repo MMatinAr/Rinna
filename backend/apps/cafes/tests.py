@@ -4047,8 +4047,14 @@ class ShiftExpenseReportTests(CafeApiTestCase):
         again = self.client.post(self.url("cafe-shift-finalize", pk=shift_id))
         self.assertEqual(again.status_code, status.HTTP_400_BAD_REQUEST)
 
-        # With no open shift, payment is still allowed but stays unlinked.
-        unlinked = self._accept_and_pay(self._order("20000.00"), "card")
+        # With no open shift, manager payment stays unlinked, while cashier is locked out.
+        self.authenticate(self.cashier)
+        no_shift_order = self._order("20000.00")
+        self.assertEqual(
+            self.client.post(self.url("cafe-order-accept", pk=no_shift_order.pk)).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        unlinked = self._accept_and_pay(no_shift_order, "card", payer=self.manager)
         self.assertIsNone(unlinked.shift_id)
 
     def test_payment_without_payment_method_defaults_to_cash_and_validates_method(self):
@@ -4194,18 +4200,55 @@ class ShiftExpenseReportTests(CafeApiTestCase):
             status.HTTP_403_FORBIDDEN,
         )
 
+        # A pending invoice left from the closed shift cannot be settled without
+        # a new open shift, even by the manager.
+        self.authenticate(self.manager)
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-order-payment", pk=guest_order.pk),
+                {"paid": True, "payment_method": "cash"},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
         # Starting a new shift unlocks the panel again.
+        self.authenticate(self.cashier)
         reopened = self.client.post(
             self.url("cafe-shift-list"),
             {"opening_cash": "20000.00", "register_label": "شیفت دوم"},
             format="json",
         )
         self.assertEqual(reopened.status_code, status.HTTP_201_CREATED)
-        self.assertNotEqual(reopened.data["id"], shift_id)
+        new_shift_id = reopened.data["id"]
+        self.assertNotEqual(new_shift_id, shift_id)
         self.assertEqual(
             self.client.get(self.url("cafe-order-list")).status_code,
             status.HTTP_200_OK,
         )
+
+        # The unpaid invoice from the closed shift is settled in the new shift
+        # and belongs to the new shift, while the order stays with its own shift.
+        paid = self.client.post(
+            self.url("cafe-order-payment", pk=guest_order.pk),
+            {"paid": True, "payment_method": "cash"},
+            format="json",
+        )
+        self.assertEqual(paid.status_code, status.HTTP_200_OK)
+        invoice = CafeInvoice.objects.get(order=guest_order)
+        self.assertEqual(invoice.status, CafeInvoice.Status.PAID)
+        self.assertEqual(invoice.shift_id, new_shift_id)
+        guest_order.refresh_from_db()
+        self.assertEqual(guest_order.shift_id, shift_id)
+
+        # An unpaid manual invoice from the closed shift can still be voided.
+        voided = self.client.post(
+            self.url("cafe-invoice-void", pk=manual_invoice.data["id"]),
+            {"reason": "باقی‌مانده شیفت قبل"},
+            format="json",
+        )
+        self.assertEqual(voided.status_code, status.HTTP_200_OK)
+        self.assertEqual(voided.data["status"], CafeInvoice.Status.CANCELLED)
 
     def test_expense_categories_and_void_preserving_original(self):
         self.authenticate(self.accountant)

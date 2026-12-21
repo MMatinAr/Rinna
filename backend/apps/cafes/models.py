@@ -649,6 +649,13 @@ class CafeOrder(models.Model):
         PAID = "paid", "پرداخت‌شده"
 
     cafe = models.ForeignKey(Cafe, on_delete=models.PROTECT, related_name="orders")
+    shift = models.ForeignKey(
+        "CafeShift",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="orders",
+    )
     table = models.ForeignKey(
         CafeTable,
         on_delete=models.PROTECT,

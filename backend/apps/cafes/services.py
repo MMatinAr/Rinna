@@ -2492,12 +2492,24 @@ def set_cafe_order_payment(
         invoice.shift_id,
         open_shift_candidate.pk if open_shift_candidate is not None else None,
     )
+    target_shift = None
+    if open_shift_candidate is not None:
+        locked_target = locked_shifts.get(open_shift_candidate.pk)
+        if locked_target is not None and locked_target.status == CafeShift.Status.OPEN:
+            target_shift = locked_target
     if invoice.shift_id:
         current_shift = locked_shifts.get(invoice.shift_id)
         if current_shift is None or current_shift.status != CafeShift.Status.OPEN:
-            raise ValidationError(
-                "این فاکتور در شیفت بسته‌شده ثبت شده و قابل تغییر نیست."
-            )
+            # Paid invoices in a closed shift are immutable. An unpaid invoice
+            # left over from a closed shift may only be settled in a new open shift.
+            if (
+                not paid
+                or invoice.status == CafeInvoice.Status.PAID
+                or target_shift is None
+            ):
+                raise ValidationError(
+                    "این فاکتور در شیفت بسته‌شده ثبت شده و قابل تغییر نیست."
+                )
     if invoice.refunds.exists():
         raise ValidationError("برای فاکتور دارای مرجوعی، تغییر وضعیت پرداخت مجاز نیست.")
     _ensure_invoice_items_for_order(invoice, order)
@@ -2511,14 +2523,10 @@ def set_cafe_order_payment(
     if paid:
         invoice.paid_at = timezone.now()
         invoice.payment_method = resolved_payment_method
-        invoice.shift = None
-        if open_shift_candidate is not None:
-            target_shift = locked_shifts.get(open_shift_candidate.pk)
-            if target_shift is not None and target_shift.status == CafeShift.Status.OPEN:
-                invoice.shift = target_shift
-                if order.shift_id is None:
-                    order.shift = target_shift
-                    order_update_fields.append("shift")
+        invoice.shift = target_shift
+        if target_shift is not None and order.shift_id is None:
+            order.shift = target_shift
+            order_update_fields.append("shift")
     else:
         invoice.paid_at = None
         invoice.shift = None
@@ -2930,17 +2938,20 @@ def checkout_cafe_invoice(
         invoice.shift_id,
         open_shift_candidate.pk if open_shift_candidate is not None else None,
     )
-    if invoice.shift_id:
-        current_shift = locked_shifts.get(invoice.shift_id)
-        if current_shift is None or current_shift.status != CafeShift.Status.OPEN:
-            raise ValidationError(
-                "این فاکتور در شیفت بسته‌شده ثبت شده و قابل تغییر نیست."
-            )
     open_shift = None
     if open_shift_candidate is not None:
         target_shift = locked_shifts.get(open_shift_candidate.pk)
         if target_shift is not None and target_shift.status == CafeShift.Status.OPEN:
             open_shift = target_shift
+    if invoice.shift_id:
+        current_shift = locked_shifts.get(invoice.shift_id)
+        if current_shift is None or current_shift.status != CafeShift.Status.OPEN:
+            # An unpaid invoice left over from a closed shift can only be settled
+            # in a new open shift, where it belongs to that new shift.
+            if open_shift is None:
+                raise ValidationError(
+                    "این فاکتور در شیفت بسته‌شده ثبت شده و قابل تغییر نیست."
+                )
 
     _recalculate_invoice_totals(invoice)
     if order is None:
@@ -3108,9 +3119,12 @@ def void_cafe_invoice(*, invoice: CafeInvoice, user, reason: str = "") -> CafeIn
     if invoice.shift_id:
         shift = _lock_shifts(invoice.shift_id).get(invoice.shift_id)
         if shift is None or shift.status != CafeShift.Status.OPEN:
-            raise ValidationError(
-                "این فاکتور در شیفت بسته‌شده ثبت شده و قابل ابطال نیست."
-            )
+            # Paid invoices in a closed shift are immutable; an unpaid invoice
+            # never contributed to that shift's totals and may still be voided.
+            if invoice.status == CafeInvoice.Status.PAID:
+                raise ValidationError(
+                    "این فاکتور در شیفت بسته‌شده ثبت شده و قابل ابطال نیست."
+                )
     if invoice.refunds.exists():
         raise ValidationError("فاکتور دارای مرجوعی قابل ابطال نیست.")
 
