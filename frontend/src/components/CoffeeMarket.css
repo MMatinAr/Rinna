@@ -93,6 +93,14 @@
 .cm-payment-note>div span{display:flex;flex-direction:column;gap:5px}
 .cm-payment-note>div b{font-size:12px}
 .cm-payment-note>div small{font-size:10px;line-height:1.9;color:#84766a}
+.cm-pickup-note{display:flex;gap:8px;align-items:flex-start;margin:0 0 16px;padding:11px 13px;background:#eef3e9;color:#5d7350;font-size:11px;line-height:1.9}
+.cm-pickup-note svg{flex-shrink:0;margin-top:3px}
+.cm-payment-note>div.cm-payment-options{flex-direction:column;gap:10px;background:transparent;padding:0;color:inherit}
+.cm-payment-options label{display:flex;gap:11px;align-items:flex-start;background:#f4eee6;padding:14px;cursor:pointer;color:#8f5b3e}
+.cm-payment-options input{margin-top:3px;accent-color:#a85e36}
+.cm-payment-options span{display:flex;flex-direction:column;gap:5px}
+.cm-payment-options b{font-size:12px}
+.cm-payment-options small{font-size:10px;line-height:1.9;color:#84766a}
 .cm-form-error{font-size:11px;color:#a33f32;margin:14px 0 0}
 .cm-checkout-items{margin-top:14px;padding:20px;background:#fffdf9;border:1px solid var(--cm-line)}
 .cm-checkout-items>div,.cm-order-detail>div{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--cm-line);font-size:10px;color:#74665b}

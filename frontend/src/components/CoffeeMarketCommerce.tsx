@@ -210,6 +210,7 @@ export function CoffeeCheckoutPage() {
   const [methodsByRoastery, setMethodsByRoastery] = useState<Record<string, BackendShippingMethod[]>>({});
   const [selectedMethods, setSelectedMethods] = useState<Record<string, number>>({});
   const [methodsLoading, setMethodsLoading] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<"cash-on-delivery" | "online">("cash-on-delivery");
   const [errors, setErrors] = useState<string[]>([]);
   const [submitError, setSubmitError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -240,6 +241,12 @@ export function CoffeeCheckoutPage() {
   }, [session, server.carts]);
 
   const update = (key: keyof CheckoutForm, value: string) => setForm(current => ({ ...current, [key]: value }));
+  const methodFor = (roasteryId: string) =>
+    (methodsByRoastery[roasteryId] || []).find(method => method.id === selectedMethods[roasteryId]);
+  const deliveryRequired = server.carts.some(cart => {
+    const method = methodFor(String(cart.roastery.id));
+    return !method || method.method_type !== "pickup";
+  });
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -251,9 +258,11 @@ export function CoffeeCheckoutPage() {
     const postalDigits = normalizeDigits(form.postalCode).replace(/[\s-]/g, "");
     if (!form.fullName.trim()) missing.push("نام و نام خانوادگی");
     if (!/^09\d{9}$/.test(phoneDigits)) missing.push("شماره موبایل معتبر");
-    if (!form.province.trim()) missing.push("استان");
-    if (!form.city.trim()) missing.push("شهر");
-    if (!form.address.trim()) missing.push("آدرس");
+    if (deliveryRequired) {
+      if (!form.province.trim()) missing.push("استان");
+      if (!form.city.trim()) missing.push("شهر");
+      if (!form.address.trim()) missing.push("آدرس");
+    }
     if (postalDigits && !/^\d{10}$/.test(postalDigits)) missing.push("کد پستی ۱۰ رقمی");
     const withoutMethod = server.carts.filter(cart => !selectedMethods[String(cart.roastery.id)]);
     if (withoutMethod.length) missing.push("روش ارسال برای " + withoutMethod.map(cart => cart.roastery.name).join("، "));
@@ -274,7 +283,8 @@ export function CoffeeCheckoutPage() {
           city: form.city.trim(),
           postal_code: postalDigits,
           delivery_address: form.address.trim(),
-          notes: form.note.trim()
+          notes: form.note.trim(),
+          payment_method: paymentMethod
         }));
       }
       if (!created.length) { setSubmitError("سبد خریدی برای ثبت سفارش پیدا نشد."); return; }
@@ -301,12 +311,13 @@ export function CoffeeCheckoutPage() {
       <form className="cm-checkout-form" onSubmit={submit} noValidate>
         <section>
           <h2>اطلاعات خریدار و تحویل</h2>
+          {!deliveryRequired && <p className="cm-pickup-note"><CheckCircle2 size={17} /> روش تحویل حضوری انتخاب شده؛ وارد کردن نشانی لازم نیست و سفارش در محل رُستری تحویل داده می‌شود.</p>}
           <div className="cm-checkout-fields">
             <label>نام و نام خانوادگی *<input value={form.fullName} onChange={e => update("fullName", e.target.value)} autoComplete="name" placeholder="نام تحویل‌گیرنده" /></label>
             <label>شماره موبایل *<input inputMode="tel" value={form.phone} onChange={e => update("phone", e.target.value)} autoComplete="tel" placeholder="09xxxxxxxxx" /></label>
-            <label>استان *<input value={form.province} onChange={e => update("province", e.target.value)} autoComplete="address-level1" placeholder="استان محل تحویل" /></label>
-            <label>شهر *<input value={form.city} onChange={e => update("city", e.target.value)} autoComplete="address-level2" placeholder="شهر محل تحویل" /></label>
-            <label className="cm-field-wide">آدرس کامل *<textarea rows={3} value={form.address} onChange={e => update("address", e.target.value)} autoComplete="street-address" placeholder="خیابان، کوچه، پلاک، واحد" /></label>
+            <label>استان {deliveryRequired ? "*" : "(اختیاری)"}<input value={form.province} onChange={e => update("province", e.target.value)} autoComplete="address-level1" placeholder="استان محل تحویل" /></label>
+            <label>شهر {deliveryRequired ? "*" : "(اختیاری)"}<input value={form.city} onChange={e => update("city", e.target.value)} autoComplete="address-level2" placeholder="شهر محل تحویل" /></label>
+            <label className="cm-field-wide">آدرس کامل {deliveryRequired ? "*" : "(اختیاری)"}<textarea rows={3} value={form.address} onChange={e => update("address", e.target.value)} autoComplete="street-address" placeholder="خیابان، کوچه، پلاک، واحد" /></label>
             <label>کد پستی<input inputMode="numeric" value={form.postalCode} onChange={e => update("postalCode", e.target.value)} autoComplete="postal-code" placeholder="کد پستی ۱۰ رقمی" /></label>
             <label className="cm-field-wide">توضیحات سفارش (اختیاری)<textarea rows={2} value={form.note} onChange={e => update("note", e.target.value)} placeholder="توضیحات تکمیلی برای تحویل" /></label>
           </div>
@@ -324,13 +335,25 @@ export function CoffeeCheckoutPage() {
               {methods.length
                 ? methods.map(method => <label key={method.id} className="cm-shipping-option">
                   <input type="radio" name={"shipping-" + cart.id} checked={selectedMethods[roasteryId] === method.id} onChange={() => setSelectedMethods(current => ({ ...current, [roasteryId]: method.id }))} />
-                  <span>{method.name} — {money(Number(method.shipping_cost))}{method.estimated_delivery ? " · " + method.estimated_delivery : ""}</span>
+                  <span>{method.name}{method.method_type === "pickup" ? " (تحویل حضوری)" : ""} — {method.method_type === "pickup" ? "بدون هزینه" : money(Number(method.shipping_cost))}{method.estimated_delivery ? " · " + method.estimated_delivery : ""}</span>
                 </label>)
                 : !methodsLoading && <p className="cm-form-error">برای این رُستری هنوز روش ارسال فعالی ثبت نشده؛ برای ادامه، اقلام این رُستری را از سبد حذف کن.</p>}
             </div>;
           })}
         </section>
-        <section className="cm-payment-note"><h2>روش پرداخت</h2><div><CheckCircle2 size={19} /><span><b>پرداخت پس از تأیید سفارش</b><small>درگاه پرداخت آنلاین هنوز فعال نیست؛ سفارش در سرور RINNA ثبت می‌شود و پرداخت با رُستری پیگیری خواهد شد.</small></span></div></section>
+        <section className="cm-payment-note">
+          <h2>روش پرداخت</h2>
+          <div className="cm-payment-options">
+            <label>
+              <input type="radio" name="payment-method" checked={paymentMethod === "cash-on-delivery"} onChange={() => setPaymentMethod("cash-on-delivery")} />
+              <span><b>پرداخت در محل</b><small>مبلغ سفارش هنگام تحویل یا مراجعه حضوری به رُستری پرداخت می‌شود.</small></span>
+            </label>
+            <label>
+              <input type="radio" name="payment-method" checked={paymentMethod === "online"} onChange={() => setPaymentMethod("online")} />
+              <span><b>پرداخت آنلاین</b><small>روش پرداخت آنلاین روی سفارش ثبت می‌شود؛ درگاه بانکی هنوز متصل نیست و هماهنگی پرداخت با رُستری انجام می‌شود.</small></span>
+            </label>
+          </div>
+        </section>
         <button className="cm-primary cm-place-order" type="submit" disabled={busy || methodsLoading}>{busy ? "در حال ثبت سفارش…" : "ثبت سفارش"} <ArrowLeft size={16} /></button>
       </form>
       <div>
@@ -343,6 +366,12 @@ export function CoffeeCheckoutPage() {
 
 function statusLabel(status: CoffeeOrder["status"]) {
   return ({ registered: "ثبت‌شده · در انتظار بررسی", processing: "در حال آماده‌سازی", shipped: "ارسال‌شده", delivered: "تحویل‌شده", cancelled: "لغوشده" })[status] || status;
+}
+function paymentStatusLabel(status?: string) {
+  return ({ unpaid: "پرداخت‌نشده", paid: "پرداخت‌شده", refunded: "بازپرداخت‌شده" } as Record<string, string>)[status || ""] || status || "";
+}
+function paymentMethodLabel(method?: string) {
+  return method === "online" ? "پرداخت آنلاین" : "پرداخت در محل";
 }
 
 export function CoffeeOrderPage({ id }: { id: string }) {
@@ -402,18 +431,26 @@ export function CoffeeOrderPage({ id }: { id: string }) {
       <span className="cm-kicker">ORDER REGISTERED</span>
       <h1>سفارشت ثبت شد.</h1>
       <p>{order.server
-        ? (order.accountRole === "cafe-owner" ? "سفارش در سفارش‌های تأمین کافه ثبت شد و وضعیت آن از همین صفحه پیگیری می‌شود." : "سفارش در سرور RINNA ثبت شد و وضعیت آن از همین صفحه پیگیری می‌شود. پرداخت آنلاین هنوز فعال نیست.")
+        ? (order.accountRole === "cafe-owner"
+          ? "سفارش در سفارش‌های تأمین کافه ثبت شد و وضعیت آن از همین صفحه پیگیری می‌شود."
+          : order.paymentMethod === "online"
+            ? "سفارش در سرور RINNA ثبت شد. روش پرداخت آنلاین ثبت شده ولی درگاه بانکی هنوز متصل نیست؛ هماهنگی پرداخت با رُستری انجام می‌شود."
+            : "سفارش در سرور RINNA ثبت شد و وضعیت آن از همین صفحه پیگیری می‌شود. مبلغ سفارش هنگام تحویل پرداخت می‌شود.")
         : "این سفارش در مرورگر ذخیره شده است و در سرور ثبت نشده؛ برای ثبت واقعی، سبد خرید را دوباره از حساب کاربری ثبت کن."}</p>
       <div className="cm-order-number">شماره سفارش <b>{order.orderNumber || order.id}</b></div>
       <div className="cm-order-status"><span>وضعیت فعلی</span><b>{statusLabel(order.status)}</b></div>
+      {order.server && order.paymentStatus && <div className="cm-order-status"><span>وضعیت پرداخت</span><b>{paymentStatusLabel(order.paymentStatus)}</b></div>}
+      {order.paymentMethod && <div className="cm-order-status"><span>روش پرداخت</span><b>{paymentMethodLabel(order.paymentMethod)}</b></div>}
       <div className="cm-order-detail">
         <h2>جزئیات سفارش</h2>
         {order.items.map(item => <div key={item.productId}><span>{item.name} · {item.weightLabel} × {item.quantity.toLocaleString("fa-IR")}</span><b>{money(item.price * item.quantity)}</b></div>)}
         <div><span>جمع کالاها</span><b>{money(order.subtotal)}</b></div>
-        {order.shipping > 0 && <div><span>هزینه ارسال{order.shippingMethodName ? " (" + order.shippingMethodName + ")" : ""}</span><b>{money(order.shipping)}</b></div>}
+        {(order.shipping > 0 || order.shippingMethodType === "pickup") && <div><span>{order.shippingMethodType === "pickup" ? "تحویل حضوری" : "هزینه ارسال"}{order.shippingMethodName ? " (" + order.shippingMethodName + ")" : ""}</span><b>{order.shipping > 0 ? money(order.shipping) : "رایگان"}</b></div>}
         <div><span>جمع سفارش</span><b>{money(order.total)}</b></div>
         <p>تحویل‌گیرنده: {order.customer.fullName} · {order.customer.phone}</p>
-        <p>نشانی: {[order.province, order.customer.city, order.customer.address].filter(Boolean).join("، ")}{order.customer.postalCode ? " · کد پستی " + order.customer.postalCode : ""}</p>
+        {order.shippingMethodType === "pickup"
+          ? <p>تحویل حضوری{order.shippingMethodName ? " · " + order.shippingMethodName : ""}{[order.province, order.customer.city].filter(Boolean).length ? " · " + [order.province, order.customer.city].filter(Boolean).join("، ") : ""}</p>
+          : <p>نشانی: {[order.province, order.customer.city, order.customer.address].filter(Boolean).join("، ")}{order.customer.postalCode ? " · کد پستی " + order.customer.postalCode : ""}</p>}
         {order.customer.note && <p>توضیحات: {order.customer.note}</p>}
       </div>
       {error && <p className="cm-form-error">{error}</p>}
@@ -460,7 +497,7 @@ export function CoffeeOrdersPage() {
       : orders.length
         ? <div className="cm-orders-list">{orders.map(order => <a href={"/coffeeMarket/orders/" + order.id} key={order.id}>
           <div><b>{order.orderNumber || order.id}</b><small>{new Date(order.createdAt).toLocaleDateString("fa-IR")}</small></div>
-          <span>{order.items.reduce((sum, item) => sum + item.quantity, 0).toLocaleString("fa-IR")} عدد · {money(order.total)}</span>
+          <span>{order.items.reduce((sum, item) => sum + item.quantity, 0).toLocaleString("fa-IR")} عدد · {money(order.total)}{order.server && order.paymentStatus ? " · " + paymentStatusLabel(order.paymentStatus) : ""}</span>
           <strong>{statusLabel(order.status)}</strong>
           <ArrowLeft size={17} />
         </a>)}</div>

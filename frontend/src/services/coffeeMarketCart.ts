@@ -23,6 +23,8 @@ export type CoffeeOrder = {
   customer: { fullName: string; phone: string; email: string; city: string; address: string; postalCode: string; note: string };
   province?: string;
   shippingMethodName?: string;
+  shippingMethodType?: string;
+  paymentStatus?: "unpaid" | "paid" | "refunded" | string;
   server?: boolean;
   items: CoffeeCartItem[];
   subtotal: number;

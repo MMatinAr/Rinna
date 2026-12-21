@@ -98,6 +98,7 @@ export type BackendOrderPayload = {
   postal_code: string;
   delivery_address: string;
   notes: string;
+  payment_method?: "cash-on-delivery" | "online";
 };
 
 export async function fetchCart(scope: CoffeeOrderScope): Promise<BackendCart[]> {
@@ -195,6 +196,9 @@ export function mapBackendOrder(order: BackendOrder): CoffeeOrder {
     },
     province: order.province,
     shippingMethodName: order.shipping_method_name,
+    shippingMethodType: order.shipping_method_type,
+    paymentStatus: order.payment_status,
+    paymentMethod: order.payment_method === "online" ? "online" : "cash-on-delivery",
     items: order.items.map(item => ({
       productId: `v-${item.roastery_product_variant}`,
       slug: "",
