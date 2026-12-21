@@ -230,11 +230,13 @@ export type BackendMenuSnapshot = { items: CafeMenuItem[]; addons: CafeAddon[] }
 
 /** Reads the cafe's real menu (products, linked add-ons and recipes) so POS and menu screens use server ids. */
 export async function fetchBackendMenu(slug: string): Promise<BackendMenuSnapshot> {
-  const [products, addonRows, ingredientRows] = await Promise.all([
+  const [allProducts, addonRows, ingredientRows] = await Promise.all([
     cafeApiGetAll<BackendProductRow>(cafePath(slug, "/menu/products/")),
     cafeApiGetAll<BackendAddonRow>(cafePath(slug, "/menu/addons/")),
     fetchCafeIngredients(slug)
   ]);
+  // Archived products stay on the server for old invoices but are removed from the menu workspace.
+  const products = allProducts.filter(row => row.status !== "archived");
   const ingredientById = new Map(ingredientRows.map(row => [row.id, row]));
   const [productRecipes, addonRecipes] = await Promise.all([
     Promise.all(products.map(row => fetchProductRecipe(slug, row.id).catch(() => [] as BackendRecipeRow[]))),
@@ -268,6 +270,33 @@ export async function fetchBackendMenu(slug: string): Promise<BackendMenuSnapsho
   });
   return { items, addons };
 }
+
+// ---- Menu categories and direct menu writes ----
+
+export type BackendCategoryRow = { id: number; name: string; sort_order?: number; is_active?: boolean };
+
+export const fetchCafeCategories = (slug: string) =>
+  cafeApiGetAll<BackendCategoryRow>(cafePath(slug, "/menu/categories/"));
+
+export const createCafeCategory = (slug: string, name: string, sortOrder = 0) =>
+  cafeApiMutation<BackendCategoryRow>(cafePath(slug, "/menu/categories/"), "POST", { name, sort_order: sortOrder }, "ساخت دسته‌بندی در سرور ناموفق بود.");
+
+export const updateCafeProductStatus = (slug: string, productId: number, status: "published" | "draft" | "unavailable") =>
+  cafeApiMutation<unknown>(cafePath(slug, `/menu/products/${productId}/`), "PATCH", { status }, "تغییر وضعیت محصول در سرور ناموفق بود.");
+
+export const archiveCafeProduct = (slug: string, productId: number) =>
+  cafeApiMutation<void>(cafePath(slug, `/menu/products/${productId}/`), "DELETE", undefined, "حذف محصول از سرور ناموفق بود.");
+
+export const bulkUpdateCafeProducts = (slug: string, payload: {
+  product_ids: number[]; status?: "published" | "draft" | "unavailable"; category?: number | null;
+  price_change_type?: "percent" | "amount"; price_change_value?: number;
+}) => cafeApiMutation<{ updated_count: number }>(cafePath(slug, "/menu/products/bulk/"), "POST", payload, "عملیات گروهی روی محصولات ناموفق بود.");
+
+export const updateCafeAddonStatus = (slug: string, addonId: number, status: "active" | "inactive") =>
+  cafeApiMutation<unknown>(cafePath(slug, `/menu/addons/${addonId}/`), "PATCH", { status }, "تغییر وضعیت افزودنی در سرور ناموفق بود.");
+
+export const archiveCafeAddon = (slug: string, addonId: number) =>
+  cafeApiMutation<void>(cafePath(slug, `/menu/addons/${addonId}/`), "DELETE", undefined, "حذف افزودنی از سرور ناموفق بود.");
 
 // ---- Tables ----
 
