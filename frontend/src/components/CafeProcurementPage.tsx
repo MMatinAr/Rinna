@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownUp, CheckCircle2, CircleAlert, Clock3, Package, Plus, Search, ShoppingCart, Truck, X } from "lucide-react";
-import { cafeApiFetch } from "../services/cafeApiClient";
+import { ArrowDownUp, CheckCircle2, CircleAlert, Clock3, Package, Plus, RotateCcw, Search, ShoppingCart, Truck, X } from "lucide-react";
+import { cafeApiFetch, readApiError } from "../services/cafeApiClient";
+import { confirmAction } from "../utils/alerts";
 import "./CafeProcurementPage.css";
 
 type CatalogRow = {
@@ -8,15 +9,32 @@ type CatalogRow = {
   name:string; category:string; unit:string; package_label:string; sku:string;
   price:string|number; available_quantity:string|number; minimum_order_quantity:string|number; city:string;
 };
+type OrderItemRow = {
+  id:number; product_name:string; package_label?:string; sku?:string; quantity:string|number;
+  unit_price:string|number; line_total:string|number; received_quantity?:string|number|null; rejected_quantity?:string|number;
+};
 type OrderRow = {
-  id:number; order_number:string; distributor_name:string; status:string;
+  id:number; order_number:string; distributor_name:string; status:string; payment_status?:string;
   subtotal:string|number; shipping_fee:string|number; total:string|number;
-  created_at:string; purchase_receipt?:number|null; received_at?:string|null; requested_delivery_date?:string|null; items:Array<{product_name:string;quantity:string|number;unit_price:string|number;line_total:string|number}>;
+  created_at:string; purchase_receipt?:number|null; received_at?:string|null; requested_delivery_date?:string|null; items:OrderItemRow[];
+};
+type InvoiceRow = {
+  id:number; invoice_number:string; order:number; order_number:string; payment_status:string;
+  total:string|number; return_credit:string|number; net_total:string|number; paid_amount:string|number; balance:string|number;
+};
+type ReturnRow = {
+  id:number; order:number; order_number:string; status:string; reason:string;
+  requested_by_name?:string|null; requested_at:string; reviewed_by_name?:string|null; reviewed_at?:string|null; review_note?:string;
+  items:Array<{id:number; order_item:number; product_name:string; package_label?:string; quantity:string|number; unit_price:string|number; line_total:string|number}>;
 };
 type CartLine = { product:CatalogRow; quantity:number };
 
 const money=(value:number)=>new Intl.NumberFormat("fa-IR").format(Math.round(value))+" تومان";
+const fa=(value:number)=>new Intl.NumberFormat("fa-IR",{maximumFractionDigits:3}).format(value);
+const toEnglishDigits=(value:string)=>value.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
 const statusLabels:Record<string,string>={pending:"در انتظار تأیید",accepted:"تأییدشده",processing:"در حال آماده‌سازی",shipped:"ارسال‌شده",delivered:"تحویل‌شده",cancelled:"لغوشده"};
+const paymentStatusLabels:Record<string,string>={unpaid:"پرداخت‌نشده",partial:"پرداخت ناقص",paid:"پرداخت‌شده"};
+const returnStatusLabels:Record<string,string>={pending:"در انتظار بررسی",approved:"تأییدشده",rejected:"ردشده"};
 
 export default function CafeProcurementPage({cafeSlug,onToast}:{cafeSlug:string;onToast:(message:string)=>void}) {
   const [catalog,setCatalog]=useState<CatalogRow[]>([]);
@@ -31,8 +49,18 @@ export default function CafeProcurementPage({cafeSlug,onToast}:{cafeSlug:string;
   const [address,setAddress]=useState("");
   const [notes,setNotes]=useState("");
   const [showCart,setShowCart]=useState(false);
+  const [invoices,setInvoices]=useState<InvoiceRow[]>([]);
+  const [cancelBusy,setCancelBusy]=useState<number|null>(null);
+  const [returnOrder,setReturnOrder]=useState<OrderRow|null>(null);
+  const [returnQuantities,setReturnQuantities]=useState<Record<number,string>>({});
+  const [returnReason,setReturnReason]=useState("");
+  const [returnList,setReturnList]=useState<ReturnRow[]>([]);
+  const [returnListLoading,setReturnListLoading]=useState(false);
+  const [returnBusy,setReturnBusy]=useState(false);
+  const [returnError,setReturnError]=useState("");
 
-  const endpoint=`/cafe/${encodeURIComponent(cafeSlug)}/procurement`;
+  const cafeBase=`/cafe/${encodeURIComponent(cafeSlug)}`;
+  const endpoint=cafeBase+"/procurement";
   const loadCatalog=async(signal?:AbortSignal)=>{
     setLoading(true);setError("");
     try{
@@ -45,16 +73,22 @@ export default function CafeProcurementPage({cafeSlug,onToast}:{cafeSlug:string;
   const loadOrders=async()=>{
     setOrdersLoading(true);
     try{
-      const response=await cafeApiFetch(endpoint+"/orders/");
-      if(!response.ok)throw new Error("دریافت سفارش‌های خرید ناموفق بود.");
-      const data=await response.json();setOrders(Array.isArray(data)?data:[]);
-    }catch{setOrders([]);}
+      const [ordersResponse,invoicesResponse]=await Promise.all([
+        cafeApiFetch(endpoint+"/orders/"),
+        cafeApiFetch(endpoint+"/invoices/").catch(()=>null),
+      ]);
+      if(!ordersResponse.ok)throw new Error("دریافت سفارش‌های خرید ناموفق بود.");
+      const data=await ordersResponse.json();setOrders(Array.isArray(data)?data:[]);
+      if(invoicesResponse&&invoicesResponse.ok){const invoiceData=await invoicesResponse.json();setInvoices(Array.isArray(invoiceData)?invoiceData:[]);}
+      else setInvoices([]);
+    }catch{setOrders([]);setInvoices([]);}
     finally{setOrdersLoading(false);}
   };
   useEffect(()=>{const controller=new AbortController();const timer=window.setTimeout(()=>void loadCatalog(controller.signal),180);return()=>{window.clearTimeout(timer);controller.abort();};},[cafeSlug,query]);
   useEffect(()=>{void loadOrders();},[cafeSlug]);
 
   const distributors=useMemo(()=>Array.from(new Map(catalog.map(row=>[row.distributor_id,{id:row.distributor_id,name:row.distributor_name,city:row.city}])).values()),[catalog]);
+  const invoiceByOrder=useMemo(()=>new Map(invoices.map(row=>[row.order,row])),[invoices]);
   const filtered=catalog.filter(row=>supplier==="all"||String(row.distributor_id)===supplier);
   const cartDistributor=cart[0]?.product.distributor_id;
   const subtotal=cart.reduce((sum,line)=>sum+Number(line.product.price)*line.quantity,0);
@@ -68,6 +102,56 @@ export default function CafeProcurementPage({cafeSlug,onToast}:{cafeSlug:string;
     const row=cart.find(line=>line.product.id===id);if(!row)return;
     const min=Number(row.product.minimum_order_quantity)||1;
     setCart(current=>current.map(line=>line.product.id===id?{...line,quantity:Math.max(min,Math.min(Number(row.product.available_quantity)||0,value||min))}:line));
+  };
+  const receivedQuantity=(item:OrderItemRow)=>item.received_quantity!==null&&item.received_quantity!==undefined?Number(item.received_quantity):Number(item.quantity);
+  const requestedQuantity=(itemId:number)=>returnList.filter(row=>row.status==="pending"||row.status==="approved").flatMap(row=>row.items).filter(row=>row.order_item===itemId).reduce((sum,row)=>sum+Number(row.quantity),0);
+  const returnableQuantity=(item:OrderItemRow)=>Math.max(receivedQuantity(item)-requestedQuantity(item.id),0);
+  const loadReturnList=async(orderId:number)=>{
+    setReturnListLoading(true);
+    try{
+      const response=await cafeApiFetch(cafeBase+`/supply-orders/distributor-${orderId}/returns/`);
+      if(!response.ok)throw new Error(await readApiError(response,"دریافت درخواست‌های مرجوعی ناموفق بود."));
+      const data=await response.json();setReturnList(Array.isArray(data)?data:[]);
+    }catch(e){setReturnError(e instanceof Error?e.message:"دریافت درخواست‌های مرجوعی ناموفق بود.");setReturnList([]);}
+    finally{setReturnListLoading(false);}
+  };
+  const openReturn=async(order:OrderRow)=>{
+    setReturnOrder(order);setReturnReason("");setReturnError("");setReturnList([]);
+    const initial:Record<number,string>={};for(const item of order.items)initial[item.id]="";
+    setReturnQuantities(initial);
+    await loadReturnList(order.id);
+  };
+  const submitReturn=async()=>{
+    if(!returnOrder||returnBusy||returnListLoading)return;
+    const lines=returnOrder.items.map(item=>({item,qty:Number(toEnglishDigits(returnQuantities[item.id]||"").replace(/[^0-9.]/g,""))})).filter(line=>Number.isFinite(line.qty)&&line.qty>0);
+    if(!lines.length){setReturnError("مقدار مرجوعی حداقل یک کالا را وارد کن.");return;}
+    for(const line of lines){
+      const max=returnableQuantity(line.item);
+      if(line.qty>max){setReturnError(`مقدار مرجوعی «${line.item.product_name}» از مقدار قابل مرجوع (${fa(max)}) بیشتر است.`);return;}
+    }
+    setReturnBusy(true);setReturnError("");
+    try{
+      const response=await cafeApiFetch(cafeBase+`/supply-orders/distributor-${returnOrder.id}/returns/`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({items:lines.map(line=>({order_item_id:line.item.id,quantity:line.qty})),reason:returnReason.trim()})});
+      if(!response.ok)throw new Error(await readApiError(response,"ثبت درخواست مرجوعی ناموفق بود."));
+      onToast("درخواست مرجوعی ثبت شد و پس از بررسی شرکت پخش اعمال می‌شود.");
+      const initial:Record<number,string>={};for(const item of returnOrder.items)initial[item.id]="";
+      setReturnQuantities(initial);setReturnReason("");
+      await loadReturnList(returnOrder.id);
+    }catch(e){setReturnError(e instanceof Error?e.message:"ثبت درخواست مرجوعی ناموفق بود.");}
+    finally{setReturnBusy(false);}
+  };
+  const cancelOrder=async(order:OrderRow)=>{
+    if(cancelBusy!==null)return;
+    const confirmed=await confirmAction({title:"لغو سفارش خرید؟",text:`سفارش ${order.order_number} لغو می‌شود و رزرو کالاها آزاد خواهد شد.`,confirmText:"بله، لغو سفارش",danger:true});
+    if(!confirmed)return;
+    setCancelBusy(order.id);
+    try{
+      const response=await cafeApiFetch(endpoint+`/orders/${order.id}/cancel/`,{method:"POST"});
+      if(!response.ok)throw new Error(await readApiError(response,"لغو سفارش ناموفق بود."));
+      onToast("سفارش خرید لغو شد.");
+      await loadOrders();
+    }catch(e){onToast(e instanceof Error?e.message:"لغو سفارش ناموفق بود.");}
+    finally{setCancelBusy(null);}
   };
   const receiveOrder=async(order:OrderRow)=>{
     try{
@@ -112,11 +196,27 @@ export default function CafeProcurementPage({cafeSlug,onToast}:{cafeSlug:string;
       </article>)}</section>}
     <section className="cp-orders">
       <div className="cp-section-head"><div><span className="cp-eyebrow">PURCHASE HISTORY</span><h2>سفارش‌های خرید من</h2></div><button onClick={()=>void loadOrders()}><ArrowDownUp size={16}/>به‌روزرسانی</button></div>
-      {ordersLoading?<p className="cp-muted">در حال دریافت سفارش‌ها…</p>:orders.length===0?<p className="cp-muted">هنوز سفارش خریدی ثبت نکرده‌ای.</p>:<div className="cp-order-list">{orders.map(order=><article className="cp-order" key={order.id}>
-        <div className="cp-order-main"><b>{order.order_number}</b><span>{order.distributor_name}</span><small>{new Date(order.created_at).toLocaleDateString("fa-IR")}</small></div>
-        <div className="cp-order-items">{order.items.map((item,i)=><span key={i}>{item.product_name} × {Number(item.quantity).toLocaleString("fa-IR")}</span>)}</div>
-        <div className="cp-order-total"><b>{money(Number(order.total))}</b><span className={"cp-status "+order.status}>{statusLabels[order.status]||order.status}</span>{order.status==="delivered"&&!order.purchase_receipt&&<button className="cp-receive" onClick={()=>void receiveOrder(order)}>تأیید دریافت و ورود به انبار</button>}{order.purchase_receipt&&<small className="cp-received">رسید انبار #{order.purchase_receipt}</small>}</div>
-      </article>)}</div>}
+      {ordersLoading?<p className="cp-muted">در حال دریافت سفارش‌ها…</p>:orders.length===0?<p className="cp-muted">هنوز سفارش خریدی ثبت نکرده‌ای.</p>:<div className="cp-order-list">{orders.map(order=>{
+        const invoice=invoiceByOrder.get(order.id);
+        const paymentStatus=invoice?.payment_status||order.payment_status;
+        const canCancel=["pending","accepted","processing"].includes(order.status);
+        const canReturn=order.status==="delivered"&&(!!order.purchase_receipt||!!order.received_at);
+        return <article className="cp-order" key={order.id}>
+          <div className="cp-order-main"><b>{order.order_number}</b><span>{order.distributor_name}</span><small>{new Date(order.created_at).toLocaleDateString("fa-IR")}</small></div>
+          <div className="cp-order-items">{order.items.map((item,i)=><span key={item.id||i}>{item.product_name} × {Number(item.quantity).toLocaleString("fa-IR")}</span>)}</div>
+          <div className="cp-order-total">
+            <b>{money(Number(order.total))}</b>
+            <div className="cp-order-badges"><span className={"cp-status "+order.status}>{statusLabels[order.status]||order.status}</span>{paymentStatus&&<span className={"cp-pay "+paymentStatus}>{paymentStatusLabels[paymentStatus]||paymentStatus}</span>}</div>
+            {invoice?<small className="cp-invoice">فاکتور {invoice.invoice_number} · مانده {money(Number(invoice.balance))}</small>:<small className="cp-invoice muted">صورت‌حساب صادر نشده</small>}
+            {order.status==="delivered"&&!order.purchase_receipt&&<button className="cp-receive" onClick={()=>void receiveOrder(order)}>تأیید دریافت و ورود به انبار</button>}
+            {order.purchase_receipt&&<small className="cp-received">رسید انبار #{order.purchase_receipt}</small>}
+            {(canReturn||canCancel)&&<div className="cp-order-actions">
+              {canReturn&&<button className="cp-return-button" onClick={()=>void openReturn(order)}><RotateCcw size={14}/>ثبت مرجوعی</button>}
+              {canCancel&&<button className="cp-cancel" disabled={cancelBusy===order.id} onClick={()=>void cancelOrder(order)}>{cancelBusy===order.id?"در حال لغو…":"لغو سفارش"}</button>}
+            </div>}
+          </div>
+        </article>;
+      })}</div>}
     </section>
     {showCart&&<div className="cp-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setShowCart(false);}}><aside className="cp-drawer">
       <div className="cp-drawer-head"><div><span className="cp-eyebrow">YOUR PURCHASE</span><h2>سبد خرید</h2></div><button onClick={()=>setShowCart(false)} aria-label="بستن"><X/></button></div>
@@ -128,6 +228,29 @@ export default function CafeProcurementPage({cafeSlug,onToast}:{cafeSlug:string;
         <div className="cp-total"><span>جمع سفارش (بدون هزینه ارسال)</span><b>{money(subtotal)}</b></div>
         <button className="cp-submit" disabled={submitting||!cart.length} onClick={()=>void submit()}>{submitting?"در حال ثبت…":"ثبت سفارش خرید"}</button>
       </>}
+    </aside></div>}
+    {returnOrder&&<div className="cp-overlay" onMouseDown={e=>{if(e.target===e.currentTarget&&!returnBusy)setReturnOrder(null);}}><aside className="cp-drawer cp-return-drawer" onMouseDown={e=>e.stopPropagation()}>
+      <div className="cp-drawer-head"><div><span className="cp-eyebrow">RETURN REQUEST</span><h2>مرجوعی سفارش {returnOrder.order_number}</h2></div><button onClick={()=>{if(!returnBusy)setReturnOrder(null);}} aria-label="بستن"><X/></button></div>
+      <div className="cp-cart-supplier"><Truck size={17}/>{returnOrder.distributor_name}<small>{statusLabels[returnOrder.status]||returnOrder.status}</small></div>
+      {returnListLoading?<p className="cp-muted">در حال دریافت درخواست‌های مرجوعی…</p>:returnList.length>0&&<div className="cp-return-list">{returnList.map(row=><article className="cp-return-row" key={row.id}>
+        <div className="cp-return-row-head"><b>درخواست #{row.id}</b><span className={"cp-pay "+row.status}>{returnStatusLabels[row.status]||row.status}</span></div>
+        <small>{new Date(row.requested_at).toLocaleDateString("fa-IR")} · {row.requested_by_name||"—"}</small>
+        <div className="cp-order-items">{row.items.map(item=><span key={item.id}>{item.product_name} × {Number(item.quantity).toLocaleString("fa-IR")}</span>)}</div>
+        {row.reason&&<p className="cp-return-note">دلیل: {row.reason}</p>}
+        {row.status!=="pending"&&<p className="cp-return-note">بررسی: {row.reviewed_by_name||"—"}{row.review_note?" · "+row.review_note:""}</p>}
+      </article>)}</div>}
+      <div className="cp-return-items">
+        {returnOrder.items.map(item=>{
+          const available=returnableQuantity(item);
+          return <div className="cp-return-item" key={item.id}>
+            <div><b>{item.product_name}</b><small>دریافت‌شده {fa(receivedQuantity(item))} {item.package_label||""} · قابل مرجوع {fa(available)}</small></div>
+            <input value={returnQuantities[item.id]||""} onChange={e=>setReturnQuantities(current=>({...current,[item.id]:e.target.value}))} inputMode="decimal" dir="ltr" placeholder="۰" disabled={available<=0} aria-label={"مقدار مرجوعی "+item.product_name}/>
+          </div>;
+        })}
+      </div>
+      <label className="cp-field">دلیل مرجوعی<textarea value={returnReason} onChange={e=>setReturnReason(e.target.value)} rows={2} placeholder="مثلاً مغایرت یا آسیب‌دیدگی بسته…"/></label>
+      {returnError&&<div className="cp-error"><CircleAlert size={18}/><span>{returnError}</span></div>}
+      <button className="cp-submit" disabled={returnBusy||returnListLoading||returnOrder.items.every(item=>returnableQuantity(item)<=0)} onClick={()=>void submitReturn()}>{returnBusy?"در حال ثبت…":"ثبت درخواست مرجوعی"}</button>
     </aside></div>}
   </main>;
 }

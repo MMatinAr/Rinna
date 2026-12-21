@@ -312,3 +312,31 @@ html{max-width:100%;overflow-x:clip}
   .dist-report-filters>.dist-btn{width:100%}
   .dist-panel-padded{padding:14px 13px 0}
 }
+
+/* Finance workspace: invoices, payments and returns */
+.dist-finance-hint{font-size:10px;color:#777466;line-height:1.9;align-self:center}
+.dist-finance-workspace .dist-row-action:disabled{opacity:.45;cursor:not-allowed}
+.dist-return-list{display:grid;gap:12px}
+.dist-return-card{padding:18px}
+.dist-return-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
+.dist-return-head h2{font-size:13px;margin:5px 0}
+.dist-return-head small{font-size:9px;color:#969386}
+.dist-return-items{display:grid}
+.dist-return-reason,.dist-return-review{font-size:10px;color:#66665b;background:#f6f3ec;border-radius:7px;padding:9px 11px;margin:10px 0 0;line-height:1.9}
+.dist-return-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
+.dist-return-actions input{flex:1;min-width:170px;height:38px;border:1px solid #e5dfd3;border-radius:8px;background:#fff;padding:0 10px;color:#393a32;font-size:10px;outline:0}
+.dist-return-actions input:focus{border-color:#c58b72}
+.dist-payment-form{margin-top:10px}
+.dist-payment-form .dist-form-label{margin:10px 0}
+.dist-payment-form textarea{display:block;width:100%;min-height:66px;resize:vertical;border:1px solid #e5dfd3;border-radius:7px;padding:9px 10px;margin-top:7px;background:#fff;color:#393a32;font:inherit;font-size:10px;outline:0;box-sizing:border-box}
+.dist-payment-form textarea:focus{border-color:#c58b72}
+.dist-invoice-summary{display:grid;gap:6px;padding:12px;margin-top:10px;background:#f1ede4;border-radius:8px;font-size:10px;color:#777466}
+.dist-invoice-summary span{display:flex;justify-content:space-between;gap:10px}
+.dist-invoice-summary b{color:#393a32}
+.dist-drawer-invoice-issue{display:grid;gap:10px;justify-items:start}
+.dist-order-payments{display:grid;margin-top:8px}
+@media(max-width:600px){
+  .dist-return-head{flex-direction:column}
+  .dist-return-actions .dist-btn{flex:1}
+  .dist-return-actions input{flex-basis:100%}
+}

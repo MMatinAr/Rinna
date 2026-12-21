@@ -214,6 +214,95 @@ export type OutstandingReport = {
   }>;
 };
 
+export type DistributorPaymentMethod = "cash" | "card" | "transfer" | "cheque" | "other";
+
+export type DistributorPayment = {
+  id: number;
+  order: number;
+  order_number: string;
+  distributor: number;
+  distributor_name: string;
+  cafe: number;
+  cafe_name: string;
+  amount: string;
+  method: DistributorPaymentMethod;
+  method_display: string;
+  reference: string;
+  note: string;
+  paid_at: string;
+  recorded_by: number | null;
+  recorded_by_name: string;
+  created_at: string;
+};
+
+export type DistributorInvoice = {
+  id: number;
+  invoice_number: string;
+  order: number;
+  order_number: string;
+  order_status: DistributorOrderStatus;
+  payment_status: DistributorPaymentStatus;
+  distributor: number;
+  distributor_name: string;
+  cafe: number;
+  cafe_name: string;
+  issued_by: number | null;
+  issued_by_name: string | null;
+  issued_at: string;
+  note: string;
+  created_at: string;
+  subtotal: string;
+  shipping_fee: string;
+  total: string;
+  return_credit: string;
+  net_total: string;
+  paid_amount: string;
+  balance: string;
+  credit_amount: string;
+  items: DistributorOrderItem[];
+  payments: DistributorPayment[];
+};
+
+export type DistributorReturnStatus = "pending" | "approved" | "rejected";
+
+export type DistributorReturnItem = {
+  id: number;
+  order_item: number;
+  product_name: string;
+  package_label: string;
+  quantity: string;
+  unit_price: string;
+  line_total: string;
+};
+
+export type DistributorReturn = {
+  id: number;
+  order: number;
+  order_number: string;
+  cafe: number;
+  cafe_name: string;
+  distributor: number;
+  distributor_name: string;
+  status: DistributorReturnStatus;
+  status_display: string;
+  reason: string;
+  requested_by_name: string | null;
+  requested_at: string;
+  reviewed_by_name: string | null;
+  reviewed_at: string | null;
+  review_note: string;
+  items: DistributorReturnItem[];
+  created_at: string;
+  updated_at: string;
+};
+
+export type DistributorPaymentPayload = {
+  amount: number;
+  method: DistributorPaymentMethod;
+  reference?: string;
+  note?: string;
+};
+
 export type ProductPayload = {
   catalog_item: number;
   sku: string;
@@ -416,6 +505,89 @@ export function getDistributorOutstandingReport(termDays?: number): Promise<Outs
     withQuery(REPORT_PATHS.outstanding, { term_days: termDays }),
     {},
     "دریافت گزارش مطالبات ناموفق بود."
+  );
+}
+
+export function getDistributorInvoices(filters: {
+  cafe?: number;
+  payment_status?: string;
+  search?: string;
+} = {}): Promise<DistributorInvoice[]> {
+  return apiGetAll<DistributorInvoice>(
+    withQuery("/commerce/distributor/invoices/", {
+      cafe: filters.cafe,
+      payment_status: filters.payment_status,
+      search: filters.search?.trim(),
+    }),
+    "دریافت فهرست صورت‌حساب‌ها ناموفق بود."
+  );
+}
+
+export async function getDistributorOrderInvoice(orderId: number): Promise<DistributorInvoice | null> {
+  const response = await sendRequest(`/commerce/distributor/orders/${orderId}/invoice/`);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(await distributorError(response, "دریافت صورت‌حساب سفارش ناموفق بود."));
+  return readJson<DistributorInvoice>(response);
+}
+
+export function issueDistributorInvoice(orderId: number, note = ""): Promise<DistributorInvoice> {
+  return apiRequest<DistributorInvoice>(
+    `/commerce/distributor/orders/${orderId}/invoice/`,
+    jsonInit("POST", { note }),
+    "صدور صورت‌حساب ناموفق بود."
+  );
+}
+
+export function getDistributorPayments(filters: {
+  cafe?: number;
+  order?: number;
+  method?: string;
+} = {}): Promise<DistributorPayment[]> {
+  return apiGetAll<DistributorPayment>(
+    withQuery("/commerce/distributor/payments/", {
+      cafe: filters.cafe,
+      order: filters.order,
+      method: filters.method,
+    }),
+    "دریافت فهرست پرداخت‌ها ناموفق بود."
+  );
+}
+
+export function getDistributorOrderPayments(orderId: number): Promise<DistributorPayment[]> {
+  return apiRequest<DistributorPayment[]>(
+    `/commerce/distributor/orders/${orderId}/payments/`,
+    {},
+    "دریافت پرداخت‌های سفارش ناموفق بود."
+  );
+}
+
+export function recordDistributorPayment(
+  orderId: number,
+  payload: DistributorPaymentPayload
+): Promise<DistributorPayment> {
+  return apiRequest<DistributorPayment>(
+    `/commerce/distributor/orders/${orderId}/payments/`,
+    jsonInit("POST", payload),
+    "ثبت پرداخت ناموفق بود."
+  );
+}
+
+export function getDistributorReturns(): Promise<DistributorReturn[]> {
+  return apiGetAll<DistributorReturn>(
+    "/commerce/distributor/returns/",
+    "دریافت فهرست درخواست‌های مرجوعی ناموفق بود."
+  );
+}
+
+export function reviewDistributorReturn(
+  id: number,
+  action: "approved" | "rejected",
+  note = ""
+): Promise<DistributorReturn> {
+  return apiRequest<DistributorReturn>(
+    `/commerce/distributor/returns/${id}/review/`,
+    jsonInit("POST", { action, note }),
+    "بررسی درخواست مرجوعی ناموفق بود."
   );
 }
 

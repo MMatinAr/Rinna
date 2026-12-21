@@ -10,18 +10,22 @@ import "../distributor.css";
 import RinnaSelect from "./RinnaSelect";
 import DistributorInventory from "./DistributorInventory";
 import DistributorReports from "./DistributorReports";
+import DistributorFinance from "./DistributorFinance";
 import { confirmAction, notifyError, notifySuccess } from "../utils/alerts";
 import {
-  getDistributorCatalog, getDistributorOrders, getDistributorProducts, getDistributorProfile,
+  getDistributorCatalog, getDistributorOrders, getDistributorOrderInvoice, getDistributorOrderPayments,
+  getDistributorProducts, getDistributorProfile, issueDistributorInvoice, recordDistributorPayment,
   updateDistributorOrderStatus, updateDistributorProfile,
-  type CatalogItem, type DistributorOrder, type DistributorOrderStatus, type DistributorProduct, type DistributorProfile,
+  type CatalogItem, type DistributorInvoice, type DistributorOrder, type DistributorOrderStatus,
+  type DistributorPayment, type DistributorPaymentMethod, type DistributorProduct, type DistributorProfile,
 } from "../services/distributorApi";
 
-type Section = "home" | "orders" | "inventory" | "reports" | "settings";
+type Section = "home" | "orders" | "finance" | "inventory" | "reports" | "settings";
 
 const navItems: { id: Section; label: string; icon: typeof LayoutDashboard }[] = [
   { id: "home", label: "میز کار", icon: LayoutDashboard },
   { id: "orders", label: "سفارش‌ها", icon: ClipboardList },
+  { id: "finance", label: "فاکتور و پرداخت", icon: Wallet },
   { id: "inventory", label: "کاتالوگ و موجودی", icon: Boxes },
   { id: "reports", label: "گزارش‌ها", icon: BarChart3 },
   { id: "settings", label: "پروفایل و تنظیمات", icon: Settings2 },
@@ -83,6 +87,10 @@ const isoDateLabel = (value?: string | null) => {
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat("fa-IR", { dateStyle: "medium" }).format(date);
 };
+const toEnglishDigits = (value: string) =>
+  value
+    .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+    .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)));
 
 const initialProfileForm = { name: "", city: "", province: "", address: "", phone: "" };
 
@@ -101,6 +109,17 @@ export default function DistributorDashboard() {
   const [orderFilter, setOrderFilter] = useState("all");
   const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null);
   const [orderBusy, setOrderBusy] = useState<number | null>(null);
+
+  const [orderInvoice, setOrderInvoice] = useState<DistributorInvoice | null>(null);
+  const [orderPayments, setOrderPayments] = useState<DistributorPayment[]>([]);
+  const [orderFinanceLoading, setOrderFinanceLoading] = useState(false);
+  const [invoiceBusy, setInvoiceBusy] = useState(false);
+  const [payAmount, setPayAmount] = useState("");
+  const [payMethod, setPayMethod] = useState<DistributorPaymentMethod>("cash");
+  const [payReference, setPayReference] = useState("");
+  const [payNote, setPayNote] = useState("");
+  const [payBusy, setPayBusy] = useState(false);
+  const [payError, setPayError] = useState("");
 
   const [profileForm, setProfileForm] = useState(initialProfileForm);
   const [profileSaving, setProfileSaving] = useState(false);
@@ -154,6 +173,40 @@ export default function DistributorDashboard() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    setOrderInvoice(null);
+    setOrderPayments([]);
+    setPayAmount("");
+    setPayMethod("cash");
+    setPayReference("");
+    setPayNote("");
+    setPayError("");
+    if (selectedOrderId === null) return;
+    let active = true;
+    setOrderFinanceLoading(true);
+    Promise.all([
+      getDistributorOrderInvoice(selectedOrderId),
+      getDistributorOrderPayments(selectedOrderId),
+    ])
+      .then(([invoice, payments]) => {
+        if (!active) return;
+        setOrderInvoice(invoice);
+        setOrderPayments(payments);
+        if (invoice && num(invoice.balance) > 0) setPayAmount(String(num(invoice.balance)));
+      })
+      .catch(() => {
+        if (!active) return;
+        setOrderInvoice(null);
+        setOrderPayments([]);
+      })
+      .finally(() => {
+        if (active) setOrderFinanceLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedOrderId]);
 
   const handleNotify = useCallback((message: string, isError = false) => {
     if (isError) notifyError(message);
@@ -245,6 +298,73 @@ export default function DistributorDashboard() {
     void changeOrderStatus(order, nextAction.status);
   };
 
+  const refreshOrderFinance = async (orderId: number): Promise<DistributorInvoice | null> => {
+    try {
+      const [invoice, payments] = await Promise.all([
+        getDistributorOrderInvoice(orderId),
+        getDistributorOrderPayments(orderId),
+      ]);
+      setOrderInvoice(invoice);
+      setOrderPayments(payments);
+      return invoice;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleIssueInvoice = async (order: DistributorOrder) => {
+    if (invoiceBusy) return;
+    const confirmed = await confirmAction({
+      title: "صدور صورت‌حساب؟",
+      text: `برای سفارش ${order.order_number} صورت‌حساب صادر می‌شود و کافه می‌تواند آن را ببیند.`,
+      confirmText: "بله، صدور صورت‌حساب",
+    });
+    if (!confirmed) return;
+    setInvoiceBusy(true);
+    try {
+      const invoice = await issueDistributorInvoice(order.id);
+      setOrderInvoice(invoice);
+      setPayAmount(num(invoice.balance) > 0 ? String(num(invoice.balance)) : "");
+      notifySuccess(`صورت‌حساب ${invoice.invoice_number} صادر شد.`);
+      void reloadOrders().catch(() => undefined);
+    } catch (error) {
+      notifyError(error instanceof Error ? error.message : "صدور صورت‌حساب ناموفق بود.");
+    } finally {
+      setInvoiceBusy(false);
+    }
+  };
+
+  const handleRecordPayment = async (order: DistributorOrder, event: FormEvent) => {
+    event.preventDefault();
+    if (payBusy) return;
+    const normalized = toEnglishDigits(payAmount).replace(/[^0-9.]/g, "");
+    const amount = Number(normalized);
+    if (!normalized || !Number.isFinite(amount) || amount <= 0) {
+      setPayError("مبلغ پرداخت باید عددی بیشتر از صفر باشد.");
+      return;
+    }
+    setPayBusy(true);
+    setPayError("");
+    try {
+      const payment = await recordDistributorPayment(order.id, {
+        amount,
+        method: payMethod,
+        reference: payReference.trim(),
+        note: payNote.trim(),
+      });
+      notifySuccess(`پرداخت ${toman(num(payment.amount))} برای سفارش ${order.order_number} ثبت شد.`);
+      setPayReference("");
+      setPayNote("");
+      const invoice = await refreshOrderFinance(order.id);
+      setPayAmount(invoice && num(invoice.balance) > 0 ? String(num(invoice.balance)) : "");
+      void reloadOrders().catch(() => undefined);
+    } catch (error) {
+      setPayError(error instanceof Error ? error.message : "ثبت پرداخت ناموفق بود.");
+    } finally {
+      setPayBusy(false);
+    }
+  };
+
   const saveProfile = async (event: FormEvent) => {
     event.preventDefault();
     if (profileSaving) return;
@@ -331,6 +451,8 @@ export default function DistributorDashboard() {
       ? "وضعیت امروز شرکت پخش را یک‌جا ببین و سفارش‌های در جریان را جلو ببر."
       : section === "orders"
         ? "سفارش‌های ثبت‌شده کافه‌ها را تأیید، آماده‌سازی، ارسال، تحویل یا لغو کن."
+        : section === "finance"
+          ? "صورت‌حساب سفارش‌ها را صادر کن، پرداخت‌ها را ثبت کن و درخواست‌های مرجوعی کافه‌ها را بررسی کن."
         : section === "inventory"
           ? "کالاهای عرضه، قیمت فروش، موجودی قابل فروش و تاریخچه تغییرات را مدیریت کن."
           : section === "reports"
@@ -504,6 +626,8 @@ export default function DistributorDashboard() {
             </>
           )}
 
+          {section === "finance" && <DistributorFinance />}
+
           {section === "inventory" && (
             <DistributorInventory products={products} catalog={catalog} initialQuery={query} onProductsChanged={reloadProducts} onNotify={handleNotify} />
           )}
@@ -586,6 +710,83 @@ export default function DistributorDashboard() {
                 {selectedOrder.notes && <p><FileText size={15} />{selectedOrder.notes}</p>}
               </div>
             )}
+            <div className="dist-drawer-block">
+              <h3>صورت‌حساب و پرداخت</h3>
+              {orderFinanceLoading ? (
+                <small className="dist-muted">در حال دریافت اطلاعات مالی...</small>
+              ) : (
+                <>
+                  {orderInvoice ? (
+                    <>
+                      <div className="dist-order-item">
+                        <div>
+                          <b>{orderInvoice.invoice_number}</b>
+                          <small>صدور {dateTimeLabel(orderInvoice.issued_at)} · {orderInvoice.issued_by_name || "—"}</small>
+                        </div>
+                        <PaymentBadge status={orderInvoice.payment_status} />
+                      </div>
+                      <div className="dist-invoice-summary">
+                        <span>مبلغ کل: <b>{toman(num(orderInvoice.total))}</b></span>
+                        {num(orderInvoice.return_credit) > 0 && <span>اعتبار مرجوعی: <b>{toman(num(orderInvoice.return_credit))}</b></span>}
+                        <span>مبلغ خالص: <b>{toman(num(orderInvoice.net_total))}</b></span>
+                        <span>پرداخت‌شده: <b>{toman(num(orderInvoice.paid_amount))}</b></span>
+                        <span>مانده: <b>{toman(num(orderInvoice.balance))}</b></span>
+                      </div>
+                    </>
+                  ) : selectedOrder.status === "cancelled" ? (
+                    <small className="dist-muted">برای سفارش لغوشده نمی‌توان صورت‌حساب صادر کرد.</small>
+                  ) : (
+                    <div className="dist-drawer-invoice-issue">
+                      <small className="dist-muted">برای این سفارش هنوز صورت‌حسابی صادر نشده است.</small>
+                      <button className="dist-btn dist-btn-primary" type="button" disabled={invoiceBusy} onClick={() => void handleIssueInvoice(selectedOrder)}>
+                        {invoiceBusy ? "در حال صدور..." : "صدور صورت‌حساب"}
+                      </button>
+                    </div>
+                  )}
+                  {orderPayments.length > 0 && (
+                    <div className="dist-order-payments">
+                      {orderPayments.map((payment) => (
+                        <div className="dist-order-item" key={payment.id}>
+                          <div>
+                            <b>{toman(num(payment.amount))} · {payment.method_display || payment.method}</b>
+                            <small>{dateTimeLabel(payment.paid_at || payment.created_at)}{payment.reference ? " · " + payment.reference : ""}{payment.recorded_by_name ? " · " + payment.recorded_by_name : ""}</small>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {selectedOrder.status !== "cancelled" && (!orderInvoice || num(orderInvoice.balance) > 0) && (
+                    <form className="dist-payment-form" onSubmit={(event) => void handleRecordPayment(selectedOrder, event)}>
+                      <div className="dist-form-grid">
+                        <label className="dist-form-label">مبلغ پرداخت (تومان)
+                          <input value={payAmount} onChange={(event) => setPayAmount(event.target.value)} inputMode="decimal" dir="ltr" placeholder="مثلاً 500000" />
+                        </label>
+                        <label className="dist-form-label">روش پرداخت
+                          <select value={payMethod} onChange={(event) => setPayMethod(event.target.value as DistributorPaymentMethod)}>
+                            <option value="cash">نقدی</option>
+                            <option value="card">کارت‌خوان</option>
+                            <option value="transfer">حواله/کارت‌به‌کارت</option>
+                            <option value="cheque">چک</option>
+                            <option value="other">سایر</option>
+                          </select>
+                        </label>
+                      </div>
+                      <label className="dist-form-label">کد پیگیری یا مرجع
+                        <input value={payReference} onChange={(event) => setPayReference(event.target.value)} placeholder="شماره تراکنش، چک یا حواله" />
+                      </label>
+                      <label className="dist-form-label">توضیح
+                        <input value={payNote} onChange={(event) => setPayNote(event.target.value)} placeholder="توضیح اختیاری" />
+                      </label>
+                      {payError && <div className="dist-inv-error">{payError}</div>}
+                      <button className="dist-btn dist-btn-primary dist-btn-full" type="submit" disabled={payBusy}>{payBusy ? "در حال ثبت..." : "ثبت پرداخت"}</button>
+                    </form>
+                  )}
+                  {orderInvoice && num(orderInvoice.balance) <= 0 && (
+                    <small className="dist-muted">این سفارش تسویه شده است.</small>
+                  )}
+                </>
+              )}
+            </div>
             <div className="dist-drawer-block">
               <h3>تاریخچه وضعیت</h3>
               <div className="dist-timeline">
