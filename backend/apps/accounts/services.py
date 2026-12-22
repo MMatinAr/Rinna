@@ -32,6 +32,26 @@ def mask_phone(phone: str) -> str:
     return f"{digits[:4]}***{digits[-2:]}"
 
 
+def blacklist_user_sessions(user) -> int:
+    """Invalidate every outstanding token of one user, access tokens included."""
+    from rest_framework_simplejwt.token_blacklist.models import (
+        BlacklistedToken,
+        OutstandingToken,
+    )
+
+    revoked = 0
+    now = timezone.now()
+    # Access tokens are stateless; the custom JWT authentication compares the
+    # token's high-resolution issuance time with this marker so they die at once.
+    user.tokens_revoked_at = now
+    user.save(update_fields=["tokens_revoked_at"])
+    for token in OutstandingToken.objects.filter(user=user, expires_at__gt=now):
+        _blacklisted, created = BlacklistedToken.objects.get_or_create(token=token)
+        if created:
+            revoked += 1
+    return revoked
+
+
 def _generate_code() -> str:
     return f"{secrets.randbelow(10**4):04d}"
 

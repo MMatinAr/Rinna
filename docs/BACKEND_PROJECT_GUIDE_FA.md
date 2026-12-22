@@ -89,7 +89,7 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe manage.py runserver
 |---|---|---|
 | `DJANGO_SECRET_KEY` | کلید امنیتی | مقدار توسعهٔ ناامن |
 | `DJANGO_DEBUG` | حالت اشکال‌زدایی | `1` |
-| `DEV_SESSION_AUTH` | فعال‌سازی ورود سشن توسعه (`POST /auth/session-login/`) | مقدار `DJANGO_DEBUG` |
+| `DEV_SESSION_AUTH` | فعال‌سازی ورود سشن توسعه (`POST /auth/session-login/`) | `0` (فقط برای توسعه با `1` فعال کنید) |
 | `DJANGO_ALLOWED_HOSTS` | دامنه‌های مجاز، جداشده با کاما | `localhost,127.0.0.1` |
 | `POSTGRES_DB`، `POSTGRES_USER`، `POSTGRES_PASSWORD`، `POSTGRES_HOST`، `POSTGRES_PORT` | اتصال دیتابیس | — |
 | `CORS_ALLOWED_ORIGINS` | مبدأهای مجاز فرانت، جداشده با کاما | `http://localhost:5173,http://127.0.0.1:5173` |
@@ -190,7 +190,7 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 
 ### `roasteries` (۱۱ جدول)
 - `Roastery`: `owner` چند‌به‌یک (یک حساب می‌تواند مالک چند رستری باشد، `related_name="owned_roasteries"`)، `slug` یونیک یونیکد و فقط‌خواندنی، وضعیت `pending/active/rejected/suspended`، فیلدهای `province`/`address_text`/تماس/معرفی/آواتار و `instagram_url`/`website_url` اختیاری (نشانی بدون طرحواره با `https://` نرمال می‌شود)؛ `mobile_phone` در API اجباری است. رستری در وضعیت `active` کامل کار می‌کند.
-- `RoasteryEmployee`: `user` چند‌به‌یک (یک کاربر می‌تواند در چند رستری عضو باشد، `related_name="roastery_memberships"`؛ یکتایی فقط روی `(roastery, user)`)، نقش `admin/employee`، `is_active`. نوشتن فقط `admin`. تأیید درخواست همکاری برای کاربری که مغازه یا عضویت دیگری دارد پذیرفته می‌شود.
+- `RoasteryEmployee`: `user` چند‌به‌یک (یک کاربر می‌تواند در چند رستری عضو باشد، `related_name="roastery_memberships"`؛ یکتایی فقط روی `(roastery, user)`)، نقش `admin/employee`، `is_active`. نوشتن فقط `admin`. تأیید درخواست همکاری برای کاربری که مغازه یا عضویت دیگری دارد پذیرفته می‌شود. برای کاربر با یک عضویت فعال، رستری خودکار انتخاب می‌شود؛ برای چند عضویت فعال باید هدر `X-Roastery-Slug` با اسلاگ رستری موردنظر فرستاده شود (بدون هدر ۴۰۰ و هدر غیرمرتبط با عضویت‌های کاربر ۴۰۳).
 - `RoasteryProduct`: وضعیت انتشار `draft/published/archived`؛ انتشار فقط وقتی رستری `active` است («تا تأیید رستری، انتشار محصول مجاز نیست.»)؛ `coffee_type` enum اختیاری (`arabica/robusta/blend`)، `roast_level` (`light/medium/medium_dark/dark`)، `origin_type` (`single_origin/blend`)، `roasted_at` نباید بعد از امروز باشد؛ `product_code` خالی به NULL تبدیل می‌شود (برای مجاز بودن چند محصول بدون کد با قید یونیک `(roastery, product_code)`)؛ ایندکس `(roastery, publication_status)`.
 - `RoasteryProductVariant`: `quantity`، `unit`، `price`، `stock_quantity`، `is_active`، اتصال اختیاری `catalog_item` به کالای مرجع هم‌بعد (گرم/کیلوگرم و میلی‌لیتر/لیتر؛ جرم↔حجم رد می‌شود) و رد کالای مرجع غیرفعال؛ پاسخ API شامل `catalog_item_name` و `catalog_item_unit` است؛ کیلو/لیتر در `save()` به گرم/میلی‌لیتر تبدیل می‌شوند و قید دیتابیس فقط `gram/milliliter` را می‌پذیرد؛ یونیک `(product, quantity, unit)`؛ قیدهای غیرمنفی قیمت و موجودی؛ `display_quantity`/`display_unit` اختیاری مقدار/واحد انتخابی کاربر را برای نمایش نگه می‌دارد (در `save()` هنگام تغییر اندازه به‌روز می‌شود) و برچسب بسته در سبد/سفارش/گزارش‌ها با `package_size_display()` ساخته می‌شود.
 - `RoasteryShippingMethod`: `courier/post/pickup`، `shipping_cost >= 0` (برای `pickup` باید صفر باشد)، `is_active`.
@@ -373,7 +373,7 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 | `POST /cafe/<slug>/supply-orders/<order_id>/confirm-delivery/` و `.../cancel/` | مدیر یا حسابدار — تأیید تحویل (ساخت رسید خرید، ورود انبار و تبدیل واحد) / لغو سفارش تأمین؛ برای سفارش توزیع‌کننده بدنهٔ اختیاری `items: [{item_id, received_quantity, rejected_quantity, discrepancy_note}]` برای دریافت جزئی/مغایرت می‌پذیرد |
 | `GET/POST /cafe/<slug>/supply-orders/<order_id>/returns/` | مدیر یا حسابدار — فهرست و ثبت درخواست مرجوعی سفارش توزیع‌کنندهٔ دریافت‌شده (`items: [{order_item_id, quantity}]`، `reason`) |
 | `GET /cafe/<slug>/procurement/catalog/` | عضو فعال کافه — کالاهای کاتالوگ شرکت‌های پخش |
-| `GET/POST /cafe/<slug>/procurement/orders/` | خواندن عضو فعال، ثبت مدیر یا حسابدار — سفارش خرید از شرکت پخش (`Idempotency-Key` اختیاری) |
+| `GET/POST /cafe/<slug>/procurement/orders/` | خواندن عضو فعال، ثبت مدیر یا حسابدار — سفارش خرید از شرکت پخش (`Idempotency-Key` اختیاری)؛ `shipping_fee` فقط سمت سرور تعیین می‌شود (فعلاً صفر) و مقدار ارسالی خریدار نادیده گرفته می‌شود |
 | `POST /cafe/<slug>/procurement/orders/<id>/cancel/` | عضو فعال کافه — لغو سفارش در وضعیت‌های `pending/accepted/processing` |
 | `POST /cafe/<slug>/procurement/orders/<id>/receive/` | مدیر یا حسابدار — دریافت کالا و ساخت رسید خرید با ورود انبار |
 | `GET /cafe/<slug>/procurement/invoices/` | عضو فعال کافه — صورت‌حساب‌های صادرشدهٔ شرکت‌های پخش برای سفارش‌های همین کافه همراه با مبالغ و مانده |
@@ -397,7 +397,7 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 | CRUD `/cafe/<slug>/menu/companion-groups/` | عضو (نوشتن: مدیر) — حذف = غیرفعال؛ `min_select` پیش‌فرض ۰ و `max_select` حداقل ۱ |
 | `GET/POST /cafe/<slug>/menu/companion-groups/<group_pk>/options/`، `DELETE .../<pk>/` | عضو (نوشتن: مدیر) — گزینه‌ها فقط از افزودنی‌های فعال همان کافه و گروه فعال |
 | `GET/POST /cafe/<slug>/menu/products/<product_pk>/companion-groups/`، `DELETE .../<pk>/` | عضو (نوشتن: مدیر) — اتصال گروه همراه‌غذا به محصول |
-| `POST /cafe/<slug>/public-orders/` | **عمومی بدون ورود** + throttle (`cafe-qr-write`) — ثبت سفارش عمومی منو؛ نیازمند نسخهٔ فعال انتشار و `ordering_enabled` |
+| `POST /cafe/<slug>/public-orders/` | **عمومی بدون ورود** + throttle (`cafe-qr-write`) — ثبت سفارش عمومی منو؛ نیازمند نسخهٔ فعال انتشار؛ محصولات، افزودنی‌ها، قیمت‌ها و تنظیمات سفارش‌گیری از snapshot همان نسخه خوانده می‌شود |
 | `GET /cafe/<slug>/menu/` | **عمومی بدون ورود** — فقط با نسخهٔ فعال انتشار: snapshot نسخه‌دار + تنظیمات زندهٔ عمومی + `publication` (`{cafe, settings, categories, uncategorized_products, publication}`)؛ در نبود نسخهٔ فعال ۴۰۴ «منوی این کافه منتشر نشده است.» |
 | `GET /cafe/qr/<qr_token>/` | **عمومی بدون ورود** + throttle (`cafe-qr`) — همان snapshot نسخهٔ فعال به‌همراه اطلاعات میز؛ بدون نسخهٔ فعال ۴۰۴ |
 | `POST /cafe/qr/<qr_token>/cart/` و `GET .../cart/<session_token>/` | **عمومی بدون ورود** + throttle (`cafe-qr`) — ساخت و بازیابی سبد مهمان |
@@ -410,6 +410,8 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 | `GET /public/cafes/<slug>/menu/` | **عمومی بدون ورود** + throttle (`cafe-qr`) | منوی نسخهٔ فعال در شکل قراردادی `{cafe, publication: {version, published_at}, settings, categories: [{id, name, description, sortOrder}], items: [{id, name, categoryId, description, image, price, available, companions: [{id, name, price}], companionGroups: [{id, name, minSelect, maxSelect, companions: [{id, name, price}]}]}]}`؛ محصول بدون دسته `categoryId: null`؛ `available` فقط برای محصول با وضعیت `published` در snapshot؛ کافهٔ غیرفعال یا بدون نسخهٔ فعال ۴۰۴ |
 
 ### بازرگانی — `/commerce/`
+برای کاربری که عضو چند شرکت پخش فعال است، همهٔ مسیرهای زیر باید هدر `X-Distributor-Slug` را با اسلاگ شرکت موردنظر بفرستند؛ بدون هدر ۴۰۰ و اسلاگ غیرمرتبط با عضویت‌های کاربر ۴۰۳ برمی‌گردد. کاربر تک‌عضویتی بدون هدر کار می‌کند، ولی اگر هدر بفرستد باید با همان عضویت منطبق باشد.
+
 | متد و مسیر | دسترسی | کار |
 |---|---|---|
 | `GET/PATCH /commerce/distributor/me/` | کارمند شرکت پخش (نوشتن: مالک) | پروفایل شرکت پخش |

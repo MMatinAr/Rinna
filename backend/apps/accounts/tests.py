@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -54,6 +55,16 @@ class LoginTests(APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
+    def test_login_normalizes_phone_number_formats(self):
+        for identifier in ("+98 912 123 4567", "00989121234567", "۰۹۱۲۱۲۳۴۵۶۷"):
+            with self.subTest(identifier=identifier):
+                response = self.client.post(
+                    reverse("auth-login"),
+                    {"username": identifier, "password": "S3cret-pass-2024"},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
     def test_login_rejects_wrong_password(self):
         response = self.client.post(
             reverse("auth-login"),
@@ -101,13 +112,94 @@ class ProfileTests(APITestCase):
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password("Br4nd-new-pass-19"))
 
+    def test_logout_accepts_expired_access_token(self):
+        from rest_framework_simplejwt.tokens import AccessToken
 
+        self.client.force_authenticate(user=None)
+        login = self.client.post(
+            reverse("auth-login"),
+            {"username": "supplier", "password": "An0ther-pass-77"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, status.HTTP_200_OK)
+        refresh = login.data["refresh"]
+        expired = AccessToken.for_user(self.user)
+        expired.set_exp(lifetime=-timedelta(seconds=1))
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {expired}")
+
+        response = self.client.post(
+            reverse("auth-logout"), {"refresh": refresh}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.client.credentials()
+        rejected = self.client.post(
+            reverse("auth-refresh"), {"refresh": refresh}, format="json"
+        )
+        self.assertEqual(rejected.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_change_password_revokes_existing_sessions(self):
+        self.client.force_authenticate(user=None)
+        login = self.client.post(
+            reverse("auth-login"),
+            {"username": "supplier", "password": "An0ther-pass-77"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, status.HTTP_200_OK)
+        old_access = login.data["access"]
+        old_refresh = login.data["refresh"]
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {old_access}")
+        self.assertEqual(
+            self.client.get(reverse("auth-me")).status_code, status.HTTP_200_OK
+        )
+
+        changed = self.client.post(
+            reverse("auth-change-password"),
+            {"current_password": "An0ther-pass-77", "new_password": "Br4nd-new-pass-19"},
+            format="json",
+        )
+        self.assertEqual(changed.status_code, status.HTTP_200_OK)
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {old_access}")
+        self.assertEqual(
+            self.client.get(reverse("auth-me")).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.client.credentials()
+        refreshed = self.client.post(
+            reverse("auth-refresh"), {"refresh": old_refresh}, format="json"
+        )
+        self.assertEqual(refreshed.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        fresh = self.client.post(
+            reverse("auth-login"),
+            {"username": "supplier", "password": "Br4nd-new-pass-19"},
+            format="json",
+        )
+        self.assertEqual(fresh.status_code, status.HTTP_200_OK)
+
+
+@override_settings(DEV_SESSION_AUTH=True)
 class DevSessionLoginTests(APITestCase):
     def setUp(self):
+        from rest_framework.authentication import SessionAuthentication
+
+        from apps.accounts.authentication import RevocableJWTAuthentication
+        from apps.accounts.views import UserViewSet
+
         cache.clear()
         self.user = User.objects.create_user(
             username="dev_tester", password="Dev-pass-2024", phone="09351234567"
         )
+        # Production loads JWT-only authenticators, so the helper's test enables
+        # session auth explicitly for this viewset.
+        patcher = patch.object(
+            UserViewSet,
+            "authentication_classes",
+            [RevocableJWTAuthentication, SessionAuthentication],
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_session_login_sets_cookie_and_authenticates_requests(self):
         response = self.client.post(
@@ -233,6 +325,19 @@ class PhoneUniquenessTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("phone", response.data)
+
+    def test_profile_update_cannot_change_phone_without_otp(self):
+        user = User.objects.create_user(username="editor", phone="09120001122")
+        self.client.force_authenticate(user)
+
+        response = self.client.patch(
+            reverse("auth-me"), {"phone": "09125556677"}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("phone", response.data)
+        user.refresh_from_db()
+        self.assertEqual(user.phone, "09120001122")
 
 
 class CustomerProfileTests(APITestCase):

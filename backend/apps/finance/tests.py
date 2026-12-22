@@ -1,10 +1,12 @@
+import threading
+import time
 from datetime import timedelta
 from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connections, transaction
 from django.db.models import Sum
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -526,6 +528,92 @@ class CafeFinanceLedgerTests(TestCase):
         )
         report = payable_aging(self.cafe)
         self.assertEqual(report["totals"]["outstanding"], Decimal("0.00"))
+
+
+class SettlementConcurrencyTests(TransactionTestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_user(
+            username="finance-race", password="StrongPass123!"
+        )
+        self.cafe = Cafe.objects.create(
+            name="کافه تسویه هم‌زمان", slug="finance-race-cafe"
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe, user=self.user, role=CafeEmployee.Role.MANAGER
+        )
+        ensure_accounts(self.cafe)
+        self.supplier = Supplier.objects.create(
+            cafe=self.cafe, name="تأمین‌کننده هم‌زمان"
+        )
+        PurchaseReceipt.objects.create(
+            cafe=self.cafe,
+            supplier=self.supplier,
+            receipt_number="PR-RACE-1",
+            total_amount=Decimal("100000"),
+            created_by=self.user,
+        )
+
+    def tearDown(self):
+        connections.close_all()
+        super().tearDown()
+
+    def test_concurrent_same_idempotency_key_creates_one_settlement(self):
+        started = threading.Event()
+        finished = threading.Event()
+        results = []
+        errors = []
+        kwargs = dict(
+            cafe=self.cafe,
+            user=self.user,
+            direction=FinanceSettlement.Direction.PAYABLE,
+            party_type=JournalLine.PartyType.SUPPLIER,
+            party_id=self.supplier.pk,
+            party_label=self.supplier.name,
+            amount=Decimal("40000"),
+            payment_method=FinanceSettlement.PaymentMethod.BANK,
+            idempotency_key="settlement-race-key",
+        )
+
+        def racer():
+            try:
+                finished.wait(timeout=5)
+                started.set()
+                settlement = create_settlement(**kwargs)
+                results.append(settlement.pk)
+            except Exception as exc:  # pragma: no cover - asserted below
+                errors.append(exc)
+            finally:
+                connections.close_all()
+
+        thread = threading.Thread(target=racer)
+        thread.start()
+        try:
+            with transaction.atomic():
+                first = create_settlement(**kwargs)
+                finished.set()
+                started.wait(timeout=5)
+                # Let the other request reach the idempotency/balance check
+                # while this settlement is still uncommitted.
+                time.sleep(0.5)
+        finally:
+            finished.set()
+        thread.join(timeout=20)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(results, [first.pk])
+        self.assertEqual(
+            FinanceSettlement.objects.filter(
+                cafe=self.cafe, idempotency_key="settlement-race-key"
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            JournalEntry.objects.filter(
+                cafe=self.cafe, source_type="settlement"
+            ).count(),
+            1,
+        )
 
 
 class CafeFinanceApiTests(APITestCase):

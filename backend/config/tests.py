@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.test import SimpleTestCase
 from django.urls import get_resolver
 from django.urls.resolvers import URLResolver
@@ -20,3 +21,13 @@ class NoPutRouteTests(SimpleTestCase):
         ]
 
         self.assertEqual(offenders, [])
+
+
+class SettingsTests(SimpleTestCase):
+    def test_media_url_is_root_relative(self):
+        self.assertTrue(settings.MEDIA_URL.startswith("/"))
+        self.assertTrue(settings.MEDIA_URL.endswith("/"))
+
+    def test_email_uses_django_email_backend(self):
+        self.assertFalse(hasattr(settings, "MAILERS"))
+        self.assertTrue(settings.EMAIL_BACKEND)

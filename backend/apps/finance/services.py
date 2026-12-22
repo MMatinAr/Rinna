@@ -351,6 +351,9 @@ def create_settlement(*, cafe, user, direction, party_type, party_id, party_labe
         raise ValidationError({"party_type": "پرداخت بدهی فقط برای تأمین‌کننده یا شرکت پخش مجاز است."})
     if direction == FinanceSettlement.Direction.RECEIVABLE and party_type != JournalLine.PartyType.CUSTOMER:
         raise ValidationError({"party_type": "دریافت طلب فقط برای مشتری مجاز است."})
+    # Serialize settlements per cafe so concurrent retries and concurrent
+    # balance calculations cannot both pass the checks.
+    Cafe.objects.select_for_update().get(pk=cafe.pk)
     if idempotency_key:
         existing = FinanceSettlement.objects.filter(cafe=cafe, idempotency_key=idempotency_key).select_related("journal_entry").first()
         if existing:

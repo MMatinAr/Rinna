@@ -288,7 +288,6 @@ class DistributorOrderCreateSerializer(serializers.Serializer):
     delivery_address = serializers.CharField(required=False, allow_blank=True)
     requested_delivery_date = serializers.DateField(required=False, allow_null=True)
     notes = serializers.CharField(required=False, allow_blank=True)
-    shipping_fee = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0, required=False, default=0)
 
     def validate_items(self, value):
         cleaned = []

@@ -1,8 +1,11 @@
+import threading
+import time
 from datetime import timedelta
 from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.test import TestCase
+from django.db import connections, transaction
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -152,6 +155,101 @@ class DistributorProcurementTests(TestCase):
         order = create_distributor_order(cafe=self.cafe, user=self.cafe_user, distributor=self.distributor, items=[{"product_id": self.product.pk, "quantity": Decimal("3")}])
         with self.assertRaises(ValidationError):
             transition_distributor_order(order=order, new_status=DistributorOrder.Status.DELIVERED, user=self.owner)
+
+
+class DistributorOrderConcurrencyTests(TransactionTestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.owner = User.objects.create_user(
+            username="order-race-owner", password="StrongPass123!"
+        )
+        self.cafe_user = User.objects.create_user(
+            username="order-race-cafe", password="StrongPass123!"
+        )
+        self.cafe = Cafe.objects.create(
+            name="کافه سفارش هم‌زمان", slug="order-race-cafe"
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe, user=self.cafe_user, role=CafeEmployee.Role.MANAGER
+        )
+        self.distributor = Distributor.objects.create(
+            owner=self.owner,
+            name="پخش سفارش هم‌زمان",
+            slug="order-race-distributor",
+            status=Distributor.Status.ACTIVE,
+        )
+        DistributorEmployee.objects.create(
+            distributor=self.distributor,
+            user=self.owner,
+            role=DistributorEmployee.Role.OWNER,
+        )
+        self.item = CatalogItem.objects.create(
+            name="شیر هم‌زمان", base_unit="milliliter", kind=CatalogItem.Kind.INGREDIENT
+        )
+        self.product = DistributorProduct.objects.create(
+            distributor=self.distributor,
+            catalog_item=self.item,
+            sku="RACE-MILK",
+            price=Decimal("50000"),
+            stock_quantity=Decimal("20"),
+            minimum_order_quantity=Decimal("1"),
+        )
+
+    def tearDown(self):
+        connections.close_all()
+        super().tearDown()
+
+    def test_concurrent_same_idempotency_key_creates_one_order(self):
+        started = threading.Event()
+        finished = threading.Event()
+        results = []
+        errors = []
+        kwargs = dict(
+            cafe=self.cafe,
+            user=self.cafe_user,
+            distributor=self.distributor,
+            items=[{"product_id": self.product.pk, "quantity": Decimal("3")}],
+            idempotency_key="order-race-key",
+        )
+
+        def racer():
+            try:
+                finished.wait(timeout=5)
+                started.set()
+                order = create_distributor_order(**kwargs)
+                results.append(order.pk)
+            except Exception as exc:  # pragma: no cover - asserted below
+                errors.append(exc)
+            finally:
+                connections.close_all()
+
+        thread = threading.Thread(target=racer)
+        thread.start()
+        try:
+            with transaction.atomic():
+                first = create_distributor_order(**kwargs)
+                finished.set()
+                started.wait(timeout=5)
+                # Let the other request reach the idempotency/product checks
+                # while this order is still uncommitted.
+                time.sleep(0.5)
+        finally:
+            finished.set()
+        thread.join(timeout=20)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(results, [first.pk])
+        self.assertEqual(
+            DistributorOrder.objects.filter(
+                cafe=self.cafe, idempotency_key="order-race-key"
+            ).count(),
+            1,
+        )
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, Decimal("3"))
+        self.assertEqual(
+            self.product.movements.filter(movement_type="reservation").count(), 1
+        )
 
 
 class DistributorProductApiValidationTests(APITestCase):
@@ -545,6 +643,80 @@ class DistributorReceivingAndReturnTests(APITestCase):
                     order=order, new_status=state, user=self.owner
                 )
         return order
+
+    def test_cafe_procurement_requires_manager_or_accountant_role(self):
+        order = self._order(Decimal("2"), deliver=False)
+        catalog_url = reverse(
+            "cafe-procurement-catalog", kwargs={"cafe_slug": self.cafe.slug}
+        )
+        orders_url = reverse(
+            "cafe-procurement-order-list", kwargs={"cafe_slug": self.cafe.slug}
+        )
+        invoices_url = reverse(
+            "cafe-procurement-invoice-list", kwargs={"cafe_slug": self.cafe.slug}
+        )
+        cancel_url = reverse(
+            "cafe-procurement-order-cancel",
+            kwargs={"cafe_slug": self.cafe.slug, "pk": order.pk},
+        )
+
+        self.client.force_authenticate(self.cashier)
+        for url in (catalog_url, orders_url, invoices_url):
+            with self.subTest(url=url):
+                self.assertEqual(
+                    self.client.get(url).status_code, status.HTTP_403_FORBIDDEN
+                )
+        self.assertEqual(
+            self.client.post(cancel_url).status_code, status.HTTP_403_FORBIDDEN
+        )
+        order.refresh_from_db()
+        self.assertEqual(order.status, DistributorOrder.Status.PENDING)
+
+        self.client.force_authenticate(self.cafe_user)
+        self.assertEqual(
+            self.client.get(catalog_url).status_code, status.HTTP_200_OK
+        )
+        self.assertEqual(
+            self.client.post(cancel_url).status_code, status.HTTP_200_OK
+        )
+
+    def test_multi_membership_requires_workspace_header_and_uses_selected_distributor(self):
+        second = Distributor.objects.create(
+            owner=self.owner,
+            name="پخش دوم",
+            slug="second-distributor",
+            status=Distributor.Status.ACTIVE,
+        )
+        DistributorEmployee.objects.create(
+            distributor=second,
+            user=self.owner,
+            role=DistributorEmployee.Role.OWNER,
+        )
+        self.client.force_authenticate(self.owner)
+        url = reverse("distributor-me")
+
+        ambiguous = self.client.get(url)
+        self.assertEqual(ambiguous.status_code, status.HTTP_400_BAD_REQUEST)
+
+        selected = self.client.get(url, HTTP_X_DISTRIBUTOR_SLUG="second-distributor")
+        self.assertEqual(selected.status_code, status.HTTP_200_OK)
+        self.assertEqual(selected.data["slug"], "second-distributor")
+
+        first = self.client.get(url, HTTP_X_DISTRIBUTOR_SLUG=self.distributor.slug)
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(first.data["slug"], self.distributor.slug)
+
+        unknown = self.client.get(url, HTTP_X_DISTRIBUTOR_SLUG="not-mine")
+        self.assertEqual(unknown.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_workspace_header_must_match_membership_even_for_single_distributor(self):
+        self.client.force_authenticate(self.owner)
+
+        response = self.client.get(
+            reverse("distributor-me"), HTTP_X_DISTRIBUTOR_SLUG="not-mine"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     def _url(self, name, order):
         return reverse(
@@ -1793,3 +1965,25 @@ class DistributorInvoiceSettlementAndReportTests(APITestCase):
         )
         self.assertEqual(cancelled.status_code, status.HTTP_200_OK, cancelled.data)
         self.assertEqual(cancelled.data["status"], DistributorOrder.Status.CANCELLED)
+
+    def test_procurement_order_ignores_client_supplied_shipping_fee(self):
+        self.client.force_authenticate(self.cafe_user)
+        orders_url = reverse(
+            "cafe-procurement-order-list", kwargs={"cafe_slug": self.cafe.slug}
+        )
+
+        created = self.client.post(
+            orders_url,
+            {
+                "distributor_id": self.distributor.pk,
+                "items": [{"product_id": self.product.pk, "quantity": "2"}],
+                "shipping_fee": "999999.00",
+            },
+            format="json",
+        )
+
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
+        order = DistributorOrder.objects.get(pk=created.data["id"])
+        self.assertEqual(order.shipping_fee, Decimal("0.00"))
+        self.assertEqual(order.total, order.subtotal)
+        self.assertEqual(created.data["shipping_fee"], "0.00")

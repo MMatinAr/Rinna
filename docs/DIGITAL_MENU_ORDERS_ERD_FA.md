@@ -175,7 +175,7 @@ flowchart TD
 | POST | /cafe/{slug}/digital-menu/publication/ | انتشار نسخهٔ جدید (فقط مدیر)؛ ۲۰۱ با `is_published`، `published_at`، `publication_version`، `public_url`؛ بدنهٔ اختیاری `{"note": "..."}` |
 | POST | /cafe/{slug}/digital-menu/unpublish/ | لغو انتشار بدون حذف تاریخچه (فقط مدیر)؛ خروجی `{"is_published": false}` |
 | GET | /cafe/{slug}/digital-menu/stats/ | آمار اسکن (فقط مدیر): `total_scans`، `is_published`، `active_version` و فهرست `publications` با `version`، `published_at`، `scan_count`، `is_current` |
-| POST | /cafe/{slug}/public-orders/ | ثبت سفارش از QR عمومی یا اختصاصی؛ فقط وقتی نسخهٔ فعال منو وجود دارد (وگرنه ۴۰۰ «منوی این کافه منتشر نشده است.») |
+| POST | /cafe/{slug}/public-orders/ | ثبت سفارش از QR عمومی یا اختصاصی؛ فقط وقتی نسخهٔ فعال منو وجود دارد (وگرنه ۴۰۰ «منوی این کافه منتشر نشده است.»)؛ اعتبارسنجی محصول، افزودنی، قیمت و تنظیمات سفارش‌گیری از snapshot نسخهٔ فعال است |
 | GET | /cafe/{slug}/orders/?status=pending_approval | صف سفارش‌های منتظر تأیید در POS |
 | GET | /cafe/{slug}/invoices/?status=pending_payment | فاکتورهای پرداخت‌نشده POS برای بازیابی پس از refresh |
 | POST | /cafe/{slug}/orders/{id}/accept/ | تأیید سفارش توسط مدیر یا صندوق‌دار |

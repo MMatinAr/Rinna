@@ -61,17 +61,28 @@ BLOCKED_MESSAGES = {
 class RoasteryAccessMixin:
     """Resolves the caller's roastery from their membership, never from input."""
 
+    WORKSPACE_HEADER = "X-Roastery-Slug"
     membership = None
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        membership = (
-            RoasteryEmployee.objects.select_related("roastery")
-            .filter(user=request.user, is_active=True)
-            .first()
+        memberships = RoasteryEmployee.objects.select_related("roastery").filter(
+            user=request.user, is_active=True
         )
-        if membership is None:
-            raise PermissionDenied("شما عضو هیچ رستری فعالی نیستید.")
+        workspace_slug = (request.headers.get(self.WORKSPACE_HEADER) or "").strip()
+        if workspace_slug:
+            membership = memberships.filter(roastery__slug=workspace_slug).first()
+            if membership is None:
+                raise PermissionDenied("شما عضو رستری انتخاب‌شده نیستید.")
+        else:
+            candidates = list(memberships[:2])
+            if not candidates:
+                raise PermissionDenied("شما عضو هیچ رستری فعالی نیستید.")
+            if len(candidates) > 1:
+                raise ValidationError(
+                    "چند رستری فعال دارید؛ برای انتخاب رستری هدر X-Roastery-Slug را مشخص کنید."
+                )
+            membership = candidates[0]
 
         blocked_message = BLOCKED_MESSAGES.get(membership.roastery.status)
         if blocked_message:

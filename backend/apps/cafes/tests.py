@@ -747,6 +747,12 @@ class EmployeeTests(CafeApiTestCase):
         CafeEmployee.objects.create(
             cafe=self.cafe, user=cashier, role=CafeEmployee.Role.CASHIER
         )
+        CafeShift.objects.create(
+            cafe=self.cafe,
+            cashier=cashier,
+            opening_cash=Decimal("0.00"),
+            started_at=timezone.now(),
+        )
         accountant = User.objects.create_user(
             username="cafe_accountant_matrix", password="Accountant-pass-2026"
         )
@@ -2436,6 +2442,12 @@ class TableQrTests(CafeApiTestCase):
         )
         self.staff_membership.role = CafeEmployee.Role.CASHIER
         self.staff_membership.save(update_fields=["role"])
+        shift = CafeShift.objects.create(
+            cafe=self.cafe,
+            cashier=self.staff,
+            opening_cash=Decimal("0.00"),
+            started_at=timezone.now(),
+        )
         self.authenticate(self.staff)
 
         response = self.client.post(self.url("cafe-order-accept", pk=order.pk))
@@ -2443,6 +2455,8 @@ class TableQrTests(CafeApiTestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["order"]["status"], "registered")
         self.assertEqual(response.data["status"], "pending_payment")
+        order.refresh_from_db()
+        self.assertEqual(order.shift_id, shift.id)
 
     def test_guest_opens_the_menu_from_the_token(self):
         category = ProductCategory.objects.create(cafe=self.cafe, name="قهوه گرم")
@@ -4312,6 +4326,29 @@ class ShiftExpenseReportTests(CafeApiTestCase):
         )
         self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_reverting_order_payment_keeps_invoice_shift(self):
+        shift = CafeShift.objects.create(
+            cafe=self.cafe,
+            cashier=self.cashier,
+            opening_cash=Decimal("0.00"),
+            started_at=timezone.now(),
+        )
+        order = self._order("50000.00")
+        invoice = self._accept_and_pay(order, "cash", payer=self.cashier)
+        self.assertEqual(invoice.shift_id, shift.id)
+
+        self.authenticate(self.cashier)
+        response = self.client.post(
+            self.url("cafe-order-payment", pk=order.pk),
+            {"paid": False},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.status, CafeInvoice.Status.PENDING_PAYMENT)
+        self.assertEqual(invoice.shift_id, shift.id)
+
     def test_cashier_panel_locked_without_open_shift_and_orders_attach_to_shift(self):
         guest_order = self._order("45000.00")
         rejected_order = self._order("25000.00")
@@ -5078,6 +5115,61 @@ class ShiftPaymentConcurrencyTests(TransactionTestCase):
         invoice.refresh_from_db()
         self.assertEqual(invoice.status, CafeInvoice.Status.PAID)
         self.assertEqual(invoice.shift_id, shift.pk)
+
+    def test_two_concurrent_shift_opens_only_one_succeeds(self):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from .services import open_cafe_shift
+
+        started = threading.Event()
+        finished = threading.Event()
+        outcomes = []
+        errors = []
+
+        def racer():
+            try:
+                finished.wait(timeout=5)
+                started.set()
+                open_cafe_shift(
+                    cafe=self.cafe,
+                    user=self.cashier,
+                    opening_cash=Decimal("100000.00"),
+                )
+                outcomes.append("ok")
+            except DjangoValidationError:
+                outcomes.append("rejected")
+            except Exception as exc:  # pragma: no cover - asserted below
+                errors.append(exc)
+            finally:
+                connections.close_all()
+
+        thread = threading.Thread(target=racer)
+        thread.start()
+        try:
+            with transaction.atomic():
+                open_cafe_shift(
+                    cafe=self.cafe,
+                    user=self.cashier,
+                    opening_cash=Decimal("100000.00"),
+                )
+                finished.set()
+                started.wait(timeout=5)
+                # Let the other request reach the check/insert while this
+                # transaction is still uncommitted.
+                time.sleep(0.5)
+        finally:
+            finished.set()
+        thread.join(timeout=20)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(outcomes, ["rejected"])
+        self.assertEqual(
+            CafeShift.objects.filter(
+                cafe=self.cafe,
+                cashier=self.cashier,
+                status=CafeShift.Status.OPEN,
+            ).count(),
+            1,
+        )
 
 
 class InvoicePosFinanceTests(CafeApiTestCase):
@@ -7662,8 +7754,16 @@ class CustomerSettingsAndPoliciesTests(CafeApiTestCase):
         Customer.objects.create(user=second_user, city="شیراز", province="فارس")
 
         self.authenticate(self.manager)
+        for fragment in ("0912", "0912123", "0935000", "۰۹۱۲۱۲۳"):
+            with self.subTest(fragment=fragment):
+                self.assertEqual(
+                    self.client.get(
+                        self.url("cafe-customer-list"), {"q": fragment}
+                    ).data,
+                    [],
+                )
         by_phone = self.client.get(
-            self.url("cafe-customer-list"), {"q": "0912123"}
+            self.url("cafe-customer-list"), {"q": "09121234567"}
         )
         self.assertEqual(by_phone.status_code, status.HTTP_200_OK)
         self.assertEqual(len(by_phone.data), 1)
@@ -7673,14 +7773,14 @@ class CustomerSettingsAndPoliciesTests(CafeApiTestCase):
         self.assertEqual(by_phone.data[0]["full_name"], "علی رضایی")
         self.assertEqual(by_phone.data[0]["phone"], "09121234567")
         by_persian_digits = self.client.get(
-            self.url("cafe-customer-list"), {"q": "۰۹۱۲۱۲۳"}
+            self.url("cafe-customer-list"), {"q": "۰۹۱۲۱۲۳۴۵۶۷"}
         )
         self.assertEqual(len(by_persian_digits.data), 1)
         self.assertEqual(
             by_persian_digits.data[0]["phone"], "09121234567"
         )
         by_other_phone = self.client.get(
-            self.url("cafe-customer-list"), {"q": "0935000"}
+            self.url("cafe-customer-list"), {"q": "09350001122"}
         )
         self.assertEqual(
             [row["full_name"] for row in by_other_phone.data], ["سارا"]
@@ -8615,6 +8715,112 @@ class DigitalMenuPublicationTests(CafeApiTestCase):
         self.assertFalse(
             DigitalMenuPublication.objects.filter(cafe=self.cafe).exists()
         )
+
+    def test_public_order_uses_published_snapshot_prices_and_addons(self):
+        self.authenticate(self.manager)
+        self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {"ordering_enabled": True},
+            format="json",
+        )
+        self.publish()
+        self.espresso.name = "اسپرسو تازه"
+        self.espresso.price = Decimal("999000")
+        self.espresso.save(update_fields=["name", "price"])
+        self.milk.price = Decimal("77000")
+        self.milk.status = Addon.Status.INACTIVE
+        self.milk.save(update_fields=["price", "status"])
+        self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {"ordering_enabled": False},
+            format="json",
+        )
+        self.client.force_authenticate(user=None)
+
+        response = self.client.post(
+            reverse("cafe-public-order-create", kwargs={"cafe_slug": self.cafe.slug}),
+            {
+                "table_number": "5",
+                "items": [
+                    {
+                        "cafe_product": self.espresso.pk,
+                        "quantity": 2,
+                        "addon_ids": [self.milk.pk],
+                    }
+                ],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        order = CafeOrder.objects.get(pk=response.data["id"])
+        item = order.items.get()
+        self.assertEqual(item.product_title, "اسپرسو")
+        self.assertEqual(item.unit_price, Decimal("100000.00"))
+        self.assertEqual(item.total_price, Decimal("200000.00"))
+        addon = item.addons.get()
+        self.assertEqual(addon.addon_title, "شیر")
+        self.assertEqual(addon.price, Decimal("15000.00"))
+        self.assertEqual(order.subtotal, Decimal("200000.00"))
+
+    def test_public_order_rejects_items_added_after_publication(self):
+        self.authenticate(self.manager)
+        self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {"ordering_enabled": True},
+            format="json",
+        )
+        self.publish()
+        added_later = CafeProduct.objects.create(
+            cafe=self.cafe,
+            category=self.coffee,
+            name="موکا",
+            price=Decimal("120000"),
+            status=CafeProduct.Status.PUBLISHED,
+        )
+        late_addon = Addon.objects.create(
+            cafe=self.cafe, name="کارامل", price=Decimal("12000")
+        )
+        CafeProductAddon.objects.create(
+            cafe_product=self.espresso, addon=late_addon
+        )
+        self.client.force_authenticate(user=None)
+        url = reverse(
+            "cafe-public-order-create", kwargs={"cafe_slug": self.cafe.slug}
+        )
+
+        late_product = self.client.post(
+            url,
+            {
+                "table_number": "5",
+                "items": [{"cafe_product": added_later.pk, "quantity": 1}],
+            },
+            format="json",
+        )
+        late_addon_response = self.client.post(
+            url,
+            {
+                "table_number": "5",
+                "items": [
+                    {
+                        "cafe_product": self.espresso.pk,
+                        "quantity": 1,
+                        "addon_ids": [late_addon.pk],
+                    }
+                ],
+            },
+            format="json",
+        )
+
+        self.assertEqual(
+            late_product.status_code, status.HTTP_400_BAD_REQUEST, late_product.data
+        )
+        self.assertEqual(
+            late_addon_response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+            late_addon_response.data,
+        )
+        self.assertFalse(CafeOrder.objects.exists())
 
     def test_public_order_requires_active_publication(self):
         DigitalMenuSettings.objects.create(

@@ -6,6 +6,7 @@ from django.db import transaction
 from django.db.models import Count, Sum
 from django.utils import timezone
 from apps.cafes.models import (
+    Cafe,
     Ingredient,
     InventoryTransaction,
     PurchaseReceipt,
@@ -23,6 +24,9 @@ from .units import convert_quantity
 
 @transaction.atomic
 def create_distributor_order(*, cafe, user, distributor, items, delivery_address="", requested_delivery_date=None, notes="", shipping_fee=Decimal("0"), idempotency_key=""):
+    # Serialize orders per cafe so concurrent retries with the same
+    # idempotency key wait for the first order and replay it.
+    Cafe.objects.select_for_update().get(pk=cafe.pk)
     if idempotency_key:
         existing = DistributorOrder.objects.filter(cafe=cafe, idempotency_key=idempotency_key).first()
         if existing is not None:

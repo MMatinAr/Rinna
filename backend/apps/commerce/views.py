@@ -45,15 +45,29 @@ PAYMENT_WRITE_ROLES = {
 
 
 class DistributorAccessMixin:
+    WORKSPACE_HEADER = "X-Distributor-Slug"
     membership = None
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        self.membership = (
-            DistributorEmployee.objects.select_related("distributor")
-            .filter(user=request.user, is_active=True)
-            .first()
+        memberships = DistributorEmployee.objects.select_related("distributor").filter(
+            user=request.user, is_active=True
         )
+        workspace_slug = (request.headers.get(self.WORKSPACE_HEADER) or "").strip()
+        if workspace_slug:
+            membership = memberships.filter(distributor__slug=workspace_slug).first()
+            if membership is None:
+                raise PermissionDenied("شما عضو شرکت پخش انتخاب‌شده نیستید.")
+        else:
+            candidates = list(memberships[:2])
+            if not candidates:
+                raise PermissionDenied("شما عضو یک شرکت پخش فعال نیستید.")
+            if len(candidates) > 1:
+                raise ValidationError(
+                    "چند شرکت پخش فعال دارید؛ برای انتخاب شرکت هدر X-Distributor-Slug را مشخص کنید."
+                )
+            membership = candidates[0]
+        self.membership = membership
         if self.membership is None or self.membership.distributor.status != Distributor.Status.ACTIVE:
             raise PermissionDenied("شما عضو یک شرکت پخش فعال نیستید.")
 
@@ -508,6 +522,9 @@ class DistributorReturnViewSet(DistributorAccessMixin, viewsets.ReadOnlyModelVie
 
 class CafeProcurementViewSet(viewsets.ViewSet):
     permission_classes = [permissions.IsAuthenticated]
+    PROCUREMENT_ROLES = frozenset(
+        {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}
+    )
     cafe = None
     membership = None
 
@@ -518,6 +535,8 @@ class CafeProcurementViewSet(viewsets.ViewSet):
         ).first()
         if self.membership is None or self.membership.cafe.status != Cafe.Status.ACTIVE:
             raise PermissionDenied("شما عضو این کافه فعال نیستید.")
+        if self.membership.role not in self.PROCUREMENT_ROLES:
+            raise PermissionDenied("فقط مدیر یا حسابدار کافه به این بخش دسترسی دارد.")
         self.cafe = self.membership.cafe
 
     def list(self, request, *args, **kwargs):
@@ -540,15 +559,12 @@ class CafeProcurementViewSet(viewsets.ViewSet):
         serializer = DistributorOrderCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         distributor = get_object_or_404(Distributor, pk=serializer.validated_data["distributor_id"], status=Distributor.Status.ACTIVE)
-        if self.membership.role not in {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}:
-            raise PermissionDenied("فقط مدیر یا حسابدار کافه می‌تواند سفارش خرید ثبت کند.")
         order = run_service(create_distributor_order,
             cafe=self.cafe, user=request.user, distributor=distributor,
             items=serializer.validated_data["items"],
             delivery_address=serializer.validated_data.get("delivery_address", ""),
             requested_delivery_date=serializer.validated_data.get("requested_delivery_date"),
             notes=serializer.validated_data.get("notes", ""),
-            shipping_fee=serializer.validated_data["shipping_fee"],
             idempotency_key=request.headers.get("Idempotency-Key", "")[:100],
         )
         return Response(DistributorOrderSerializer(order).data, status=status.HTTP_201_CREATED)
@@ -569,8 +585,6 @@ class CafeProcurementViewSet(viewsets.ViewSet):
         return Response(DistributorInvoiceSerializer(queryset, many=True).data)
 
     def receive(self, request, pk=None, **kwargs):
-        if self.membership.role not in {CafeEmployee.Role.MANAGER, CafeEmployee.Role.ACCOUNTANT}:
-            raise PermissionDenied("فقط مدیر یا حسابدار کافه می‌تواند دریافت کالا را تأیید کند.")
         order = get_object_or_404(DistributorOrder, pk=pk, cafe=self.cafe)
         updated = run_service(receive_distributor_order, order=order, user=request.user)
         return Response(DistributorOrderSerializer(updated).data)

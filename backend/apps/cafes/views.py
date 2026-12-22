@@ -2583,10 +2583,10 @@ class MenuPriceProposalViewSet(CafeAccessMixin, viewsets.ReadOnlyModelViewSet):
 
 
 class CafeCustomerLookupViewSet(CafeAccessMixin, viewsets.ViewSet):
-    """Phone-number lookup of platform customer profiles for POS staff.
+    """Exact phone-number lookup of platform customer profiles for POS staff.
 
-    Only an exact-enough phone fragment (at least 4 digits) is accepted so the
-    endpoint cannot be used to enumerate customers by name or username, and the
+    Only a complete mobile number is accepted so the endpoint cannot be used
+    to enumerate customers by phone fragments, name or username, and the
     response exposes only the display name and the phone number.
     """
 
@@ -2597,20 +2597,20 @@ class CafeCustomerLookupViewSet(CafeAccessMixin, viewsets.ViewSet):
             CafeEmployee.Role.ACCOUNTANT,
         }
     )
-    _DIGITS = str.maketrans(
-        "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"
-    )
 
     def list(self, request, *args, **kwargs):
         from apps.accounts.models import Customer
+        from apps.accounts.serializers import normalize_iran_mobile
 
-        query = (request.query_params.get("q") or "").strip().translate(self._DIGITS)
-        if len(query) < 4 or not query.isdigit():
+        query = (request.query_params.get("q") or "").strip()
+        try:
+            phone = normalize_iran_mobile(query)
+        except ValidationError:
             return Response([])
         customers = (
-            Customer.objects.filter(user__phone__icontains=query)
+            Customer.objects.filter(user__phone=phone)
             .select_related("user")
-            .order_by("user__phone", "id")[:10]
+            .order_by("id")[:1]
         )
         rows = []
         for customer in customers:

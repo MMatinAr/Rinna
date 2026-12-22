@@ -232,20 +232,27 @@ def _ensure_stock(variant: RoasteryProductVariant, quantity: int) -> None:
         )
 
 
+@transaction.atomic
 def add_to_cart(
     *, user, roastery_product_variant: RoasteryProductVariant, quantity: int, cafe=None
 ) -> RoasteryCart:
-    variant = roastery_product_variant
+    variant_id = roastery_product_variant.pk
     buyer_lookup = (
         {"cafe": cafe} if cafe is not None else {"customer": get_customer_profile(user)}
     )
     cart, _ = RoasteryCart.objects.get_or_create(
-        roastery=variant.roastery_product.roastery,
+        roastery_id=roastery_product_variant.roastery_product.roastery_id,
         status=RoasteryCart.Status.ACTIVE,
         defaults={"created_by_user": user},
         **buyer_lookup,
     )
-    item = cart.items.filter(roastery_product_variant=variant).first()
+    cart = RoasteryCart.objects.select_for_update().get(pk=cart.pk)
+    variant = _lock_variants([variant_id])[variant_id]
+    item = (
+        cart.items.select_for_update()
+        .filter(roastery_product_variant=variant)
+        .first()
+    )
     if item is None:
         _ensure_stock(variant, quantity)
         RoasteryCartItem.objects.create(
@@ -261,8 +268,16 @@ def add_to_cart(
     return cart
 
 
+@transaction.atomic
 def set_cart_item_quantity(*, item: RoasteryCartItem, quantity: int) -> RoasteryCartItem:
-    _ensure_stock(item.roastery_product_variant, quantity)
+    cart = RoasteryCart.objects.select_for_update().get(pk=item.cart_id)
+    if cart.status != RoasteryCart.Status.ACTIVE:
+        raise ValidationError("این سبد خرید دیگر فعال نیست.")
+    item = RoasteryCartItem.objects.select_for_update().get(pk=item.pk)
+    variant = _lock_variants([item.roastery_product_variant_id])[
+        item.roastery_product_variant_id
+    ]
+    _ensure_stock(variant, quantity)
     item.quantity = quantity
     item.save(update_fields=["quantity", "updated_at"])
     return item

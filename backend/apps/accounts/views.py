@@ -8,6 +8,7 @@ from rest_framework.views import APIView
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -87,6 +88,7 @@ class UserViewSet(viewsets.ModelViewSet):
     PUBLIC_ACTIONS = {
         "create",
         "login",
+        "logout",
         "refresh",
         "session_login",
         "register_verify",
@@ -107,6 +109,13 @@ class UserViewSet(viewsets.ModelViewSet):
             return []
         self.throttle_scope = scope
         return [ScopedRateThrottle()]
+
+    def perform_authentication(self, request):
+        if self.action == "logout":
+            # Logout authenticates by the refresh token in the body; an expired
+            # access token in the Authorization header must not block it.
+            return
+        super().perform_authentication(request)
 
     def get_permissions(self):
         if self.action in self.PUBLIC_ACTIONS:
@@ -206,7 +215,11 @@ class UserViewSet(viewsets.ModelViewSet):
     def refresh(self, request):
         """POST /auth/refresh/ — rotate the refresh token and mint an access token."""
         serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except TokenError as error:
+            # Blacklisted or expired refresh tokens are an auth failure, not a 500.
+            raise InvalidToken(error.args[0])
         return Response(serializer.validated_data)
 
     @action(detail=False, methods=["post"], url_path="logout", url_name="logout")

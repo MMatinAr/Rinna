@@ -6,6 +6,7 @@ from rest_framework import serializers
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import Customer
+from .services import blacklist_user_sessions
 
 User = get_user_model()
 
@@ -74,7 +75,12 @@ class LoginSerializer(serializers.Serializer):
 
         account = User.objects.filter(username__iexact=identifier).first()
         if account is None:
-            account = User.objects.filter(phone=identifier).first()
+            try:
+                phone = normalize_iran_mobile(identifier)
+            except serializers.ValidationError:
+                phone = None
+            if phone:
+                account = User.objects.filter(phone=phone).first()
 
         user = authenticate(
             request=self.context.get("request"),
@@ -121,7 +127,16 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["first_name", "last_name", "email", "phone"]
+        fields = ["first_name", "last_name", "email"]
+
+    def validate(self, attrs):
+        # The mobile number is a sign-in identifier; changing it needs OTP
+        # verification, so profile edits may not touch it at all.
+        if "phone" in self.initial_data:
+            raise serializers.ValidationError(
+                {"phone": "تغییر شماره موبایل از این مسیر مجاز نیست."}
+            )
+        return attrs
 
     def validate_email(self, value):
         value = normalize_email(value)
@@ -132,18 +147,6 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
             queryset = queryset.exclude(pk=self.instance.pk)
         if queryset.exists():
             raise serializers.ValidationError("این رایانامه قبلا ثبت شده است.")
-        return value
-
-    def validate_phone(self, value):
-        value = value.strip()
-        if not value:
-            return ""
-        value = normalize_iran_mobile(value)
-        queryset = User.objects.filter(phone=value)
-        if self.instance is not None:
-            queryset = queryset.exclude(pk=self.instance.pk)
-        if queryset.exists():
-            raise serializers.ValidationError("این شماره تماس قبلا ثبت شده است.")
         return value
 
 
@@ -204,6 +207,9 @@ class ChangePasswordSerializer(serializers.Serializer):
         user = self.context["request"].user
         user.set_password(self.validated_data["new_password"])
         user.save(update_fields=["password"])
+        # Changing the password must kill every earlier session, access tokens
+        # included, so a stolen token cannot outlive the change.
+        blacklist_user_sessions(user)
         return user
 
 

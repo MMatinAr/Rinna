@@ -6,6 +6,7 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.loader import MigrationLoader
@@ -32,7 +33,12 @@ from .models import (
     RoasteryPurchaseOrder,
     RoasteryShippingMethod,
 )
-from .services import add_to_cart, advance_order_status, ensure_owner_membership
+from .services import (
+    add_to_cart,
+    advance_order_status,
+    ensure_owner_membership,
+    set_cart_item_quantity,
+)
 
 User = get_user_model()
 
@@ -221,6 +227,49 @@ class AccessTests(RoasteryApiTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         self.assertIn("تعلیق", response.data["detail"])
+
+    def test_multi_membership_requires_workspace_header_and_uses_selected_roastery(self):
+        second = Roastery.objects.create(
+            owner=self.owner,
+            name="رستری دوم",
+            slug="second-roastery",
+            status=Roastery.Status.ACTIVE,
+        )
+        RoasteryEmployee.objects.create(
+            roastery=second,
+            user=self.owner,
+            role=RoasteryEmployee.Role.ADMIN,
+        )
+        self.authenticate(self.owner)
+
+        ambiguous = self.client.get(reverse("roastery-me"))
+        self.assertEqual(ambiguous.status_code, status.HTTP_400_BAD_REQUEST)
+
+        selected = self.client.get(
+            reverse("roastery-me"), HTTP_X_ROASTERY_SLUG="second-roastery"
+        )
+        self.assertEqual(selected.status_code, status.HTTP_200_OK)
+        self.assertEqual(selected.data["slug"], "second-roastery")
+
+        first = self.client.get(
+            reverse("roastery-me"), HTTP_X_ROASTERY_SLUG=self.roastery.slug
+        )
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(first.data["slug"], self.roastery.slug)
+
+        unknown = self.client.get(
+            reverse("roastery-me"), HTTP_X_ROASTERY_SLUG="not-mine"
+        )
+        self.assertEqual(unknown.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_workspace_header_must_match_membership_even_for_single_roastery(self):
+        self.authenticate(self.staff)
+
+        response = self.client.get(
+            reverse("roastery-me"), HTTP_X_ROASTERY_SLUG="not-mine"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
 
 class ProductTests(RoasteryApiTestCase):
@@ -2066,6 +2115,42 @@ class CartTests(RoasteryCommerceTestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("quantity", response.data)
         self.assertEqual(self.cart.items.get().quantity, 2)
+
+    def test_add_to_cart_uses_fresh_stock_and_rolls_back_on_rejection(self):
+        stale_variant = RoasteryProductVariant.objects.get(pk=self.variant.pk)
+        RoasteryProductVariant.objects.filter(pk=stale_variant.pk).update(
+            stock_quantity=1
+        )
+
+        with self.assertRaises(ValidationError):
+            add_to_cart(
+                user=self.other_buyer,
+                roastery_product_variant=stale_variant,
+                quantity=5,
+            )
+
+        self.assertFalse(
+            RoasteryCart.objects.filter(customer__user=self.other_buyer).exists()
+        )
+        self.assertFalse(
+            RoasteryCartItem.objects.filter(
+                roastery_product_variant=stale_variant,
+                cart__customer__user=self.other_buyer,
+            ).exists()
+        )
+
+    def test_set_cart_item_quantity_uses_fresh_stock(self):
+        item = self.cart.items.get()
+        stale_variant = item.roastery_product_variant
+        RoasteryProductVariant.objects.filter(pk=stale_variant.pk).update(
+            stock_quantity=1
+        )
+
+        with self.assertRaises(ValidationError):
+            set_cart_item_quantity(item=item, quantity=5)
+
+        item.refresh_from_db()
+        self.assertEqual(item.quantity, 2)
 
     def test_non_positive_quantity_is_rejected(self):
         response = self.add_item(quantity=0)

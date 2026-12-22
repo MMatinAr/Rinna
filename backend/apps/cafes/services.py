@@ -17,6 +17,7 @@ from django.utils.text import slugify
 from rest_framework.exceptions import ValidationError as APIValidationError
 
 from apps.accounts.serializers import normalize_email, normalize_iran_mobile
+from apps.accounts.services import blacklist_user_sessions as _blacklist_user_sessions
 from apps.commerce.units import convert_quantity
 from apps.notifications.models import SmsMessage
 from apps.notifications.services import queue_sms
@@ -210,26 +211,6 @@ def _log_employee_activity(*, membership, actor, action, details=None) -> None:
         action=action,
         details=details or {},
     )
-
-
-def _blacklist_user_sessions(user) -> int:
-    """Invalidate every outstanding token of one user, access tokens included."""
-    from rest_framework_simplejwt.token_blacklist.models import (
-        BlacklistedToken,
-        OutstandingToken,
-    )
-
-    revoked = 0
-    now = timezone.now()
-    # Access tokens are stateless; the custom JWT authentication compares the
-    # token's high-resolution issuance time with this marker so they die at once.
-    user.tokens_revoked_at = now
-    user.save(update_fields=["tokens_revoked_at"])
-    for token in OutstandingToken.objects.filter(user=user, expires_at__gt=now):
-        _blacklisted, created = BlacklistedToken.objects.get_or_create(token=token)
-        if created:
-            revoked += 1
-    return revoked
 
 
 def _issue_employee_invitation(*, membership, actor):
@@ -1237,6 +1218,94 @@ def place_cafe_order(*, cart: CafeCart, notes: str = "") -> CafeOrder:
     return order
 
 
+def _snapshot_menu_settings(cafe: Cafe, snapshot: dict) -> dict:
+    """Read the ordering settings that were public with the active snapshot."""
+    snapshot_settings = snapshot.get("settings")
+    if snapshot_settings is not None:
+        return snapshot_settings
+    # Legacy snapshots created before settings were frozen with the menu.
+    settings_obj = DigitalMenuSettings.objects.filter(cafe=cafe).first()
+    if settings_obj is None:
+        return {
+            "ordering_enabled": False,
+            "qr_mode": DigitalMenuSettings.QrMode.SINGLE,
+            "require_table_number": True,
+        }
+    from .serializers import PublicDigitalMenuSettingsSerializer
+
+    return PublicDigitalMenuSettingsSerializer(settings_obj).data
+
+
+def _snapshot_menu_products(snapshot: dict) -> dict:
+    products = {}
+    for category in snapshot.get("categories") or []:
+        for product in category.get("products") or []:
+            products[product.get("id")] = product
+    for product in snapshot.get("uncategorized_products") or []:
+        products[product.get("id")] = product
+    return products
+
+
+def _snapshot_order_line(cafe: Cafe, snapshot_product: dict, addon_ids):
+    """Resolve one public order line against the published snapshot."""
+    if snapshot_product.get("status") != CafeProduct.Status.PUBLISHED:
+        raise ValidationError({"cafe_product": "این محصول فعلاً قابل سفارش نیست."})
+    product = CafeProduct.objects.filter(
+        pk=snapshot_product.get("id"), cafe=cafe
+    ).first()
+    if product is None:
+        raise ValidationError({"cafe_product": "این محصول در منوی این کافه نیست."})
+    snapshot_addons = {
+        addon.get("id"): addon
+        for addon in (snapshot_product.get("addons") or [])
+    }
+    requested_ids = set(addon_ids or [])
+    if requested_ids - set(snapshot_addons):
+        raise ValidationError(
+            {"addon_ids": "افزودنی انتخاب‌شده برای این محصول مجاز نیست."}
+        )
+    for group in snapshot_product.get("companion_groups") or []:
+        option_ids = {
+            option.get("id") for option in (group.get("addons") or [])
+        }
+        if not option_ids:
+            continue
+        max_select = min(int(group.get("max_select") or 1), len(option_ids))
+        min_select = min(int(group.get("min_select") or 0), len(option_ids))
+        selected = len(requested_ids & option_ids)
+        if selected > max_select:
+            raise ValidationError(
+                {
+                    "addon_ids": (
+                        f"از گروه «{group.get('name')}» حداکثر {max_select} گزینه "
+                        "قابل انتخاب است."
+                    )
+                }
+            )
+        if selected < min_select:
+            raise ValidationError(
+                {
+                    "addon_ids": (
+                        f"از گروه «{group.get('name')}» حداقل {min_select} گزینه "
+                        "باید انتخاب شود."
+                    )
+                }
+            )
+    addons = []
+    for addon_id in sorted(requested_ids):
+        addon = Addon.objects.filter(pk=addon_id, cafe=cafe).first()
+        if addon is None:
+            raise ValidationError(
+                {"addon_ids": "افزودنی انتخاب‌شده برای این محصول مجاز نیست."}
+            )
+        addons.append((snapshot_addons[addon_id], addon))
+    unit_price = Decimal(str(snapshot_product.get("price"))) + sum(
+        (Decimal(str(snapshot_addon.get("price"))) for snapshot_addon, _ in addons),
+        Decimal("0.00"),
+    )
+    return product, addons, unit_price
+
+
 @transaction.atomic
 def create_public_cafe_order(
     *,
@@ -1246,7 +1315,7 @@ def create_public_cafe_order(
     table_token=None,
     notes: str = "",
 ) -> CafeOrder:
-    """Create an order from the public menu using server-owned prices and products."""
+    """Create an order from the published menu snapshot the guest actually saw."""
     cafe = Cafe.objects.select_for_update().get(pk=cafe.pk)
     if cafe.status != Cafe.Status.ACTIVE:
         raise ValidationError("این کافه فعال نیست.")
@@ -1254,12 +1323,14 @@ def create_public_cafe_order(
     active_publication = active_digital_menu_publication(cafe)
     if active_publication is None:
         raise ValidationError("منوی این کافه منتشر نشده است.")
-    menu_settings = DigitalMenuSettings.objects.get(cafe=cafe)
-    if not menu_settings.ordering_enabled:
+    snapshot = active_publication.snapshot or {}
+    menu_settings = _snapshot_menu_settings(cafe, snapshot)
+    if not menu_settings.get("ordering_enabled"):
         raise ValidationError("سفارش‌گیری آنلاین این کافه فعال نیست.")
 
     table = None
-    if menu_settings.qr_mode == DigitalMenuSettings.QrMode.PER_TABLE:
+    qr_mode = menu_settings.get("qr_mode") or DigitalMenuSettings.QrMode.SINGLE
+    if qr_mode == DigitalMenuSettings.QrMode.PER_TABLE:
         if not table_token:
             raise ValidationError({"table_token": "برای سفارش، QR اختصاصی میز را اسکن کنید."})
         table = table_by_qr_token(table_token)
@@ -1271,23 +1342,29 @@ def create_public_cafe_order(
         ).first()
         if table is None:
             raise ValidationError({"table_number": "شماره میز معتبر یا فعال نیست."})
-    elif menu_settings.require_table_number:
+    elif menu_settings.get("require_table_number", True):
         raise ValidationError({"table_number": "شماره میز را وارد کنید."})
 
     if not items:
         raise ValidationError({"items": "سبد سفارش خالی است."})
 
+    snapshot_products = _snapshot_menu_products(snapshot)
     order_lines = []
     subtotal = Decimal("0.00")
     for line in items:
-        product = _menu_product(cafe, line["cafe_product"])
-        addons = _chosen_addons(product, line.get("addon_ids", []))
+        snapshot_product = snapshot_products.get(line["cafe_product"])
+        if snapshot_product is None:
+            raise ValidationError({"cafe_product": "این محصول در منوی این کافه نیست."})
         quantity = line["quantity"]
         _ensure_item_quantity(quantity)
-        unit_price = _unit_price(product, addons)
+        product, addons, unit_price = _snapshot_order_line(
+            cafe, snapshot_product, line.get("addon_ids", [])
+        )
         line_total = unit_price * quantity
         subtotal += line_total
-        order_lines.append((product, addons, quantity, unit_price, line_total))
+        order_lines.append(
+            (product, snapshot_product, addons, quantity, unit_price, line_total)
+        )
 
     order = CafeOrder.objects.create(
         cafe=cafe,
@@ -1302,11 +1379,18 @@ def create_public_cafe_order(
     order.order_number = f"CF-{order.pk:06d}"
     order.save(update_fields=["order_number"])
 
-    for product, addons, quantity, unit_price, line_total in order_lines:
+    for (
+        product,
+        snapshot_product,
+        addons,
+        quantity,
+        unit_price,
+        line_total,
+    ) in order_lines:
         order_item = CafeOrderItem.objects.create(
             order=order,
             cafe_product=product,
-            product_title=product.name,
+            product_title=snapshot_product.get("name"),
             unit_price=unit_price,
             quantity=quantity,
             total_price=line_total,
@@ -1315,10 +1399,10 @@ def create_public_cafe_order(
             CafeOrderItemAddon(
                 order_item=order_item,
                 addon=addon,
-                addon_title=addon.name,
-                price=addon.price,
+                addon_title=snapshot_addon.get("name"),
+                price=Decimal(str(snapshot_addon.get("price"))),
             )
-            for addon in addons
+            for snapshot_addon, addon in addons
         ])
     return order
 
@@ -2540,7 +2624,6 @@ def set_cafe_order_payment(
             order_update_fields.append("shift")
     else:
         invoice.paid_at = None
-        invoice.shift = None
     order.save(update_fields=order_update_fields)
     invoice.save(
         update_fields=["status", "payment_method", "paid_at", "shift", "updated_at"]
@@ -3396,6 +3479,9 @@ def open_cafe_shift(
 ) -> CafeShift:
     if opening_cash < 0:
         raise ValidationError({"opening_cash": "موجودی اولیهٔ نقدی نمی‌تواند منفی باشد."})
+    # Serialize shift openings per cafe so the existence check and create are
+    # atomic against a concurrent open request for the same cashier.
+    Cafe.objects.select_for_update().get(pk=cafe.pk)
     if CafeShift.objects.filter(
         cafe=cafe, cashier=user, status=CafeShift.Status.OPEN
     ).exists():
