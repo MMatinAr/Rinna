@@ -7,9 +7,9 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('accounts', '0007_customuser_email_validation'),
-        ('cafes', '0029_repair_backfilled_digital_menu_snapshots'),
-        ('roasteries', '0019_roastery_instagram_url_roastery_website_url_and_more'),
+        ('accounts', '0008_customuser_role_registrationchallenge'),
+        ('cafes', '0031_cafepartnershiprequest_applicant'),
+        ('roasteries', '0020_roasterypartnershiprequest_applicant'),
     ]
 
     operations = [
