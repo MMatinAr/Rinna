@@ -1,0 +1,10 @@
+{% extends "admin/change_form.html" %}
+
+{% block submit_buttons_bottom %}
+  {% if original and original.status == "pending" %}
+    <div class="submit-row">
+      <button type="submit" formaction="approve/" class="default">قبول درخواست</button>
+      <button type="submit" formaction="reject/" class="deletelink">رد درخواست</button>
+    </div>
+  {% endif %}
+{% endblock %}

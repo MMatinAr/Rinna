@@ -326,6 +326,14 @@ class RoasteryPartnershipRequest(models.Model):
     manager_full_name = models.CharField(max_length=150)
     phone = models.CharField(max_length=20)
     city = models.CharField(max_length=120)
+    # Nullable only for requests created before sign-in was required.
+    applicant = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="roastery_partnership_requests",
+    )
     status = models.CharField(
         max_length=20, choices=Status.choices, default=Status.PENDING
     )

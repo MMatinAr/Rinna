@@ -1,25 +1,26 @@
-from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
 from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from .api_errors import run_service
 from .models import RoasteryPartnershipRequest
-from .serializers import (
-    RoasteryPartnershipRequestApproveSerializer,
-    RoasteryPartnershipRequestRejectSerializer,
-    RoasteryPartnershipRequestSerializer,
-)
+from .serializers import RoasteryPartnershipRequestSerializer
 from .services import approve_partnership_request, reject_partnership_request
 
 
 class AdminRoasteryPartnershipRequestViewSet(viewsets.ModelViewSet):
-    """Admin review of roastery partnership requests."""
+    """Admin review of roastery partnership requests.
+
+    The admin only accepts or rejects; the owner is the registered user whose
+    phone matches the request.
+    """
 
     serializer_class = RoasteryPartnershipRequestSerializer
     permission_classes = [permissions.IsAdminUser]
-    queryset = RoasteryPartnershipRequest.objects.select_related("reviewed_by")
+    queryset = RoasteryPartnershipRequest.objects.select_related(
+        "applicant", "reviewed_by"
+    )
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -38,41 +39,20 @@ class AdminRoasteryPartnershipRequestViewSet(viewsets.ModelViewSet):
             )
         return queryset
 
-    def get_serializer_class(self):
-        if self.action == "approve":
-            return RoasteryPartnershipRequestApproveSerializer
-        if self.action == "reject":
-            return RoasteryPartnershipRequestRejectSerializer
-        return RoasteryPartnershipRequestSerializer
-
-    @staticmethod
-    def _decide(service, **kwargs):
-        try:
-            return service(**kwargs)
-        except DjangoValidationError as error:
-            details = error.message_dict if hasattr(error, "error_dict") else error.messages
-            raise ValidationError(details) from error
-
     @action(detail=True, methods=["post"])
     def approve(self, request, pk=None):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        self._decide(
+        run_service(
             approve_partnership_request,
             partnership_request=self.get_object(),
             reviewer=request.user,
-            **serializer.validated_data,
         )
         return Response(RoasteryPartnershipRequestSerializer(self.get_object()).data)
 
     @action(detail=True, methods=["post"])
     def reject(self, request, pk=None):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        self._decide(
+        run_service(
             reject_partnership_request,
             partnership_request=self.get_object(),
             reviewer=request.user,
-            **serializer.validated_data,
         )
         return Response(RoasteryPartnershipRequestSerializer(self.get_object()).data)

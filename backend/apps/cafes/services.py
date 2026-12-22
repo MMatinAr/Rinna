@@ -92,16 +92,26 @@ def _lock_pending_request(partnership_request: CafePartnershipRequest):
 def approve_partnership_request(
     partnership_request: CafePartnershipRequest,
     *,
-    username: str,
     reviewer,
-    reason: str = "",
 ) -> Cafe:
-    """Create the cafe for an approved request and give its first manager access."""
+    """Create the cafe for an approved request and give its manager access.
+
+    The manager is the signed-in applicant; requests created before sign-in was
+    required fall back to the registered user whose phone matches the request.
+    """
     partnership_request = _lock_pending_request(partnership_request)
 
-    manager = get_user_model().objects.filter(username__iexact=username.strip()).first()
+    manager = partnership_request.applicant
     if manager is None:
-        raise ValidationError({"username": "کاربری با این نام کاربری یافت نشد."})
+        manager = (
+            get_user_model().objects.filter(phone=partnership_request.phone).first()
+        )
+    if manager is None:
+        raise ValidationError(
+            {"phone": "کاربری با این شماره در سامانه ثبت‌نام نکرده است."}
+        )
+    if not manager.is_active:
+        raise ValidationError({"applicant": "حساب کاربری متقاضی غیرفعال است."})
 
     cafe = Cafe.objects.create(
         name=partnership_request.cafe_name,
@@ -118,7 +128,7 @@ def approve_partnership_request(
     partnership_request.cafe = cafe
     partnership_request.reviewed_by = reviewer
     partnership_request.reviewed_at = timezone.now()
-    partnership_request.decision_reason = reason
+    partnership_request.decision_reason = ""
     partnership_request.save(
         update_fields=[
             "status",
@@ -137,14 +147,13 @@ def reject_partnership_request(
     partnership_request: CafePartnershipRequest,
     *,
     reviewer,
-    reason: str = "",
 ) -> CafePartnershipRequest:
     partnership_request = _lock_pending_request(partnership_request)
 
     partnership_request.status = CafePartnershipRequest.Status.REJECTED
     partnership_request.reviewed_by = reviewer
     partnership_request.reviewed_at = timezone.now()
-    partnership_request.decision_reason = reason
+    partnership_request.decision_reason = ""
     partnership_request.save(
         update_fields=[
             "status",
@@ -877,7 +886,11 @@ def table_qr_url(table: CafeTable) -> str:
     return f"{settings.FRONTEND_BASE_URL}/menu/{table.cafe.slug}?tableToken={table.qr_token}"
 
 
-def _hex_luminance(color: str) -> float:
+QR_CUSTOM_COLOR_MAX_LUMINANCE = 0.48
+
+
+def hex_color_luminance(color: str) -> float:
+    """Relative luminance of a #RRGGBB color (same threshold as the frontend)."""
     try:
         channels = [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
         linear = [
@@ -909,13 +922,13 @@ def _digital_menu_qr_png(cafe: Cafe, data: str) -> bytes:
         elif background_mode == DigitalMenuSettings.QrBackgroundMode.CUSTOM:
             background = menu_settings.qr_custom_background or "white"
     if transparent:
-        if _hex_luminance(foreground) > 0.48:
+        if hex_color_luminance(foreground) > QR_CUSTOM_COLOR_MAX_LUMINANCE:
             foreground = "#171717"
     else:
-        background_luminance = _hex_luminance(background) if str(background).startswith("#") else 1.0
+        background_luminance = hex_color_luminance(background) if str(background).startswith("#") else 1.0
         # Always preserve a strong foreground/background contrast for reliable scanning.
         foreground = "#ffffff" if background_luminance < 0.35 else (
-            foreground if _hex_luminance(foreground) <= 0.48 else "#171717"
+            foreground if hex_color_luminance(foreground) <= QR_CUSTOM_COLOR_MAX_LUMINANCE else "#171717"
         )
     qr = qrcode.QRCode(
         error_correction=qrcode.constants.ERROR_CORRECT_H,
@@ -2371,14 +2384,18 @@ def advance_cafe_order_status(
         _return_order_inventory(order=order, user=user)
 
     order.status = new_status
-    order.save(
-        update_fields=[
-            "status",
-            "inventory_deducted_at",
-            "inventory_returned_at",
-            "updated_at",
-        ]
-    )
+    update_fields = [
+        "status",
+        "inventory_deducted_at",
+        "inventory_returned_at",
+        "updated_at",
+    ]
+    if order.shift_id is None and user is not None:
+        open_shift = _user_open_shift(order.cafe, user, lock=False)
+        if open_shift is not None:
+            order.shift = open_shift
+            update_fields.append("shift")
+    order.save(update_fields=update_fields)
     return order
 
 
@@ -2431,11 +2448,17 @@ def accept_cafe_order(*, order: CafeOrder, user=None) -> CafeInvoice:
     }:
         raise ValidationError("این سفارش قابل تأیید نیست.")
 
+    open_shift = _user_open_shift(order.cafe, user, lock=False)
+    if order.shift_id is None and open_shift is not None:
+        order.shift = open_shift
+        order.save(update_fields=["shift", "updated_at"])
+
     invoice = CafeInvoice.objects.select_for_update().filter(order=order).first()
     if invoice is None:
         invoice = CafeInvoice.objects.create(
             cafe=order.cafe,
             order=order,
+            shift=open_shift,
             invoice_number=f"TEMP-{uuid4().hex[:24]}",
             status=CafeInvoice.Status.PENDING_PAYMENT,
             subtotal=order.subtotal,
@@ -2444,6 +2467,9 @@ def accept_cafe_order(*, order: CafeOrder, user=None) -> CafeInvoice:
         )
         invoice.invoice_number = f"RIN-{invoice.pk:07d}"
         invoice.save(update_fields=["invoice_number", "updated_at"])
+    elif invoice.shift_id is None and open_shift is not None:
+        invoice.shift = open_shift
+        invoice.save(update_fields=["shift", "updated_at"])
     _ensure_invoice_items_for_order(invoice, order)
     return invoice
 
@@ -2478,33 +2504,45 @@ def set_cafe_order_payment(
         invoice.shift_id,
         open_shift_candidate.pk if open_shift_candidate is not None else None,
     )
+    target_shift = None
+    if open_shift_candidate is not None:
+        locked_target = locked_shifts.get(open_shift_candidate.pk)
+        if locked_target is not None and locked_target.status == CafeShift.Status.OPEN:
+            target_shift = locked_target
     if invoice.shift_id:
         current_shift = locked_shifts.get(invoice.shift_id)
         if current_shift is None or current_shift.status != CafeShift.Status.OPEN:
-            raise ValidationError(
-                "این فاکتور در شیفت بسته‌شده ثبت شده و قابل تغییر نیست."
-            )
+            # Paid invoices in a closed shift are immutable. An unpaid invoice
+            # left over from a closed shift may only be settled in a new open shift.
+            if (
+                not paid
+                or invoice.status == CafeInvoice.Status.PAID
+                or target_shift is None
+            ):
+                raise ValidationError(
+                    "این فاکتور در شیفت بسته‌شده ثبت شده و قابل تغییر نیست."
+                )
     if invoice.refunds.exists():
         raise ValidationError("برای فاکتور دارای مرجوعی، تغییر وضعیت پرداخت مجاز نیست.")
     _ensure_invoice_items_for_order(invoice, order)
     order.payment_status = (
         CafeOrder.PaymentStatus.PAID if paid else CafeOrder.PaymentStatus.UNPAID
     )
-    order.save(update_fields=["payment_status", "updated_at"])
+    order_update_fields = ["payment_status", "updated_at"]
     invoice.status = (
         CafeInvoice.Status.PAID if paid else CafeInvoice.Status.PENDING_PAYMENT
     )
     if paid:
         invoice.paid_at = timezone.now()
         invoice.payment_method = resolved_payment_method
-        invoice.shift = None
-        if open_shift_candidate is not None:
-            target_shift = locked_shifts.get(open_shift_candidate.pk)
-            if target_shift is not None and target_shift.status == CafeShift.Status.OPEN:
-                invoice.shift = target_shift
+        invoice.shift = target_shift
+        if target_shift is not None and order.shift_id is None:
+            order.shift = target_shift
+            order_update_fields.append("shift")
     else:
         invoice.paid_at = None
         invoice.shift = None
+    order.save(update_fields=order_update_fields)
     invoice.save(
         update_fields=["status", "payment_method", "paid_at", "shift", "updated_at"]
     )
@@ -2637,9 +2675,11 @@ def create_manual_cafe_invoice(
         raise ValidationError(
             {"discount_value": "برای بدون تخفیف، مقدار تخفیف باید صفر باشد."}
         )
+    open_shift = _user_open_shift(cafe, user, lock=False)
     invoice = CafeInvoice.objects.create(
         cafe=cafe,
         order=None,
+        shift=open_shift,
         invoice_number=f"TEMP-{uuid4().hex[:24]}",
         status=CafeInvoice.Status.PENDING_PAYMENT,
         discount_type=discount_type,
@@ -2910,17 +2950,20 @@ def checkout_cafe_invoice(
         invoice.shift_id,
         open_shift_candidate.pk if open_shift_candidate is not None else None,
     )
-    if invoice.shift_id:
-        current_shift = locked_shifts.get(invoice.shift_id)
-        if current_shift is None or current_shift.status != CafeShift.Status.OPEN:
-            raise ValidationError(
-                "این فاکتور در شیفت بسته‌شده ثبت شده و قابل تغییر نیست."
-            )
     open_shift = None
     if open_shift_candidate is not None:
         target_shift = locked_shifts.get(open_shift_candidate.pk)
         if target_shift is not None and target_shift.status == CafeShift.Status.OPEN:
             open_shift = target_shift
+    if invoice.shift_id:
+        current_shift = locked_shifts.get(invoice.shift_id)
+        if current_shift is None or current_shift.status != CafeShift.Status.OPEN:
+            # An unpaid invoice left over from a closed shift can only be settled
+            # in a new open shift, where it belongs to that new shift.
+            if open_shift is None:
+                raise ValidationError(
+                    "این فاکتور در شیفت بسته‌شده ثبت شده و قابل تغییر نیست."
+                )
 
     _recalculate_invoice_totals(invoice)
     if order is None:
@@ -3088,9 +3131,12 @@ def void_cafe_invoice(*, invoice: CafeInvoice, user, reason: str = "") -> CafeIn
     if invoice.shift_id:
         shift = _lock_shifts(invoice.shift_id).get(invoice.shift_id)
         if shift is None or shift.status != CafeShift.Status.OPEN:
-            raise ValidationError(
-                "این فاکتور در شیفت بسته‌شده ثبت شده و قابل ابطال نیست."
-            )
+            # Paid invoices in a closed shift are immutable; an unpaid invoice
+            # never contributed to that shift's totals and may still be voided.
+            if invoice.status == CafeInvoice.Status.PAID:
+                raise ValidationError(
+                    "این فاکتور در شیفت بسته‌شده ثبت شده و قابل ابطال نیست."
+                )
     if invoice.refunds.exists():
         raise ValidationError("فاکتور دارای مرجوعی قابل ابطال نیست.")
 

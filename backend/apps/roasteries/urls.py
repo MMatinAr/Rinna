@@ -87,6 +87,11 @@ urlpatterns = [
         name="roastery-partnership-request-create",
     ),
     path(
+        "partnership-requests/me/",
+        PublicRoasteryPartnershipRequestViewSet.as_view({"get": "me"}),
+        name="roastery-partnership-request-me",
+    ),
+    path(
         "orders/",
         RoasteryOrderViewSet.as_view({"get": "list"}),
         name="roastery-order-list",

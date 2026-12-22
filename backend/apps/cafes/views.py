@@ -67,6 +67,7 @@ from .models import (
     Ingredient,
     InventoryTransaction,
     CafeOperationalSettings,
+    CafePartnershipRequest,
     MenuPriceProposal,
     ProductCategory,
     ProductRecipeItem,
@@ -91,6 +92,7 @@ from .serializers import (
     CafeEmployeeSerializer,
     CafeEmployeeUpdateSerializer,
     CafePartnershipRequestCreateSerializer,
+    CafePartnershipRequestSerializer,
     CafeProductAddonSerializer,
     CafeProductCompanionGroupSerializer,
     CafeProductSerializer,
@@ -266,6 +268,7 @@ class CafeAccessMixin:
     read_roles = None
     action_write_roles = {}
     action_read_roles = {}
+    allow_without_open_shift_actions = frozenset()
 
     def can_write(self, membership):
         allowed = self.action_write_roles.get(self.action, self.write_roles)
@@ -274,6 +277,21 @@ class CafeAccessMixin:
     def can_read(self, membership):
         allowed = self.action_read_roles.get(self.action, self.read_roles)
         return allowed is None or membership.role in allowed
+
+    def _ensure_cashier_has_open_shift(self, membership, request):
+        if membership.role != CafeEmployee.Role.CASHIER:
+            return
+        if self.action in self.allow_without_open_shift_actions:
+            return
+        has_open_shift = CafeShift.objects.filter(
+            cafe=membership.cafe,
+            cashier=request.user,
+            status=CafeShift.Status.OPEN,
+        ).exists()
+        if not has_open_shift:
+            raise PermissionDenied(
+                "شیفت فعالی ندارید. برای دسترسی به پنل ابتدا شیفت خود را شروع کنید."
+            )
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -297,6 +315,7 @@ class CafeAccessMixin:
         if is_write and not self.can_write(membership):
             raise PermissionDenied("فقط مدیر کافه یا نقش‌های مجاز می‌توانند این عملیات را انجام دهند.")
 
+        self._ensure_cashier_has_open_shift(membership, request)
         self.membership = membership
 
     def get_serializer_context(self):
@@ -617,24 +636,48 @@ class CafeTableViewSet(CafeAccessMixin, viewsets.ModelViewSet):
 
 
 class PublicCafePartnershipRequestViewSet(viewsets.ModelViewSet):
-    """Anonymous submission of a cafe partnership request; only create is routed."""
+    """Signed-in user's cafe partnership request; only create and me are routed."""
 
-    permission_classes = [permissions.AllowAny]
-    authentication_classes = []
+    permission_classes = [permissions.IsAuthenticated]
     serializer_class = CafePartnershipRequestCreateSerializer
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "cafe-partnership-requests"
 
+    def get_throttles(self):
+        if self.action != "create":
+            return []
+        return super().get_throttles()
+
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        partnership_request = serializer.save()
+        partnership_request = serializer.save(applicant=request.user)
         return Response(
             {
                 "request_id": partnership_request.id,
                 "status": partnership_request.status,
+                "detail": "درخواست همکاری کافه ثبت شد و در انتظار بررسی مدیر است.",
             },
             status=status.HTTP_201_CREATED,
+        )
+
+    def me(self, request):
+        """GET /cafe/partnership-requests/me/ — the caller's latest request."""
+        latest = (
+            CafePartnershipRequest.objects.filter(applicant=request.user)
+            .select_related("applicant", "reviewed_by")
+            .order_by("-created_at", "-id")
+            .first()
+        )
+        return Response(
+            {
+                "has_request": latest is not None,
+                "request": (
+                    CafePartnershipRequestSerializer(latest).data
+                    if latest is not None
+                    else None
+                ),
+            }
         )
 
 
@@ -1300,6 +1343,7 @@ class CafeShiftViewSet(CafeAccessMixin, viewsets.ModelViewSet):
         {CafeEmployee.Role.MANAGER, CafeEmployee.Role.CASHIER}
     )
     action_write_roles = {"finalize": frozenset({CafeEmployee.Role.MANAGER})}
+    allow_without_open_shift_actions = frozenset({"create", "current"})
 
     def get_queryset(self):
         queryset = (
@@ -1852,6 +1896,11 @@ class CafeOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             if order_status not in CafeOrder.Status.values:
                 raise ValidationError({"status": "وضعیت سفارش معتبر نیست."})
             queryset = queryset.filter(status=order_status)
+        shift_id = self.request.query_params.get("shiftId")
+        if shift_id:
+            if not shift_id.isdigit():
+                raise ValidationError({"shiftId": "شناسه شیفت معتبر نیست."})
+            queryset = queryset.filter(shift_id=int(shift_id))
         return queryset
 
     @action(detail=True, methods=["post"], url_path="accept", url_name="accept")
@@ -1867,6 +1916,7 @@ class CafeOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
             advance_cafe_order_status,
             order=self.get_object(),
             new_status=CafeOrder.Status.REJECTED,
+            user=request.user,
         )
         return Response(self.get_serializer(order).data)
 

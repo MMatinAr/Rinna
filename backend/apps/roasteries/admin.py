@@ -10,7 +10,12 @@ from .models import (
     RoasteryPurchaseOrderItem,
     RoasteryShippingMethod,
 )
-from .services import ensure_owner_membership
+from .admin_mixins import PartnershipRequestReviewMixin
+from .services import (
+    approve_partnership_request,
+    ensure_owner_membership,
+    reject_partnership_request,
+)
 
 
 @admin.register(Roastery)
@@ -71,11 +76,40 @@ class RoasteryShippingMethodAdmin(admin.ModelAdmin):
 
 
 @admin.register(RoasteryPartnershipRequest)
-class RoasteryPartnershipRequestAdmin(admin.ModelAdmin):
-    list_display = ["roastery_name", "manager_full_name", "phone", "city", "status"]
+class RoasteryPartnershipRequestAdmin(
+    PartnershipRequestReviewMixin, admin.ModelAdmin
+):
+    list_display = [
+        "roastery_name",
+        "manager_full_name",
+        "phone",
+        "city",
+        "applicant",
+        "status",
+    ]
     list_filter = ["status", "city"]
-    search_fields = ["roastery_name", "manager_full_name", "phone"]
-    readonly_fields = ["created_at", "updated_at"]
+    search_fields = [
+        "roastery_name",
+        "manager_full_name",
+        "phone",
+        "applicant__username",
+    ]
+    readonly_fields = [
+        "roastery_name",
+        "manager_full_name",
+        "phone",
+        "city",
+        "applicant",
+        "status",
+        "roastery",
+        "reviewed_by",
+        "reviewed_at",
+        "created_at",
+        "updated_at",
+    ]
+    fields = readonly_fields
+    approve_service = staticmethod(approve_partnership_request)
+    reject_service = staticmethod(reject_partnership_request)
 
 
 class RoasteryPurchaseOrderItemInline(admin.TabularInline):

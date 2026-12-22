@@ -920,6 +920,7 @@ class TableTests(CafeApiTestCase):
 
 class PartnershipRequestSubmissionTests(CafeApiTestCase):
     url = reverse("cafe-partnership-request-create")
+    me_url = reverse("cafe-partnership-request-me")
     payload = {
         "cafe_name": "کافه کوهستان",
         "manager_full_name": "سارا محمدی",
@@ -930,17 +931,34 @@ class PartnershipRequestSubmissionTests(CafeApiTestCase):
     def setUp(self):
         super().setUp()
         cache.clear()
+        self.applicant = User.objects.create_user(
+            username="applicant_user",
+            password="Applicant-pass-26",
+            phone="09121234567",
+        )
+        self.authenticate(self.applicant)
 
     def submit(self, **overrides):
         return self.client.post(self.url, {**self.payload, **overrides}, format="json")
 
-    def test_anonymous_applicant_submits_request(self):
+    def test_anonymous_applicant_is_rejected(self):
+        self.authenticate(None)
+
         response = self.submit()
 
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertFalse(CafePartnershipRequest.objects.exists())
+
+    def test_registered_user_submits_request(self):
+        self.assertEqual(self.applicant.role, User.Role.USER)
+
+        response = self.submit()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         partnership_request = CafePartnershipRequest.objects.get()
         self.assertEqual(response.data["request_id"], partnership_request.id)
         self.assertEqual(response.data["status"], "pending")
+        self.assertEqual(partnership_request.applicant, self.applicant)
         self.assertEqual(
             partnership_request.status, CafePartnershipRequest.Status.PENDING
         )
@@ -957,6 +975,12 @@ class PartnershipRequestSubmissionTests(CafeApiTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(CafePartnershipRequest.objects.get().phone, "09121234567")
+
+    def test_phone_different_from_account_still_links_the_applicant(self):
+        response = self.submit(phone="09351234567")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(CafePartnershipRequest.objects.get().applicant, self.applicant)
 
     def test_invalid_phone_is_rejected(self):
         response = self.submit(phone="12345")
@@ -978,6 +1002,80 @@ class PartnershipRequestSubmissionTests(CafeApiTestCase):
                 self.assertIn(field, response.data)
         self.assertFalse(CafePartnershipRequest.objects.exists())
 
+    def test_duplicate_pending_request_is_rejected(self):
+        first = self.submit()
+        second = self.submit()
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(CafePartnershipRequest.objects.count(), 1)
+
+    def test_rejected_request_allows_a_new_submission(self):
+        rejected = CafePartnershipRequest.objects.create(
+            cafe_name="کافه قدیمی",
+            manager_full_name="سارا محمدی",
+            phone="09121234567",
+            city="تهران",
+            applicant=self.applicant,
+            status=CafePartnershipRequest.Status.REJECTED,
+            reviewed_by=self.outsider,
+            reviewed_at=timezone.now(),
+        )
+        self.assertTrue(rejected.pk)
+
+        response = self.submit()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(CafePartnershipRequest.objects.count(), 2)
+
+    def test_me_returns_only_the_callers_latest_request(self):
+        other = User.objects.create_user(
+            username="other_applicant",
+            password="Other-pass-2026",
+            phone="09350000000",
+        )
+        CafePartnershipRequest.objects.create(
+            cafe_name="کافه دیگر",
+            manager_full_name="علی رضایی",
+            phone="09350000000",
+            city="اصفهان",
+            applicant=other,
+        )
+        CafePartnershipRequest.objects.create(
+            cafe_name="کافه قبلی",
+            manager_full_name="سارا محمدی",
+            phone="09121234567",
+            city="تهران",
+            applicant=self.applicant,
+            status=CafePartnershipRequest.Status.REJECTED,
+            reviewed_by=self.outsider,
+            reviewed_at=timezone.now() - timedelta(days=1),
+        )
+        latest = self.submit()
+        latest_request = CafePartnershipRequest.objects.get(pk=latest.data["request_id"])
+
+        response = self.client.get(self.me_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data["has_request"])
+        self.assertEqual(response.data["request"]["id"], latest_request.id)
+        self.assertEqual(response.data["request"]["applicant"], "applicant_user")
+        self.assertNotEqual(response.data["request"]["cafe_name"], "کافه دیگر")
+
+    def test_me_without_a_request_returns_null(self):
+        response = self.client.get(self.me_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(response.data["has_request"])
+        self.assertIsNone(response.data["request"])
+
+    def test_me_requires_authentication(self):
+        self.authenticate(None)
+
+        response = self.client.get(self.me_url)
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
     def test_listing_requests_is_not_routed(self):
         response = self.client.get(self.url)
 
@@ -991,7 +1089,9 @@ class PartnershipRequestAdminTests(CafeApiTestCase):
             username="platform_admin", password="Admin-pass-2026", is_staff=True
         )
         self.applicant = User.objects.create_user(
-            username="applicant", password="Applicant-pass-26"
+            username="applicant",
+            password="Applicant-pass-26",
+            phone="09121234567",
         )
         self.partnership_request = CafePartnershipRequest.objects.create(
             cafe_name="کافه کوهستان",
@@ -1082,7 +1182,7 @@ class PartnershipRequestAdminTests(CafeApiTestCase):
     def test_approval_creates_active_cafe_with_manager_membership(self):
         self.authenticate(self.admin_user)
 
-        response = self.approve(username="applicant", reason="مدارک کامل است")
+        response = self.approve()
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.partnership_request.refresh_from_db()
@@ -1092,7 +1192,7 @@ class PartnershipRequestAdminTests(CafeApiTestCase):
         )
         self.assertEqual(self.partnership_request.reviewed_by, self.admin_user)
         self.assertIsNotNone(self.partnership_request.reviewed_at)
-        self.assertEqual(self.partnership_request.decision_reason, "مدارک کامل است")
+        self.assertEqual(self.partnership_request.decision_reason, "")
         self.assertEqual(cafe.name, "کافه کوهستان")
         self.assertEqual(cafe.city, "تهران")
         self.assertEqual(cafe.status, "active")
@@ -1106,7 +1206,7 @@ class PartnershipRequestAdminTests(CafeApiTestCase):
 
     def test_approved_manager_can_open_the_workspace(self):
         self.authenticate(self.admin_user)
-        self.approve(username="applicant")
+        self.approve()
         self.partnership_request.refresh_from_db()
 
         self.authenticate(self.applicant)
@@ -1117,29 +1217,49 @@ class PartnershipRequestAdminTests(CafeApiTestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["name"], "کافه کوهستان")
 
-    def test_approval_requires_username(self):
+    def test_approval_requires_registered_user_with_request_phone(self):
         self.authenticate(self.admin_user)
+        User.objects.filter(pk=self.applicant.pk).update(phone="")
 
-        response = self.approve(reason="بدون نام کاربری")
+        response = self.approve()
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("username", response.data)
+        self.assertIn("phone", response.data)
         self.assert_still_pending()
 
-    def test_approval_rejects_unknown_username(self):
+    def test_approval_uses_the_linked_applicant_even_if_request_phone_differs(self):
+        self.partnership_request.applicant = self.applicant
+        self.partnership_request.phone = "09351234567"
+        self.partnership_request.save(update_fields=["applicant", "phone", "updated_at"])
         self.authenticate(self.admin_user)
 
-        response = self.approve(username="ghost")
+        response = self.approve()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.partnership_request.refresh_from_db()
+        cafe = self.partnership_request.cafe
+        self.assertEqual(cafe.mobile_phone, "09351234567")
+        membership = CafeEmployee.objects.get(cafe=cafe)
+        self.assertEqual(membership.user, self.applicant)
+        self.assertEqual(membership.role, CafeEmployee.Role.MANAGER)
+
+    def test_inactive_applicant_cannot_be_approved(self):
+        self.partnership_request.applicant = self.applicant
+        self.partnership_request.save(update_fields=["applicant", "updated_at"])
+        User.objects.filter(pk=self.applicant.pk).update(is_active=False)
+        self.authenticate(self.admin_user)
+
+        response = self.approve()
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("username", response.data)
+        self.assertIn("applicant", response.data)
         self.assert_still_pending()
 
     def test_request_cannot_be_decided_twice(self):
         self.authenticate(self.admin_user)
-        self.reject(reason="ناقص")
+        self.reject()
 
-        response = self.approve(username="applicant")
+        response = self.approve()
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.partnership_request.refresh_from_db()
@@ -1151,7 +1271,7 @@ class PartnershipRequestAdminTests(CafeApiTestCase):
     def test_rejection_keeps_request_without_cafe(self):
         self.authenticate(self.admin_user)
 
-        response = self.reject(reason="شماره تماس نامعتبر است")
+        response = self.reject()
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.partnership_request.refresh_from_db()
@@ -1160,16 +1280,14 @@ class PartnershipRequestAdminTests(CafeApiTestCase):
         )
         self.assertIsNone(self.partnership_request.cafe)
         self.assertEqual(self.partnership_request.reviewed_by, self.admin_user)
-        self.assertEqual(
-            self.partnership_request.decision_reason, "شماره تماس نامعتبر است"
-        )
+        self.assertEqual(self.partnership_request.decision_reason, "")
         self.assertFalse(Cafe.objects.filter(name="کافه کوهستان").exists())
 
     def test_approval_generates_a_unique_slug(self):
         Cafe.objects.create(name="کافه کوهستان", slug="کافه-کوهستان")
         self.authenticate(self.admin_user)
 
-        response = self.approve(username="applicant")
+        response = self.approve()
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.partnership_request.refresh_from_db()
@@ -1177,7 +1295,7 @@ class PartnershipRequestAdminTests(CafeApiTestCase):
 
     def test_approved_cafe_cannot_be_deleted(self):
         self.authenticate(self.admin_user)
-        self.approve(username="applicant")
+        self.approve()
         self.partnership_request.refresh_from_db()
 
         with self.assertRaises(ProtectedError):
@@ -1188,6 +1306,41 @@ class PartnershipRequestAdminTests(CafeApiTestCase):
             CafePartnershipRequest.objects.filter(
                 pk=self.partnership_request.pk
             ).update(status=CafePartnershipRequest.Status.REJECTED)
+
+    def test_django_admin_change_page_has_only_decision_buttons(self):
+        self.admin_user.is_superuser = True
+        self.admin_user.save(update_fields=["is_superuser"])
+        self.client.force_login(self.admin_user)
+
+        response = self.client.get(
+            reverse(
+                "admin:cafes_cafepartnershiprequest_change",
+                args=[self.partnership_request.id],
+            )
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertContains(response, "قبول درخواست")
+        self.assertContains(response, "رد درخواست")
+        self.assertNotContains(response, 'name="cafe_name"')
+
+    def test_django_admin_approve_view_decides_request(self):
+        self.admin_user.is_superuser = True
+        self.admin_user.save(update_fields=["is_superuser"])
+        self.client.force_login(self.admin_user)
+
+        response = self.client.post(
+            reverse(
+                "admin:cafes_cafepartnershiprequest_approve",
+                args=[self.partnership_request.id],
+            )
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_302_FOUND)
+        self.partnership_request.refresh_from_db()
+        self.assertEqual(
+            self.partnership_request.status, CafePartnershipRequest.Status.APPROVED
+        )
 
     def test_database_rejects_approval_without_cafe(self):
         with self.assertRaises(IntegrityError), transaction.atomic():
@@ -2037,6 +2190,108 @@ class TableQrTests(CafeApiTestCase):
         self.assertEqual(response["Content-Type"], "image/png")
         self.assertTrue(response.content.startswith(bytes([137, 80, 78, 71])))
 
+    def _qr_colors(self, response):
+        from PIL import Image
+
+        image = Image.open(BytesIO(response.content)).convert("RGB")
+        return {color for _, color in image.getcolors(maxcolors=image.width * image.height)}
+
+    def test_custom_qr_color_and_background_are_saved_and_rendered(self):
+        self.authenticate(self.manager)
+
+        response = self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {
+                "qr_color_mode": "custom",
+                "qr_custom_color": "#123456",
+                "qr_background_mode": "custom",
+                "qr_custom_background": "#f5f5f5",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        settings_obj = DigitalMenuSettings.objects.get(cafe=self.cafe)
+        self.assertEqual(settings_obj.qr_custom_color, "#123456")
+        self.assertEqual(settings_obj.qr_custom_background, "#f5f5f5")
+        qr_response = self.client.get(self.url("cafe-digital-menu-qr"))
+        colors = self._qr_colors(qr_response)
+        self.assertIn((0x12, 0x34, 0x56), colors)
+        self.assertIn((0xF5, 0xF5, 0xF5), colors)
+
+    def test_custom_qr_color_must_be_dark_enough(self):
+        self.authenticate(self.manager)
+
+        for color in ("#ffffff", "#fff59d"):
+            with self.subTest(color=color):
+                response = self.client.patch(
+                    self.url("cafe-digital-menu-settings"),
+                    {"qr_color_mode": "custom", "qr_custom_color": color},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("qr_custom_color", response.data)
+
+    def test_switching_to_custom_rejects_low_contrast_saved_color(self):
+        DigitalMenuSettings.objects.create(
+            cafe=self.cafe,
+            qr_color_mode=DigitalMenuSettings.QrColorMode.BRAND,
+            qr_custom_color="#ffffff",
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {"qr_color_mode": "custom"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("qr_custom_color", response.data)
+
+    def test_custom_qr_background_must_be_hex(self):
+        self.authenticate(self.manager)
+
+        response = self.client.patch(
+            self.url("cafe-digital-menu-settings"),
+            {"qr_background_mode": "custom", "qr_custom_background": "white"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("qr_custom_background", response.data)
+
+    def test_dark_qr_background_uses_white_modules(self):
+        DigitalMenuSettings.objects.create(
+            cafe=self.cafe,
+            qr_background_mode=DigitalMenuSettings.QrBackgroundMode.BLACK,
+            qr_color_mode=DigitalMenuSettings.QrColorMode.BLACK,
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.get(self.url("cafe-digital-menu-qr"))
+
+        colors = self._qr_colors(response)
+        self.assertIn((0x17, 0x17, 0x17), colors)
+        self.assertIn((255, 255, 255), colors)
+
+    def test_transparent_qr_background_has_alpha(self):
+        from PIL import Image
+
+        DigitalMenuSettings.objects.create(
+            cafe=self.cafe,
+            qr_background_mode=DigitalMenuSettings.QrBackgroundMode.TRANSPARENT,
+            qr_color_mode=DigitalMenuSettings.QrColorMode.CUSTOM,
+            qr_custom_color="#123456",
+        )
+        self.authenticate(self.manager)
+
+        response = self.client.get(self.url("cafe-digital-menu-qr"))
+
+        image = Image.open(BytesIO(response.content)).convert("RGBA")
+        self.assertEqual(image.getpixel((0, 0))[3], 0)
+        self.assertIn((0x12, 0x34, 0x56, 255), set(image.getdata()))
+
     def test_qr_address_points_at_the_front_end_page(self):
         self.authenticate(self.manager)
 
@@ -2574,6 +2829,12 @@ class CartOrderTests(CafeApiTestCase):
         )
         CafeEmployee.objects.create(
             cafe=self.cafe, user=cashier, role=CafeEmployee.Role.CASHIER
+        )
+        CafeShift.objects.create(
+            cafe=self.cafe,
+            cashier=cashier,
+            opening_cash=Decimal("0.00"),
+            started_at=timezone.now(),
         )
         order = self._place_order()
         self._advance_to_served(order)
@@ -4045,7 +4306,7 @@ class ShiftExpenseReportTests(CafeApiTestCase):
             {"counted_cash": "160000.00"},
             format="json",
         )
-        self.assertEqual(reopen_close.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(reopen_close.status_code, status.HTTP_403_FORBIDDEN)
 
         cashier_finalize = self.client.post(
             self.url("cafe-shift-finalize", pk=shift_id)
@@ -4068,11 +4329,23 @@ class ShiftExpenseReportTests(CafeApiTestCase):
         again = self.client.post(self.url("cafe-shift-finalize", pk=shift_id))
         self.assertEqual(again.status_code, status.HTTP_400_BAD_REQUEST)
 
-        # With no open shift, payment is still allowed but stays unlinked.
-        unlinked = self._accept_and_pay(self._order("20000.00"), "card")
+        # With no open shift, manager payment stays unlinked, while cashier is locked out.
+        self.authenticate(self.cashier)
+        no_shift_order = self._order("20000.00")
+        self.assertEqual(
+            self.client.post(self.url("cafe-order-accept", pk=no_shift_order.pk)).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        unlinked = self._accept_and_pay(no_shift_order, "card", payer=self.manager)
         self.assertIsNone(unlinked.shift_id)
 
     def test_payment_without_payment_method_defaults_to_cash_and_validates_method(self):
+        shift = CafeShift.objects.create(
+            cafe=self.cafe,
+            cashier=self.cashier,
+            opening_cash=Decimal("0.00"),
+            started_at=timezone.now(),
+        )
         order = self._order("50000.00")
         self.authenticate(self.cashier)
         self.client.post(self.url("cafe-order-accept", pk=order.pk))
@@ -4084,7 +4357,7 @@ class ShiftExpenseReportTests(CafeApiTestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         invoice = CafeInvoice.objects.get(order=order)
         self.assertEqual(invoice.payment_method, CafeInvoice.PaymentMethod.CASH)
-        self.assertIsNone(invoice.shift_id)
+        self.assertEqual(invoice.shift_id, shift.id)
 
         invalid = self.client.post(
             self.url("cafe-order-payment", pk=order.pk),
@@ -4092,6 +4365,172 @@ class ShiftExpenseReportTests(CafeApiTestCase):
             format="json",
         )
         self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_cashier_panel_locked_without_open_shift_and_orders_attach_to_shift(self):
+        guest_order = self._order("45000.00")
+        rejected_order = self._order("25000.00")
+        other_order = self._order("15000.00")
+
+        self.authenticate(self.cashier)
+        # Before opening a shift, only current/create on shifts are accessible.
+        self.assertEqual(
+            self.client.get(self.url("cafe-shift-current")).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+        for locked_url in (
+            self.url("cafe-order-list"),
+            self.url("cafe-invoice-list"),
+            self.url("cafe-shift-list"),
+        ):
+            self.assertEqual(
+                self.client.get(locked_url).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-invoice-list"), {"notes": "قبل از شیفت"}, format="json"
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-order-accept", pk=guest_order.pk)
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Start shift -> panel unlocks and orders/invoices attach to this shift.
+        opened = self.client.post(
+            self.url("cafe-shift-list"),
+            {"opening_cash": "50000.00", "register_label": "صندوق اصلی"},
+            format="json",
+        )
+        self.assertEqual(opened.status_code, status.HTTP_201_CREATED)
+        shift_id = opened.data["id"]
+        self.assertEqual(
+            self.client.get(self.url("cafe-shift-current")).data["id"],
+            shift_id,
+        )
+
+        accepted = self.client.post(self.url("cafe-order-accept", pk=guest_order.pk))
+        self.assertEqual(accepted.status_code, status.HTTP_200_OK)
+        self.assertEqual(accepted.data["shift"], shift_id)
+        guest_order.refresh_from_db()
+        self.assertEqual(guest_order.shift_id, shift_id)
+
+        rejected = self.client.post(self.url("cafe-order-reject", pk=rejected_order.pk))
+        self.assertEqual(rejected.status_code, status.HTTP_200_OK)
+        self.assertEqual(rejected.data["shift"], shift_id)
+        rejected_order.refresh_from_db()
+        self.assertEqual(rejected_order.shift_id, shift_id)
+
+        manual_invoice = self.client.post(
+            self.url("cafe-invoice-list"), {"notes": "فاکتور حین شیفت"}, format="json"
+        )
+        self.assertEqual(manual_invoice.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(manual_invoice.data["shift"], shift_id)
+
+        filtered = self.client.get(
+            self.url("cafe-order-list"), {"shiftId": shift_id}
+        )
+        self.assertEqual(filtered.status_code, status.HTTP_200_OK)
+        returned_ids = {item["id"] for item in filtered.data["results"]}
+        self.assertEqual(returned_ids, {guest_order.pk, rejected_order.pk})
+        self.assertNotIn(other_order.pk, returned_ids)
+
+        # End shift -> all panel read/write access closes immediately.
+        closed = self.client.post(
+            self.url("cafe-shift-close", pk=shift_id),
+            {"counted_cash": "50000.00"},
+            format="json",
+        )
+        self.assertEqual(closed.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self.client.get(self.url("cafe-shift-current")).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+        for locked_url in (
+            self.url("cafe-order-list"),
+            self.url("cafe-invoice-list"),
+            self.url("cafe-shift-list"),
+            self.url("cafe-shift-detail", pk=shift_id),
+        ):
+            self.assertEqual(
+                self.client.get(locked_url).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-invoice-list"), {"notes": "بعد از شیفت"}, format="json"
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-order-status", pk=guest_order.pk),
+                {"status": CafeOrder.Status.PREPARING},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-order-payment", pk=guest_order.pk),
+                {"paid": True},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # A pending invoice left from the closed shift cannot be settled without
+        # a new open shift, even by the manager.
+        self.authenticate(self.manager)
+        self.assertEqual(
+            self.client.post(
+                self.url("cafe-order-payment", pk=guest_order.pk),
+                {"paid": True, "payment_method": "cash"},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Starting a new shift unlocks the panel again.
+        self.authenticate(self.cashier)
+        reopened = self.client.post(
+            self.url("cafe-shift-list"),
+            {"opening_cash": "20000.00", "register_label": "شیفت دوم"},
+            format="json",
+        )
+        self.assertEqual(reopened.status_code, status.HTTP_201_CREATED)
+        new_shift_id = reopened.data["id"]
+        self.assertNotEqual(new_shift_id, shift_id)
+        self.assertEqual(
+            self.client.get(self.url("cafe-order-list")).status_code,
+            status.HTTP_200_OK,
+        )
+
+        # The unpaid invoice from the closed shift is settled in the new shift
+        # and belongs to the new shift, while the order stays with its own shift.
+        paid = self.client.post(
+            self.url("cafe-order-payment", pk=guest_order.pk),
+            {"paid": True, "payment_method": "cash"},
+            format="json",
+        )
+        self.assertEqual(paid.status_code, status.HTTP_200_OK)
+        invoice = CafeInvoice.objects.get(order=guest_order)
+        self.assertEqual(invoice.status, CafeInvoice.Status.PAID)
+        self.assertEqual(invoice.shift_id, new_shift_id)
+        guest_order.refresh_from_db()
+        self.assertEqual(guest_order.shift_id, shift_id)
+
+        # An unpaid manual invoice from the closed shift can still be voided.
+        voided = self.client.post(
+            self.url("cafe-invoice-void", pk=manual_invoice.data["id"]),
+            {"reason": "باقی‌مانده شیفت قبل"},
+            format="json",
+        )
+        self.assertEqual(voided.status_code, status.HTTP_200_OK)
+        self.assertEqual(voided.data["status"], CafeInvoice.Status.CANCELLED)
 
     def test_expense_categories_and_void_preserving_original(self):
         self.authenticate(self.accountant)
@@ -4947,6 +5386,7 @@ class InvoicePosFinanceTests(CafeApiTestCase):
         )
 
     def test_manual_invoice_item_edits_and_lock_after_payment(self):
+        self._open_shift()
         invoice = self._create_invoice()
         invoice_id = invoice["id"]
         item = self._add_item(invoice_id, product=self.espresso, quantity=2)
@@ -5432,9 +5872,9 @@ class InvoicePosFinanceTests(CafeApiTestCase):
         self.assertEqual(Decimal(self._milk_stock()), Decimal("800.000"))
 
     def test_refund_paid_invoice_without_open_shift(self):
-        invoice = self._create_invoice()
+        invoice = self._create_invoice(user=self.manager)
         item = self._add_item(
-            invoice["id"], product=self.latte, quantity=1
+            invoice["id"], product=self.latte, quantity=1, user=self.manager
         )
         checked_out = self.client.post(
             self.url("cafe-invoice-checkout", pk=invoice["id"]),
@@ -5513,9 +5953,8 @@ class InvoicePosFinanceTests(CafeApiTestCase):
                 {"payment_method": "cash"},
                 format="json",
             )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["status"], "paid")
-        self.assertIsNone(response.data["shift"])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.authenticate(self.manager)
         shift = self.client.get(self.url("cafe-shift-detail", pk=shift_id))
         self.assertEqual(
             Decimal(str(shift.data["payment_summary"]["total_sales"])),
@@ -5563,9 +6002,9 @@ class InvoicePosFinanceTests(CafeApiTestCase):
         self.assertLess(first_index("cafes_cafeinvoice"), first_index("cafes_cafeshift"))
 
     def test_product_report_matches_sales_report_for_cross_period_refund(self):
-        invoice = self._create_invoice()
+        invoice = self._create_invoice(user=self.manager)
         item = self._add_item(
-            invoice["id"], product=self.espresso, quantity=1
+            invoice["id"], product=self.espresso, quantity=1, user=self.manager
         )
         paid = self.client.post(
             self.url("cafe-invoice-checkout", pk=invoice["id"]),
@@ -5608,6 +6047,7 @@ class InvoicePosFinanceTests(CafeApiTestCase):
         )
 
     def test_manual_invoice_amount_discount_before_items_and_patch_validation(self):
+        self._open_shift()
         created = self._create_invoice(
             discount_type="amount", discount_value="20000.00"
         )
@@ -5706,6 +6146,7 @@ class InvoicePosFinanceTests(CafeApiTestCase):
         self.milk.average_cost = Decimal("100.0000")
         self.coffee.save(update_fields=["average_cost"])
         self.milk.save(update_fields=["average_cost"])
+        self._open_shift()
         self.authenticate(self.cashier)
         response = self.client.get(
             self.url("cafe-product-cost-preview", pk=self.latte.id),
@@ -5756,6 +6197,7 @@ class InvoicePosFinanceTests(CafeApiTestCase):
         self.latte.refresh_from_db()
         self.assertEqual(self.latte.recipe_version, 2)
 
+        self._open_shift()
         invoice = self._create_invoice()
         item = self._add_item(invoice["id"], quantity=1, addons=[self.addon])
         self.assertEqual(item["recipe_version"], 2)
@@ -7202,6 +7644,12 @@ class CustomerSettingsAndPoliciesTests(CafeApiTestCase):
         )
         CafeEmployee.objects.create(
             cafe=self.cafe, user=self.cashier, role=CafeEmployee.Role.CASHIER
+        )
+        CafeShift.objects.create(
+            cafe=self.cafe,
+            cashier=self.cashier,
+            opening_cash=Decimal("0.00"),
+            started_at=timezone.now(),
         )
         self.category = ProductCategory.objects.create(
             cafe=self.cafe, name="نوشیدنی"

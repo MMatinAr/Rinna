@@ -1,5 +1,7 @@
 from django.contrib import admin
 
+from apps.roasteries.admin_mixins import PartnershipRequestReviewMixin
+
 from .models import (
     Addon,
     Cafe,
@@ -10,6 +12,7 @@ from .models import (
     CafeTable,
     ProductCategory,
 )
+from .services import approve_partnership_request, reject_partnership_request
 
 
 @admin.register(Cafe)
@@ -37,11 +40,33 @@ class CafeTableAdmin(admin.ModelAdmin):
 
 
 @admin.register(CafePartnershipRequest)
-class CafePartnershipRequestAdmin(admin.ModelAdmin):
-    list_display = ["cafe_name", "manager_full_name", "phone", "city", "status"]
+class CafePartnershipRequestAdmin(PartnershipRequestReviewMixin, admin.ModelAdmin):
+    list_display = [
+        "cafe_name",
+        "manager_full_name",
+        "phone",
+        "city",
+        "applicant",
+        "status",
+    ]
     list_filter = ["status", "city"]
-    search_fields = ["cafe_name", "manager_full_name", "phone"]
-    readonly_fields = ["created_at", "updated_at"]
+    search_fields = ["cafe_name", "manager_full_name", "phone", "applicant__username"]
+    readonly_fields = [
+        "cafe_name",
+        "manager_full_name",
+        "phone",
+        "city",
+        "applicant",
+        "status",
+        "cafe",
+        "reviewed_by",
+        "reviewed_at",
+        "created_at",
+        "updated_at",
+    ]
+    fields = readonly_fields
+    approve_service = staticmethod(approve_partnership_request)
+    reject_service = staticmethod(reject_partnership_request)
 
 
 @admin.register(ProductCategory)

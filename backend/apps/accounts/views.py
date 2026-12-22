@@ -11,6 +11,8 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from apps.roasteries.api_errors import run_service
+
 from .models import Customer
 from .serializers import (
     ChangePasswordSerializer,
@@ -18,8 +20,17 @@ from .serializers import (
     LoginSerializer,
     LogoutSerializer,
     ProfileUpdateSerializer,
+    RegisterResendSerializer,
     RegisterSerializer,
+    RegisterVerifySerializer,
     UserSerializer,
+)
+from .services import (
+    REGISTRATION_OTP_TTL,
+    mask_phone,
+    resend_registration_challenge_code,
+    start_registration_challenge,
+    verify_registration_challenge,
 )
 
 User = get_user_model()
@@ -49,6 +60,17 @@ def build_token_payload(user) -> dict:
     }
 
 
+def _registration_challenge_payload(challenge, *, detail: str) -> dict:
+    return {
+        "challenge_id": str(challenge.challenge_id),
+        "phone": challenge.phone,
+        "masked_destination": mask_phone(challenge.phone),
+        "expires_in": int(REGISTRATION_OTP_TTL.total_seconds()),
+        "next_step": "otp",
+        "detail": detail,
+    }
+
+
 class UserViewSet(viewsets.ModelViewSet):
     """Accounts API: registration, token login and the current profile.
 
@@ -62,11 +84,20 @@ class UserViewSet(viewsets.ModelViewSet):
     lookup_field = "pk"
 
     STAFF_ONLY_ACTIONS = {"list", "retrieve", "partial_update", "destroy"}
-    PUBLIC_ACTIONS = {"create", "login", "refresh", "session_login"}
+    PUBLIC_ACTIONS = {
+        "create",
+        "login",
+        "refresh",
+        "session_login",
+        "register_verify",
+        "register_resend",
+    }
     THROTTLE_SCOPES = {
         "create": "auth-register",
         "login": "auth-login",
         "session_login": "auth-login",
+        "register_verify": "auth-register-verify",
+        "register_resend": "auth-register-resend",
     }
 
     def get_throttles(self):
@@ -87,6 +118,10 @@ class UserViewSet(viewsets.ModelViewSet):
     def get_serializer_class(self):
         if self.action == "create":
             return RegisterSerializer
+        if self.action == "register_verify":
+            return RegisterVerifySerializer
+        if self.action == "register_resend":
+            return RegisterResendSerializer
         if self.action == "login":
             return LoginSerializer
         if self.action == "refresh":
@@ -100,11 +135,65 @@ class UserViewSet(viewsets.ModelViewSet):
         return UserSerializer
 
     def create(self, request, *args, **kwargs):
-        """POST /auth/ (and /auth/register/) — register and sign in at once."""
+        """POST /auth/ (and /auth/register/) — start a phone-verified sign-up."""
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = serializer.save()
-        return Response(build_token_payload(user), status=status.HTTP_201_CREATED)
+        data = serializer.validated_data
+        challenge = run_service(
+            start_registration_challenge,
+            username=data["username"],
+            email=data.get("email", ""),
+            phone=data["phone"],
+            password=data["password"],
+        )
+        return Response(
+            _registration_challenge_payload(
+                challenge,
+                detail="کد تأیید به شماره موبایل شما ارسال شد.",
+            ),
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="register/verify",
+        url_name="register-verify",
+    )
+    def register_verify(self, request):
+        """POST /auth/register/verify/ — check the SMS code and create the user."""
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = run_service(
+            verify_registration_challenge,
+            challenge_id=serializer.validated_data["challenge_id"],
+            code=serializer.validated_data["code"],
+        )
+        payload = build_token_payload(user)
+        payload["detail"] = "شماره موبایل تأیید شد و ثبت‌نام کامل است."
+        return Response(payload, status=status.HTTP_200_OK)
+
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="register/resend",
+        url_name="register-resend",
+    )
+    def register_resend(self, request):
+        """POST /auth/register/resend/ — queue a fresh code for the challenge."""
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        challenge = run_service(
+            resend_registration_challenge_code,
+            challenge_id=serializer.validated_data["challenge_id"],
+        )
+        return Response(
+            _registration_challenge_payload(
+                challenge,
+                detail="کد تأیید جدید به شماره موبایل شما ارسال شد.",
+            ),
+            status=status.HTTP_200_OK,
+        )
 
     @action(detail=False, methods=["post"], url_path="login", url_name="login")
     def login(self, request):

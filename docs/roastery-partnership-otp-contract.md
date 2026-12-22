@@ -3,6 +3,16 @@
 Status: backend implementation handoff for the frontend MVP
 Target branch: `backend`
 
+## Backend implementation status (registration & partnership)
+
+- `POST /auth/` and `POST /auth/register/` now start a phone-verified registration: they validate `username`, `phone`, `password` and optional `email`, create a short-lived `RegistrationChallenge`, queue a 4-digit code in the `SmsMessage` outbox (`purpose=registration_otp`) and return `{challenge_id, phone, masked_destination, expires_in, next_step: "otp", detail}`. No user or token is issued yet and the code is never returned by the API.
+- `POST /auth/register/verify/` accepts `{challenge_id, code}`, checks expiry (5 minutes), attempt limit (5), one-time use and availability of username/email/phone, then creates the user with `role=user` and returns `{access, refresh, user, detail}`.
+- `POST /auth/register/resend/` accepts `{challenge_id}` and, after a 60-second cooldown, replaces the code with a fresh one.
+- `POST /roastery/partnership-requests/` and `POST /cafe/partnership-requests/` require an authenticated user, attach `applicant`, reject a second `pending` request from the same user, and keep the payload fields `{roastery_name|cafe_name, manager_full_name, phone, city}`.
+- `GET /roastery/partnership-requests/me/` and `GET /cafe/partnership-requests/me/` return `{has_request, request}` for the caller's latest request.
+- Admin approval binds the linked `applicant` as owner/manager; phone matching is only the fallback for legacy requests without `applicant`.
+- Login OTP for cafe/roastery/buyer sign-in (items 12–17 above) is still pending; registration OTP and partnership linking are implemented on the `backend` branch.
+
 ## Scope
 
 The frontend now exposes a dedicated roastery partnership entry point in the Coffee Market navigation and shared site footer. Roastery owners can open `/roastery/login`, submit credentials, and continue to a separate four-digit verification screen at `/verify-otp`.

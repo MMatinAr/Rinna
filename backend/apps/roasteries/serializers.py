@@ -431,8 +431,26 @@ class RoasteryPartnershipRequestCreateSerializer(serializers.ModelSerializer):
     def validate_phone(self, value):
         return normalize_iran_mobile(value)
 
+    def validate(self, attrs):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if (
+            user is not None
+            and user.is_authenticated
+            and RoasteryPartnershipRequest.objects.filter(
+                applicant=user,
+                status=RoasteryPartnershipRequest.Status.PENDING,
+            ).exists()
+        ):
+            raise serializers.ValidationError(
+                "شما یک درخواست همکاری رستری در انتظار بررسی دارید؛ "
+                "تا تعیین وضعیت آن، درخواست جدید ثبت نمی‌شود."
+            )
+        return attrs
+
 
 class RoasteryPartnershipRequestSerializer(serializers.ModelSerializer):
+    applicant = serializers.SerializerMethodField()
     reviewed_by = serializers.SerializerMethodField()
 
     class Meta:
@@ -443,6 +461,7 @@ class RoasteryPartnershipRequestSerializer(serializers.ModelSerializer):
             "manager_full_name",
             "phone",
             "city",
+            "applicant",
             "status",
             "roastery",
             "reviewed_by",
@@ -452,17 +471,11 @@ class RoasteryPartnershipRequestSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def get_applicant(self, obj):
+        return obj.applicant.username if obj.applicant else None
+
     def get_reviewed_by(self, obj):
         return obj.reviewed_by.username if obj.reviewed_by else None
-
-
-class RoasteryPartnershipRequestApproveSerializer(serializers.Serializer):
-    username = serializers.CharField(max_length=150)
-    reason = serializers.CharField(required=False, allow_blank=True, default="")
-
-
-class RoasteryPartnershipRequestRejectSerializer(serializers.Serializer):
-    reason = serializers.CharField(required=False, allow_blank=True, default="")
 
 
 class CartItemVariantSerializer(serializers.ModelSerializer):

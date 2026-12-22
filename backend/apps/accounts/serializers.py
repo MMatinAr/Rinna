@@ -31,12 +31,29 @@ def normalize_iran_mobile(value: str) -> str:
     return f"0{match.group(1)}"
 
 
+def normalize_digits(value: str) -> str:
+    digits = value or ""
+    for index, digit in enumerate(PERSIAN_DIGITS):
+        digits = digits.replace(digit, str(index))
+    for index, digit in enumerate(ARABIC_DIGITS):
+        digits = digits.replace(digit, str(index))
+    return digits
+
+
 class UserSerializer(serializers.ModelSerializer):
     """Read-only profile payload returned after login and on /auth/me/."""
 
     class Meta:
         model = User
-        fields = ["id", "username", "first_name", "last_name", "email", "phone"]
+        fields = [
+            "id",
+            "username",
+            "first_name",
+            "last_name",
+            "email",
+            "phone",
+            "role",
+        ]
         read_only_fields = fields
 
 
@@ -245,5 +262,27 @@ class RegisterSerializer(serializers.ModelSerializer):
         validate_password(attrs["password"])
         return attrs
 
-    def create(self, validated_data):
-        return User.objects.create_user(**validated_data)
+
+class RegisterVerifySerializer(serializers.Serializer):
+    challenge_id = serializers.UUIDField(
+        error_messages={
+            "invalid": "شناسه درخواست ثبت‌نام معتبر نیست.",
+            "required": "شناسه درخواست ثبت‌نام لازم است.",
+        }
+    )
+    code = serializers.CharField(max_length=10, write_only=True)
+
+    def validate_code(self, value):
+        code = re.sub(r"\s", "", normalize_digits(value))
+        if not re.fullmatch(r"\d{4}", code):
+            raise serializers.ValidationError("کد تأیید باید چهار رقم باشد.")
+        return code
+
+
+class RegisterResendSerializer(serializers.Serializer):
+    challenge_id = serializers.UUIDField(
+        error_messages={
+            "invalid": "شناسه درخواست ثبت‌نام معتبر نیست.",
+            "required": "شناسه درخواست ثبت‌نام لازم است.",
+        }
+    )

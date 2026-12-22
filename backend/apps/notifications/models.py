@@ -9,6 +9,10 @@ class SmsMessage(models.Model):
             "cafe_employee_invitation",
             "دعوت همکاری کافه",
         )
+        REGISTRATION_OTP = (
+            "registration_otp",
+            "کد تأیید ثبت‌نام",
+        )
 
     class Status(models.TextChoices):
         QUEUED = "queued", "در صف ارسال"

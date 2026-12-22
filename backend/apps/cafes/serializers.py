@@ -51,8 +51,10 @@ from .models import (
 )
 
 from .services import (
+    QR_CUSTOM_COLOR_MAX_LUMINANCE,
     add_existing_cafe_employee,
     build_employee_invitation_link,
+    hex_color_luminance,
     invite_cafe_employee_by_phone,
     shift_payment_summary,
     table_qr_url,
@@ -74,8 +76,13 @@ class DigitalMenuSettingsSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         mode = attrs.get("qr_color_mode", getattr(self.instance, "qr_color_mode", "brand"))
         color = attrs.get("qr_custom_color", getattr(self.instance, "qr_custom_color", "#202020"))
-        if mode == DigitalMenuSettings.QrColorMode.CUSTOM and not color:
-            raise serializers.ValidationError({"qr_custom_color": "برای رنگ دلخواه، کد HEX لازم است."})
+        if mode == DigitalMenuSettings.QrColorMode.CUSTOM:
+            if not color:
+                raise serializers.ValidationError({"qr_custom_color": "برای رنگ دلخواه، کد HEX لازم است."})
+            if hex_color_luminance(color) > QR_CUSTOM_COLOR_MAX_LUMINANCE:
+                raise serializers.ValidationError({
+                    "qr_custom_color": "این رنگ برای اسکن QR بیش از حد روشن است؛ رنگ تیره‌تری انتخاب کنید."
+                })
         background_mode = attrs.get("qr_background_mode", getattr(self.instance, "qr_background_mode", "white"))
         background = attrs.get("qr_custom_background", getattr(self.instance, "qr_custom_background", "#ffffff"))
         if background_mode == DigitalMenuSettings.QrBackgroundMode.CUSTOM and not background:
@@ -367,8 +374,26 @@ class CafePartnershipRequestCreateSerializer(serializers.ModelSerializer):
     def validate_phone(self, value):
         return normalize_iran_mobile(value)
 
+    def validate(self, attrs):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if (
+            user is not None
+            and user.is_authenticated
+            and CafePartnershipRequest.objects.filter(
+                applicant=user,
+                status=CafePartnershipRequest.Status.PENDING,
+            ).exists()
+        ):
+            raise serializers.ValidationError(
+                "شما یک درخواست همکاری کافه در انتظار بررسی دارید؛ "
+                "تا تعیین وضعیت آن، درخواست جدید ثبت نمی‌شود."
+            )
+        return attrs
+
 
 class CafePartnershipRequestSerializer(serializers.ModelSerializer):
+    applicant = serializers.SerializerMethodField()
     reviewed_by = serializers.SerializerMethodField()
 
     class Meta:
@@ -379,6 +404,7 @@ class CafePartnershipRequestSerializer(serializers.ModelSerializer):
             "manager_full_name",
             "phone",
             "city",
+            "applicant",
             "status",
             "cafe",
             "reviewed_by",
@@ -388,17 +414,11 @@ class CafePartnershipRequestSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def get_applicant(self, obj):
+        return obj.applicant.username if obj.applicant else None
+
     def get_reviewed_by(self, obj):
         return obj.reviewed_by.username if obj.reviewed_by else None
-
-
-class CafePartnershipRequestApproveSerializer(serializers.Serializer):
-    username = serializers.CharField(max_length=150)
-    reason = serializers.CharField(required=False, allow_blank=True, default="")
-
-
-class CafePartnershipRequestRejectSerializer(serializers.Serializer):
-    reason = serializers.CharField(required=False, allow_blank=True, default="")
 
 
 class ProductCategorySerializer(serializers.ModelSerializer):
@@ -934,6 +954,7 @@ class CafeOrderSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "order_number",
+            "shift",
             "table",
             "status",
             "payment_status",

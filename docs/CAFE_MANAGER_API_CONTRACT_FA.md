@@ -55,8 +55,9 @@
 
 | متد | مسیر فعلی | کاربرد |
 |---|---|---|
-| POST | `/auth/` | ثبت‌نام کاربر و دریافت توکن |
-| POST | `/auth/register/` | alias ثبت‌نام |
+| POST | `/auth/` و `/auth/register/` | شروع ثبت‌نام با کد تأیید پیامکی (خروجی `challenge_id`، بدون توکن) |
+| POST | `/auth/register/verify/` | تأیید کد پیامکی، ساخت کاربر با `role=user` و دریافت توکن |
+| POST | `/auth/register/resend/` | ارسال دوبارهٔ کد تأیید ثبت‌نام |
 | POST | `/auth/login/` | ورود با نام کاربری/تلفن و رمز |
 | POST | `/auth/refresh/` | تمدید Access Token |
 | POST | `/auth/logout/` | ابطال Refresh Token |
@@ -109,11 +110,12 @@
 
 | متد | مسیر فعلی | کاربرد |
 |---|---|---|
-| POST | `/cafe/partnership-requests/` | ثبت عمومی درخواست همکاری |
+| POST | `/cafe/partnership-requests/` | ثبت درخواست همکاری با کاربر واردشده (`cafe_name`، `manager_full_name`، `phone`، `city`) |
+| GET | `/cafe/partnership-requests/me/` | آخرین درخواست همکاری خود کاربر |
 | GET | `/admin/cafe-partnership-requests/` | فهرست درخواست‌ها؛ مدیر سامانه |
 | GET | `/admin/cafe-partnership-requests/{id}/` | جزئیات؛ مدیر سامانه |
-| POST | `/admin/cafe-partnership-requests/{id}/approve/` | تأیید درخواست؛ مدیر سامانه |
-| POST | `/admin/cafe-partnership-requests/{id}/reject/` | رد درخواست؛ مدیر سامانه |
+| POST | `/admin/cafe-partnership-requests/{id}/approve/` | تأیید درخواست بدون ورودی؛ مدیر سامانه (کاربر مدیر = `applicant` درخواست؛ درخواست‌های قدیمی بدون `applicant` با شمارهٔ همان درخواست) |
+| POST | `/admin/cafe-partnership-requests/{id}/reject/` | رد درخواست بدون ورودی؛ مدیر سامانه |
 
 این مسیرهای admin را با API مدیر کافه اشتباه نگیرید.
 
