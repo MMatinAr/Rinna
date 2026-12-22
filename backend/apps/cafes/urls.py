@@ -26,6 +26,7 @@ from .views import (
     CafeRoasteryCartItemViewSet,
     CafeRoasteryCartViewSet,
     CafeRoasteryOrderViewSet,
+    CafeRoasteryWishlistViewSet,
     CafeSupplyOrderViewSet,
     CafeDistributorReturnViewSet,
     CafeShiftViewSet,
@@ -417,6 +418,16 @@ urlpatterns = [
             {"patch": "partial_update", "delete": "destroy"}
         ),
         name="cafe-roastery-cart-item-detail",
+    ),
+    path(
+        "<str:cafe_slug>/roastery-wishlist/",
+        CafeRoasteryWishlistViewSet.as_view({"get": "list", "post": "create"}),
+        name="cafe-roastery-wishlist-list",
+    ),
+    path(
+        "<str:cafe_slug>/roastery-wishlist/<int:product_id>/",
+        CafeRoasteryWishlistViewSet.as_view({"delete": "destroy_by_product"}),
+        name="cafe-roastery-wishlist-product-detail",
     ),
     path(
         "<str:cafe_slug>/roastery-orders/",

@@ -260,3 +260,83 @@ html{max-width:100%;overflow-x:clip}
 
 .dist-search:focus-within{border-color:#a99a7c;box-shadow:0 0 0 3px #a99a7c22}
 .dist-search input:focus-visible{outline:0}
+
+/* Server-connected distributor states, profile and reports */
+.dist-state-shell{align-items:center;justify-content:center;padding:24px}
+.dist-state-card{width:min(470px,100%);background:#fff;border:1px solid var(--d-line);border-radius:14px;padding:30px 26px;text-align:center;display:grid;justify-items:center;gap:8px;box-shadow:0 18px 50px #24252214}
+.dist-state-mark{width:52px;height:52px;border-radius:14px;background:#D96F4D;color:#fff;display:grid;place-items:center}
+.dist-state-card b{font-size:15px}
+.dist-state-card p{font-size:10px;color:#858477;line-height:1.9;margin:0}
+.dist-state-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:12px}
+.dist-refresh-btn:disabled{opacity:.5;cursor:not-allowed}
+@keyframes dist-spin{to{transform:rotate(360deg)}}
+.dist-spin{animation:dist-spin .9s linear infinite}
+.dist-inv-actions-wide{flex-wrap:wrap}
+.distributor-shell .dist-inventory-workspace .dist-table .dist-inv-actions>.dist-inv-action-more{background:#fff!important;border-color:#e7e1d6!important;color:#66665b!important}
+.distributor-shell .dist-inventory-workspace .dist-table .dist-inv-actions>.dist-inv-action-danger{background:#fff5f1!important;border-color:#eed5cb!important;color:#a9523b!important}
+.dist-inv-hint{display:block;font-size:9px;color:#969386;line-height:1.8;margin:10px 0}
+.dist-price-history-row{grid-template-columns:34px minmax(0,1fr)}
+.dist-order-items{display:grid;gap:0}
+.dist-order-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid #f0ece4}
+.dist-order-item:first-child{border-top:0}
+.dist-order-item b,.dist-order-item small{display:block}
+.dist-order-item b{font-size:10px;color:#34352e}
+.dist-order-item small{font-size:9px;color:#969386;margin-top:4px}
+.dist-order-item strong{font-size:10px;color:#46473e;white-space:nowrap}
+.dist-report-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.dist-report-tabs button{display:inline-flex;align-items:center;gap:7px;height:40px;padding:0 14px;border:1px solid var(--d-line);border-radius:9px;background:#fff;color:#66665b;font-size:10px;font-weight:700}
+.dist-report-tabs button.active{background:#30312D;border-color:#30312D;color:#fff}
+.dist-report-filters{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin-bottom:14px;background:#fff;border:1px solid var(--d-line);border-radius:11px;padding:14px}
+.dist-report-filters label{display:grid;gap:6px;font-size:9px;color:#898678}
+.dist-report-filters input,.dist-report-filters select{height:38px;border:1px solid #e5dfd3;border-radius:8px;background:#fff;padding:0 10px;color:#393a32;font-size:10px;min-width:160px}
+.dist-report-filters .dist-btn{height:38px}
+.dist-report-export{display:flex;gap:8px;margin-right:auto}
+.dist-report-range{display:flex;align-items:center;gap:8px;font-size:10px;color:#777466;margin-bottom:12px}
+.dist-report-error{display:flex;align-items:center;gap:8px;padding:11px 13px;margin-bottom:12px;background:#f8e9e4;color:#a9523b;border-radius:8px;font-size:10px}
+.dist-report-stats{margin-bottom:14px}
+.dist-panel-padded{padding:16px 18px 0}
+.dist-reports-workspace>.dist-panel{margin-bottom:14px}
+.dist-muted{color:#969b94;font-size:9px;margin-top:6px;display:block}
+.dist-settings-panel .dist-form-label textarea{display:block;width:100%;min-height:78px;resize:vertical;border:1px solid #e5dfd3;border-radius:7px;padding:10px;margin-top:7px;background:#fff;color:#393a32;font:inherit;font-size:10px;outline:0;box-sizing:border-box}
+.dist-settings-panel .dist-form-label textarea:focus{border-color:#c58b72}
+.dist-profile-form{padding-bottom:18px}
+.dist-profile-meta{margin-top:6px}
+.dist-profile-actions{display:flex;justify-content:flex-end;margin-top:14px}
+.dist-setting-row .dist-local-tag{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}
+@media(max-width:600px){
+  .dist-report-filters{align-items:stretch}
+  .dist-report-filters label{flex:1 1 100%}
+  .dist-report-filters input,.dist-report-filters select{width:100%;min-width:0}
+  .dist-report-export{margin-right:0;width:100%}
+  .dist-report-export .dist-btn{flex:1}
+  .dist-report-filters>.dist-btn{width:100%}
+  .dist-panel-padded{padding:14px 13px 0}
+}
+
+/* Finance workspace: invoices, payments and returns */
+.dist-finance-hint{font-size:10px;color:#777466;line-height:1.9;align-self:center}
+.dist-finance-workspace .dist-row-action:disabled{opacity:.45;cursor:not-allowed}
+.dist-return-list{display:grid;gap:12px}
+.dist-return-card{padding:18px}
+.dist-return-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
+.dist-return-head h2{font-size:13px;margin:5px 0}
+.dist-return-head small{font-size:9px;color:#969386}
+.dist-return-items{display:grid}
+.dist-return-reason,.dist-return-review{font-size:10px;color:#66665b;background:#f6f3ec;border-radius:7px;padding:9px 11px;margin:10px 0 0;line-height:1.9}
+.dist-return-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
+.dist-return-actions input{flex:1;min-width:170px;height:38px;border:1px solid #e5dfd3;border-radius:8px;background:#fff;padding:0 10px;color:#393a32;font-size:10px;outline:0}
+.dist-return-actions input:focus{border-color:#c58b72}
+.dist-payment-form{margin-top:10px}
+.dist-payment-form .dist-form-label{margin:10px 0}
+.dist-payment-form textarea{display:block;width:100%;min-height:66px;resize:vertical;border:1px solid #e5dfd3;border-radius:7px;padding:9px 10px;margin-top:7px;background:#fff;color:#393a32;font:inherit;font-size:10px;outline:0;box-sizing:border-box}
+.dist-payment-form textarea:focus{border-color:#c58b72}
+.dist-invoice-summary{display:grid;gap:6px;padding:12px;margin-top:10px;background:#f1ede4;border-radius:8px;font-size:10px;color:#777466}
+.dist-invoice-summary span{display:flex;justify-content:space-between;gap:10px}
+.dist-invoice-summary b{color:#393a32}
+.dist-drawer-invoice-issue{display:grid;gap:10px;justify-items:start}
+.dist-order-payments{display:grid;margin-top:8px}
+@media(max-width:600px){
+  .dist-return-head{flex-direction:column}
+  .dist-return-actions .dist-btn{flex:1}
+  .dist-return-actions input{flex-basis:100%}
+}

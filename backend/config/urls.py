@@ -9,6 +9,7 @@ urlpatterns = [
     # them to its login page, so the admin API has to be matched first.
     path("admin/", include("apps.roasteries.admin_urls")),
     path("admin/", include("apps.cafes.admin_urls")),
+    path("admin/", include("apps.marketplace.admin_urls")),
     path("admin/", admin.site.urls),
     path("", include("apps.accounts.urls")),
     path("roastery/", include("apps.roasteries.urls")),

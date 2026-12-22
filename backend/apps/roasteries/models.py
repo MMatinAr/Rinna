@@ -492,6 +492,55 @@ class RoasteryCartItem(models.Model):
         return f"{self.roastery_product_variant} × {self.quantity}"
 
 
+class RoasteryWishlistItem(models.Model):
+    """A published product saved by a buyer (personal customer or cafe)."""
+
+    customer = models.ForeignKey(
+        Customer,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="roastery_wishlist_items",
+    )
+    cafe = models.ForeignKey(
+        "cafes.Cafe",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="roastery_wishlist_items",
+    )
+    roastery_product = models.ForeignKey(
+        RoasteryProduct, on_delete=models.CASCADE, related_name="wishlist_items"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["customer", "roastery_product"],
+                condition=models.Q(customer__isnull=False),
+                name="uq_wishlist_per_customer_product",
+            ),
+            models.UniqueConstraint(
+                fields=["cafe", "roastery_product"],
+                condition=models.Q(cafe__isnull=False),
+                name="uq_wishlist_per_cafe_product",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(customer__isnull=False, cafe__isnull=True)
+                    | models.Q(customer__isnull=True, cafe__isnull=False)
+                ),
+                name="chk_wishlist_buyer_xor",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        buyer = self.cafe or self.customer
+        return f"علاقه‌مندی {self.roastery_product} — {buyer}"
+
+
 class RoasteryPurchaseOrder(models.Model):
     class Status(models.TextChoices):
         REGISTERED = "registered", "ثبت‌شده"

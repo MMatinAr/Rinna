@@ -584,13 +584,13 @@ class CafeProcurementViewSet(viewsets.ViewSet):
         )
         return Response(DistributorInvoiceSerializer(queryset, many=True).data)
 
-    def receive(self, request, pk=None, **kwargs):
+    def receive(self, request, pk=None, *args, **kwargs):
         order = get_object_or_404(DistributorOrder, pk=pk, cafe=self.cafe)
         updated = run_service(receive_distributor_order, order=order, user=request.user)
         return Response(DistributorOrderSerializer(updated).data)
 
     @action(detail=True, methods=["post"], url_path="cancel")
-    def cancel(self, request, pk=None, **kwargs):
+    def cancel(self, request, pk=None, *args, **kwargs):
         order = get_object_or_404(DistributorOrder, pk=pk, cafe=self.cafe)
         if order.status not in {DistributorOrder.Status.PENDING, DistributorOrder.Status.ACCEPTED, DistributorOrder.Status.PROCESSING}:
             return Response({"detail": "این سفارش در وضعیت فعلی قابل لغو نیست."}, status=status.HTTP_400_BAD_REQUEST)

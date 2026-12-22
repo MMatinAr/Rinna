@@ -124,3 +124,14 @@
 /* Keep scrolling functional while removing intrusive browser scrollbars throughout menu UI */
 .cm-workspace,.cm-workspace *{scrollbar-width:none!important;-ms-overflow-style:none!important}
 .cm-workspace *::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}
+
+.cm-product-image-field{display:flex;align-items:center;justify-content:space-between;gap:18px;margin:18px 0;padding:16px;border:1px solid var(--cw-border);border-radius:15px;background:var(--cw-surface-2)}
+.cm-product-image-field>div:first-child{display:grid;gap:4px;min-width:0}
+.cm-product-image-field>div:first-child b{font-size:12px}
+.cm-product-image-field>div:first-child small{color:var(--cw-muted);font-size:10px;line-height:1.8}
+.cm-product-image-control{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+.cm-product-image-control>img,.cm-product-image-control>span{width:74px;height:74px;display:grid;place-items:center;object-fit:cover;border:1px dashed var(--cw-border);border-radius:12px;background:var(--cw-surface);color:var(--cw-muted)}
+.cm-product-image-control>span{align-content:center;gap:3px}
+.cm-product-image-control>span small{font-size:9px}
+.cm-product-image-control label{cursor:pointer}
+@media(max-width:620px){.cm-product-image-field{align-items:flex-start;flex-direction:column}.cm-product-image-control{justify-content:flex-start}}
