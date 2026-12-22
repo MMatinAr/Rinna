@@ -395,6 +395,7 @@ class CafePartnershipRequestCreateSerializer(serializers.ModelSerializer):
 class CafePartnershipRequestSerializer(serializers.ModelSerializer):
     applicant = serializers.SerializerMethodField()
     reviewed_by = serializers.SerializerMethodField()
+    cafe_slug = serializers.SerializerMethodField()
 
     class Meta:
         model = CafePartnershipRequest
@@ -407,6 +408,7 @@ class CafePartnershipRequestSerializer(serializers.ModelSerializer):
             "applicant",
             "status",
             "cafe",
+            "cafe_slug",
             "reviewed_by",
             "reviewed_at",
             "decision_reason",
@@ -419,6 +421,9 @@ class CafePartnershipRequestSerializer(serializers.ModelSerializer):
 
     def get_reviewed_by(self, obj):
         return obj.reviewed_by.username if obj.reviewed_by else None
+
+    def get_cafe_slug(self, obj):
+        return obj.cafe.slug if obj.cafe else None
 
 
 class ProductCategorySerializer(serializers.ModelSerializer):

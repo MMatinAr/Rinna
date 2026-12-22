@@ -1,69 +1,100 @@
-import { useEffect, useState } from "react";
-import { CheckCircle2, ShieldCheck, UserRound } from "lucide-react";
-import { getCoffeeAuthSession } from "../services/coffeeMarketIdentity";
-import { readAccountProfile, type AccountProfile } from "../services/accountSync";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { RefreshCw, ShieldCheck, UserRound, Users } from "lucide-react";
+import { cafeApiGetAll } from "../services/cafeApiClient";
 
-// بخش مدیریت کاربران پنل ادمین: نشست فعال مرورگر و حساب همگام‌شده را نشان می‌دهد.
-// فهرست و مدیریت حساب‌های خریدار و کافه به سرویس مدیریت کاربران در سرور نیاز دارد
-// که هنوز پیاده‌سازی نشده است؛ این بخش فعلاً فقط وضعیت نشست جاری را نمایش می‌دهد.
+type AdminUser = {
+  id: number;
+  username: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  role: "user" | "admin" | string;
+};
+
+const roleLabel = (role: string) => role === "admin" ? "مدیر سامانه" : "کاربر";
+const fullName = (user: AdminUser) => `${user.first_name || ""} ${user.last_name || ""}`.trim() || "—";
+const fa = (value: number) => value.toLocaleString("fa-IR");
+
+// بخش مدیریت کاربران پنل ادمین: فهرست واقعی حساب‌ها را از GET /auth/ (فقط staff) می‌خواند.
 export default function UsersAdmin() {
-  const [profile, setProfile] = useState<AccountProfile | null>(() => readAccountProfile());
-  const [role, setRole] = useState<string>("");
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
 
-  const refresh = () => {
-    setProfile(readAccountProfile());
-    const session = getCoffeeAuthSession();
-    setRole(session ? (session.role === "cafe-owner" ? "صاحب کافه" : "خریدار") : "");
-  };
-
-  useEffect(() => {
-    refresh();
-    window.addEventListener("storage", refresh);
-    window.addEventListener("rinna:coffee-auth-updated", refresh);
-    window.addEventListener("rinna:account-updated", refresh);
-    return () => {
-      window.removeEventListener("storage", refresh);
-      window.removeEventListener("rinna:coffee-auth-updated", refresh);
-      window.removeEventListener("rinna:account-updated", refresh);
-    };
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setUsers(await cafeApiGetAll<AdminUser>("/auth/"));
+    } catch (loadError) {
+      setUsers([]);
+      setError(loadError instanceof Error ? loadError.message : "دریافت فهرست کاربران ناموفق بود.");
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const visible = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    if (!term) return users;
+    return users.filter(user =>
+      [user.username, user.first_name, user.last_name, user.email, user.phone, user.role]
+        .some(value => (value || "").toLowerCase().includes(term))
+    );
+  }, [users, query]);
+
+  const admins = users.filter(user => user.role === "admin").length;
 
   return <section className="admin-users" dir="rtl">
     <div className="admin-stat-grid">
       <article>
-        <span className="admin-stat-icon"><UserRound size={18} /></span>
-        <small>حساب همگام‌شده</small>
-        <strong>{profile ? "۱" : "۰"}</strong>
-        <em>بین سایت اصلی و بازار قهوه</em>
+        <span className="admin-stat-icon"><Users size={18} /></span>
+        <small>کل کاربران</small>
+        <strong>{fa(users.length)}</strong>
+        <em>ثبت‌شده در سرور RINNA</em>
       </article>
       <article>
         <span className="admin-stat-icon"><ShieldCheck size={18} /></span>
-        <small>وضعیت نشست</small>
-        <strong>{profile ? "فعال" : "بدون نشست"}</strong>
-        <em>در همین مرورگر</em>
+        <small>مدیران سامانه</small>
+        <strong>{fa(admins)}</strong>
+        <em>حساب‌های staff</em>
+      </article>
+      <article>
+        <span className="admin-stat-icon"><UserRound size={18} /></span>
+        <small>کاربران عادی</small>
+        <strong>{fa(users.length - admins)}</strong>
+        <em>خریدار، کافه و رستری</em>
       </article>
     </div>
 
-    <section className="admin-panel">
+    <section className="admin-panel admin-data-panel">
       <div className="admin-panel-head">
-        <div><h3>نشست فعال این مرورگر</h3><p>سینک هویت واحد بین سایت اصلی و بازار قهوه</p></div>
-        <CheckCircle2 size={18} />
+        <div><h3>فهرست کاربران</h3><p>حساب‌های ثبت‌شده از سرور؛ این فهرست فقط برای حساب مدیر سامانه قابل مشاهده است.</p></div>
+        <div className="admin-row-action-group">
+          <label className="admin-search"><input value={query} onChange={e => setQuery(e.target.value)} placeholder="جست‌وجوی نام کاربری، نام، موبایل یا رایانامه" /></label>
+          <button className="admin-export-btn" onClick={() => void load()} disabled={loading}><RefreshCw size={14} /> تازه‌سازی</button>
+        </div>
       </div>
-      {profile
-        ? <div className="admin-health-row">
-            <span>{role || "کاربر"} · {profile.username}</span>
-            <b className="ok">{profile.fullName} وارد شده است</b>
-          </div>
-        : <div className="admin-health-row">
-            <span>هیچ حسابی وارد نشده است</span>
-            <b>بدون نشست فعال</b>
-          </div>}
-    </section>
-
-    <section className="admin-panel admin-placeholder">
-      <div className="admin-placeholder-icon"><UserRound size={28} /></div>
-      <h3>مدیریت حساب‌های کاربران</h3>
-      <p>فهرست کاربران خریدار و صاحبان کافه در پایگاه‌داده سرور نگهداری می‌شود؛ سرویس مدیریت کاربران در سرور هنوز پیاده‌سازی نشده است. پس از افزودن آن، مسدودسازی حساب، تغییر رمز عبور و بررسی کاربران از همین بخش انجام می‌شود.</p>
+      {error && <p className="co-message" role="alert">{error}</p>}
+      <div className="admin-table-wrap"><table>
+        <thead><tr><th>شناسه</th><th>نام کاربری</th><th>نام</th><th>رایانامه</th><th>موبایل</th><th>نقش</th></tr></thead>
+        <tbody>
+          {visible.map(user => <tr key={user.id}>
+            <td>{user.id}</td>
+            <td dir="ltr"><b>@{user.username}</b></td>
+            <td>{fullName(user)}</td>
+            <td dir="ltr">{user.email || "—"}</td>
+            <td dir="ltr">{user.phone || "—"}</td>
+            <td><span className={user.role === "admin" ? "admin-pill-ok" : "admin-pill-muted"}>{roleLabel(user.role)}</span></td>
+          </tr>)}
+        </tbody>
+      </table></div>
+      {loading && !users.length && <div className="admin-empty"><RefreshCw size={25} /><b>در حال دریافت کاربران از سرور…</b></div>}
+      {!loading && !error && visible.length === 0 && <div className="admin-empty"><Users size={25} /><b>کاربری با این مشخصات پیدا نشد</b><span>عبارت جست‌وجو را تغییر بده یا فهرست را تازه کن.</span></div>}
     </section>
   </section>;
 }

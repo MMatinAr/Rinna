@@ -301,7 +301,7 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 | `GET /roastery/reports/sales/` | عضو — گزارش فروش بازهٔ شامل `from`/`to` (پیش‌فرض ۳۰ روز) به تفکیک محصول؛ سفارش لغوشده جدا شمرده می‌شود؛ `?export=csv\|xlsx` |
 | `GET /roastery/reports/outstanding/` | عضو — سفارش‌های غیرلغو و غیرپرداخت‌شده به تفکیک خریدار (کافه/مشتری)؛ `?export=csv\|xlsx` |
 | `POST /roastery/partnership-requests/` | ورود + throttle — ثبت درخواست همکاری رستری با `roastery_name`، `manager_full_name`، `phone`، `city`؛ `applicant` خودکار به کاربر متصل می‌شود؛ هر کاربر فقط یک درخواست `pending` می‌تواند داشته باشد؛ خروجی ۲۰۱ `{request_id, status, detail}` |
-| `GET /roastery/partnership-requests/me/` | ورود — آخرین درخواست همکاری رستری خود کاربر `{has_request, request}` (یا `request=null`) |
+| `GET /roastery/partnership-requests/me/` | ورود — آخرین درخواست همکاری رستری خود کاربر `{has_request, request}` (یا `request=null`)؛ `request` شامل `applicant` و پس از تأیید `roastery_slug` است |
 
 ### بازار رستری — `/market/`
 | متد و مسیر | دسترسی |
@@ -328,7 +328,7 @@ docs/                مستندهای پروژه (شامل نسخهٔ مخزن E
 | متد و مسیر | دسترسی |
 |---|---|
 | `POST /cafe/partnership-requests/` | ورود + throttle — ثبت درخواست همکاری کافه با `cafe_name`، `manager_full_name`، `phone`، `city`؛ `applicant` خودکار به کاربر متصل می‌شود؛ هر کاربر فقط یک درخواست `pending` می‌تواند داشته باشد؛ خروجی ۲۰۱ `{request_id, status, detail}` |
-| `GET /cafe/partnership-requests/me/` | ورود — آخرین درخواست همکاری کافهٔ خود کاربر `{has_request, request}` (یا `request=null`) |
+| `GET /cafe/partnership-requests/me/` | ورود — آخرین درخواست همکاری کافهٔ خود کاربر `{has_request, request}` (یا `request=null`)؛ `request` شامل `applicant` و پس از تأیید `cafe_slug` است |
 | `GET/PATCH /cafe/<slug>/me/` | عضو کافه (نوشتن: مدیر) |
 | CRUD `/cafe/<slug>/employees/` | عضو (نوشتن: مدیر) |
 | `GET /cafe/<slug>/employees/activity/` | فقط مدیر کافه — تاریخچهٔ عملیات کارکنان |

@@ -204,8 +204,19 @@ export async function backendLogin(identifier: string, password: string): Promis
   return { session, user: data.user };
 }
 
-/** POST /auth/register/ - creates the account and returns its JWT pair. */
-export async function backendRegister(input: { username: string; password: string; passwordConfirm: string; phone?: string; email?: string }): Promise<{ session: BackendAuthSession; user?: BackendUser }> {
+export type RegistrationChallenge = {
+  challenge_id: string;
+  phone: string;
+  masked_destination: string;
+  expires_in: number;
+  next_step: string;
+  detail: string;
+};
+
+type RegisterVerifyResponse = LoginResponse & { detail?: string };
+
+/** POST /auth/register/ - starts phone-verified sign-up and queues the SMS code. */
+export async function backendRegister(input: { username: string; password: string; passwordConfirm: string; phone?: string; email?: string }): Promise<RegistrationChallenge> {
   const response = await fetch(cafeApiUrl("/auth/register/"), {
     method: "POST",
     credentials: "include",
@@ -218,13 +229,57 @@ export async function backendRegister(input: { username: string; password: strin
       email: input.email?.trim() || ""
     })
   });
-  const data = (await response.json().catch(() => ({}))) as LoginResponse;
-  if (!response.ok || !data.access || !data.refresh) {
+  const data = (await response.json().catch(() => ({}))) as Partial<RegistrationChallenge>;
+  if (!response.ok || !data.challenge_id) {
     throw new Error(apiErrorMessage(data, "ثبت‌نام انجام نشد."));
+  }
+  return {
+    challenge_id: data.challenge_id,
+    phone: data.phone || "",
+    masked_destination: data.masked_destination || "",
+    expires_in: Number(data.expires_in) || 300,
+    next_step: data.next_step || "otp",
+    detail: data.detail || "کد تأیید به شماره موبایل شما ارسال شد."
+  };
+}
+
+/** POST /auth/register/verify/ - checks the SMS code, creates the user and returns tokens. */
+export async function backendVerifyRegistration(challengeId: string, code: string): Promise<{ session: BackendAuthSession; user?: BackendUser }> {
+  const response = await fetch(cafeApiUrl("/auth/register/verify/"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ challenge_id: challengeId, code })
+  });
+  const data = (await response.json().catch(() => ({}))) as RegisterVerifyResponse;
+  if (!response.ok || !data.access || !data.refresh) {
+    throw new Error(apiErrorMessage(data, "تأیید کد ثبت‌نام انجام نشد."));
   }
   const session: BackendAuthSession = { access: data.access, refresh: data.refresh };
   saveBackendAuthSession(session);
   return { session, user: data.user };
+}
+
+/** POST /auth/register/resend/ - queues a fresh registration code for the challenge. */
+export async function backendResendRegistration(challengeId: string): Promise<RegistrationChallenge> {
+  const response = await fetch(cafeApiUrl("/auth/register/resend/"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ challenge_id: challengeId })
+  });
+  const data = (await response.json().catch(() => ({}))) as Partial<RegistrationChallenge>;
+  if (!response.ok || !data.challenge_id) {
+    throw new Error(apiErrorMessage(data, "ارسال دوباره کد تأیید انجام نشد."));
+  }
+  return {
+    challenge_id: data.challenge_id,
+    phone: data.phone || "",
+    masked_destination: data.masked_destination || "",
+    expires_in: Number(data.expires_in) || 300,
+    next_step: data.next_step || "otp",
+    detail: data.detail || "کد تأیید جدید به شماره موبایل شما ارسال شد."
+  };
 }
 
 /** POST /auth/logout/ - blacklists the refresh token and clears local tokens. */

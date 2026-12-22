@@ -8,7 +8,7 @@ import {
   clearBackendAuthSession, getBackendAuthSession, getBackendMe, getCafeMembership,
   type BackendMembership, type BackendUser
 } from "../services/cafeApiClient";
-import { beginAuthVerification, clearCafePortalAccess } from "../services/authVerification";
+import { clearCafePortalAccess, grantCafePortalAccess } from "../services/authVerification";
 import "./CafeOnboarding.css";
 
 type ServerEmployee = {
@@ -130,21 +130,15 @@ export default function CafePortal() {
     if (!username.trim() || !password) { setMessage("نام کاربری و رمز عبور را وارد کن."); return; }
     setBusy(true); setMessage("");
     try {
-      const { session } = await backendLogin(username, password);
+      await backendLogin(username, password);
       const nextMembership = await getCafeMembership(slug).catch(() => null);
       if (!nextMembership) {
         clearBackendAuthSession();
         setMessage("این حساب عضو فعال این کافه نیست.");
         return;
       }
-      clearBackendAuthSession();
-      beginAuthVerification({
-        destination: "cafe-portal",
-        backendAuth: session,
-        cafePortal: { slug, username: nextMembership.username, role: nextMembership.role === "manager" ? "owner" : "staff" },
-        returnTo: `/${encodeURIComponent(slug)}/${encodeURIComponent(nextMembership.username)}`
-      });
-      window.location.href = "/verify-otp";
+      grantCafePortalAccess(slug, nextMembership.username, nextMembership.role === "manager" ? "owner" : "staff");
+      await applyServerWorkspace(nextMembership);
     } catch (error) {
       clearBackendAuthSession();
       setMessage(error instanceof Error ? error.message : "ورود ناموفق بود.");

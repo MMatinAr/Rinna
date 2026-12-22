@@ -1,43 +1,97 @@
-import { saveCoffeeAuthSession, type CoffeeAuthSession } from "./coffeeMarketIdentity";
-import { saveBackendAuthSession, type BackendAuthSession } from "./cafeApiClient";
+import {
+  buildCoffeeAuthSession,
+  saveCoffeeAuthSession
+} from "./coffeeMarketIdentity";
+import {
+  backendResendRegistration,
+  backendVerifyRegistration
+} from "./cafeApiClient";
 
-export type AuthVerificationChallenge = {
-  id: string;
-  createdAt: string;
+// Registration is the only flow that needs an SMS code: the backend issues a
+// challenge on POST /auth/register/ and creates the account only after
+// POST /auth/register/verify/. Logins with username/password receive tokens
+// directly, so they no longer pass through /verify-otp.
+
+export type RegistrationVerification = {
+  challengeId: string;
+  destination: "coffee-market";
   returnTo: string;
-  destination: "coffee-market" | "cafe-portal" | "roastery";
-  coffeeSession?: CoffeeAuthSession;
-  backendAuth?: BackendAuthSession;
-  cafePortal?: { slug: string; username: string; role: "owner" | "staff" };
-  roasteryUsername?: string;
+  username: string;
+  fullName: string;
+  phone: string;
+  email?: string;
+  maskedDestination: string;
+  expiresIn: number;
+  createdAt: string;
 };
 
-const CHALLENGE_KEY = "rinna-auth-verification-pending-v1";
+const REGISTRATION_KEY = "rinna-registration-challenge-v1";
 const CAFE_ACCESS_KEY = "rinna-cafe-portal-access-v1";
 const ROASTERY_ACCESS_KEY = "rinna-roastery-demo-access-v1";
-const OTP_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
-const normalizeDigits = (value: string) => value
-  .replace(/[۰-۹]/g, digit => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
-  .replace(/[٠-٩]/g, digit => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)));
+const safeReturnTo = (value: string) =>
+  value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") ? value : "/";
 
-export function beginAuthVerification(input: Omit<AuthVerificationChallenge, "id" | "createdAt">) {
-  const challenge: AuthVerificationChallenge = {
+export function beginRegistrationVerification(input: Omit<RegistrationVerification, "createdAt">) {
+  const challenge: RegistrationVerification = {
     ...input,
-    id: "OTP-" + Date.now().toString(36),
-    createdAt: new Date().toISOString(),
-    returnTo: input.returnTo.startsWith("/") && !input.returnTo.startsWith("//") && !input.returnTo.includes("\\") ? input.returnTo : "/"
+    returnTo: safeReturnTo(input.returnTo),
+    createdAt: new Date().toISOString()
   };
-  sessionStorage.setItem(CHALLENGE_KEY, JSON.stringify(challenge));
+  sessionStorage.setItem(REGISTRATION_KEY, JSON.stringify(challenge));
 }
 
-export function getAuthVerificationChallenge(): AuthVerificationChallenge | null {
+export function getRegistrationChallenge(): RegistrationVerification | null {
   try {
-    const raw = sessionStorage.getItem(CHALLENGE_KEY);
-    return raw ? JSON.parse(raw) as AuthVerificationChallenge : null;
+    const raw = sessionStorage.getItem(REGISTRATION_KEY);
+    if (!raw) return null;
+    const challenge = JSON.parse(raw) as RegistrationVerification;
+    return challenge?.challengeId ? challenge : null;
   } catch {
     return null;
   }
+}
+
+export function clearRegistrationChallenge() {
+  sessionStorage.removeItem(REGISTRATION_KEY);
+}
+
+/** Sends the code to the backend and, on success, stores the backend and coffee sessions. */
+export async function verifyRegistrationCode(inputCode: string): Promise<{ returnTo: string }> {
+  const challenge = getRegistrationChallenge();
+  if (!challenge) throw new Error("درخواست ثبت‌نام فعالی پیدا نشد. دوباره ثبت‌نام کن.");
+  const code = inputCode.replace(/[۰-۹]/g, digit => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+    .replace(/[٠-٩]/g, digit => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+    .replace(/\D/g, "");
+  // backendVerifyRegistration stores the JWT pair and throws the server's message on failure.
+  const result = await backendVerifyRegistration(challenge.challengeId, code);
+  const session = buildCoffeeAuthSession("buyer", result.user, {
+    username: challenge.username,
+    fullName: challenge.fullName,
+    phone: challenge.phone
+  });
+  if (challenge.email) session.email = challenge.email;
+  saveCoffeeAuthSession(session);
+  clearRegistrationChallenge();
+  return { returnTo: challenge.returnTo };
+}
+
+export async function resendRegistrationCode(): Promise<RegistrationVerification> {
+  const challenge = getRegistrationChallenge();
+  if (!challenge) throw new Error("درخواست ثبت‌نام فعالی پیدا نشد. دوباره ثبت‌نام کن.");
+  const next = await backendResendRegistration(challenge.challengeId);
+  const updated: RegistrationVerification = {
+    ...challenge,
+    maskedDestination: next.masked_destination || challenge.maskedDestination,
+    expiresIn: next.expires_in || challenge.expiresIn,
+    createdAt: new Date().toISOString()
+  };
+  sessionStorage.setItem(REGISTRATION_KEY, JSON.stringify(updated));
+  return updated;
+}
+
+export function grantCafePortalAccess(slug: string, username: string, role: "owner" | "staff") {
+  localStorage.setItem(CAFE_ACCESS_KEY, JSON.stringify({ slug, username, role }));
 }
 
 export function clearCafePortalAccess(slug: string, username: string) {
@@ -49,39 +103,11 @@ export function clearCafePortalAccess(slug: string, username: string) {
   }
 }
 
-export function hasCafePortalAccess(slug: string, username: string) {
-  try {
-    const access = JSON.parse(localStorage.getItem(CAFE_ACCESS_KEY) || "null") as { slug?: string; username?: string } | null;
-    return Boolean(access && access.slug === slug && access.username === username);
-  } catch {
-    return false;
-  }
-}
-
-export function completeAuthVerification(inputCode: string): { success: boolean; returnTo?: string; reason?: "missing" | "expired" | "invalid" } {
-  const code = normalizeDigits(inputCode).replace(/\D/g, "");
-  const challenge = getAuthVerificationChallenge();
-  if (!challenge) return { success: false, reason: "missing" };
-  const createdAt = Date.parse(challenge.createdAt);
-  const challengeAge = Date.now() - createdAt;
-  if (!Number.isFinite(createdAt) || challengeAge < 0 || challengeAge > OTP_CHALLENGE_TTL_MS) {
-    clearAuthVerificationChallenge();
-    return { success: false, reason: "expired" };
-  }
-  if (code !== "1111") return { success: false, reason: "invalid" };
-
-  if (challenge.coffeeSession) saveCoffeeAuthSession(challenge.coffeeSession);
-  if (challenge.backendAuth) saveBackendAuthSession(challenge.backendAuth);
-  if (challenge.cafePortal) localStorage.setItem(CAFE_ACCESS_KEY, JSON.stringify(challenge.cafePortal));
-  if (challenge.destination === "roastery") {
-    localStorage.setItem(ROASTERY_ACCESS_KEY, JSON.stringify({
-      username: challenge.roasteryUsername || "",
-      verifiedAt: new Date().toISOString()
-    }));
-  }
-
-  sessionStorage.removeItem(CHALLENGE_KEY);
-  return { success: true, returnTo: challenge.returnTo };
+export function grantRoasteryAccess(username: string) {
+  localStorage.setItem(ROASTERY_ACCESS_KEY, JSON.stringify({
+    username,
+    verifiedAt: new Date().toISOString()
+  }));
 }
 
 export function hasRoasteryAccess() {
@@ -95,8 +121,4 @@ export function hasRoasteryAccess() {
 
 export function clearRoasteryAccess() {
   localStorage.removeItem(ROASTERY_ACCESS_KEY);
-}
-
-export function clearAuthVerificationChallenge() {
-  sessionStorage.removeItem(CHALLENGE_KEY);
 }

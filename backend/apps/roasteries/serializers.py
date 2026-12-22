@@ -452,6 +452,7 @@ class RoasteryPartnershipRequestCreateSerializer(serializers.ModelSerializer):
 class RoasteryPartnershipRequestSerializer(serializers.ModelSerializer):
     applicant = serializers.SerializerMethodField()
     reviewed_by = serializers.SerializerMethodField()
+    roastery_slug = serializers.SerializerMethodField()
 
     class Meta:
         model = RoasteryPartnershipRequest
@@ -464,6 +465,7 @@ class RoasteryPartnershipRequestSerializer(serializers.ModelSerializer):
             "applicant",
             "status",
             "roastery",
+            "roastery_slug",
             "reviewed_by",
             "reviewed_at",
             "decision_reason",
@@ -476,6 +478,9 @@ class RoasteryPartnershipRequestSerializer(serializers.ModelSerializer):
 
     def get_reviewed_by(self, obj):
         return obj.reviewed_by.username if obj.reviewed_by else None
+
+    def get_roastery_slug(self, obj):
+        return obj.roastery.slug if obj.roastery else None
 
 
 class CartItemVariantSerializer(serializers.ModelSerializer):

@@ -3,9 +3,9 @@ import { ArrowLeft, ArrowRight, CheckCircle2, Coffee, Heart, KeyRound, Minus, Pl
 import Footer from "./Footer";
 import { clearCoffeeCart, getCoffeeCart, getCoffeeOrders, removeCoffeeCartItem, updateCoffeeCartQuantity, type CoffeeCartItem, type CoffeeOrder } from "../services/coffeeMarketCart";
 import { cancelBackendOrder, createOrder, currentCoffeeCartScope, fetchOrder, fetchOrders, fetchShippingMethods, mapBackendOrder, removeCartItem, updateCartItem, useServerCart, type BackendOrder, type BackendShippingMethod } from "../services/coffeeMarketServerCart";
-import { clearCoffeeAuthSession, getCoffeeAuthSession, loginCoffeeAccount, registerCoffeeBuyer, saveCoffeeAuthSession, type CoffeeAccountRole, type CoffeeAuthSession } from "../services/coffeeMarketIdentity";
+import { clearCoffeeAuthSession, getCoffeeAuthSession, loginCoffeeAccount, saveCoffeeAuthSession, startCoffeeBuyerRegistration, type CoffeeAccountRole, type CoffeeAuthSession } from "../services/coffeeMarketIdentity";
 import { fetchAccountProfile, fetchCustomerProfile, updateAccountProfile, updateCustomerProfile, type CustomerProfile } from "../services/customerProfileApi";
-import { beginAuthVerification } from "../services/authVerification";
+import { beginRegistrationVerification } from "../services/authVerification";
 import "./CoffeeMarket.css";
 
 const money = (value: number) => new Intl.NumberFormat("fa-IR").format(value) + " تومان";
@@ -150,13 +150,16 @@ export function CoffeeAccountPage({ next = "/coffeeMarket/checkout" }: { next?: 
     setMessage("");
     setBusy(true);
     try {
-      let session: CoffeeAuthSession;
-      if (mode === "login") session = await loginCoffeeAccount({ role, username, password });
-      else if (role === "buyer") session = await registerCoffeeBuyer({ username, password, fullName, phone });
-      else throw new Error("برای صاحب کافه، ابتدا درخواست همکاری ثبت کن یا با حساب تأییدشده کافه وارد شو.");
-      if (session) {
-        beginAuthVerification({ destination: "coffee-market", coffeeSession: session, returnTo: safeNext });
+      if (mode === "login") {
+        const session = await loginCoffeeAccount({ role, username, password });
+        saveCoffeeAuthSession(session);
+        window.location.replace(safeNext);
+      } else if (role === "buyer") {
+        const started = await startCoffeeBuyerRegistration({ username, password, fullName, phone });
+        beginRegistrationVerification({ ...started, destination: "coffee-market", returnTo: safeNext });
         window.location.href = "/verify-otp";
+      } else {
+        throw new Error("برای صاحب کافه، ابتدا درخواست همکاری ثبت کن یا با حساب تأییدشده کافه وارد شو.");
       }
     } catch (error) {
       setMessage(errorMessage(error, "ورود یا ثبت‌نام انجام نشد."));
@@ -194,7 +197,7 @@ export function CoffeeAccountPage({ next = "/coffeeMarket/checkout" }: { next?: 
             {message && <p className="cm-form-error">{message}</p>}
           </form>}
         <div className="cm-account-switch">{mode === "register" ? "قبلاً حساب داری؟" : "حساب کاربری نداری؟"} <button type="button" onClick={() => { setMode(mode === "register" ? "login" : "register"); setMessage(""); }}>{mode === "register" ? "ورود با نام کاربری و رمز" : "ساخت حساب خریدار"}</button></div>
-        <small className="cm-account-demo-note">حساب کاربری در سرور RINNA ثبت و ورود با نام کاربری و رمز عبور تأیید می‌شود.</small>
+        <small className="cm-account-demo-note">ثبت‌نام با کد تأیید پیامکی سرور RINNA انجام می‌شود و ورود با نام کاربری و رمز عبور است.</small>
       </div>
     </div>
   </CommerceShell>;
@@ -274,23 +277,18 @@ export function CoffeeProfilePage() {
     setAccountError("");
     setAccountSaved("");
     if (!accountLoaded) return;
-    const phoneDigits = normalizeDigits(account.phone).replace(/[\s-]/g, "");
     const email = account.email.trim();
-    if (phoneDigits && !/^09\d{9}$/.test(phoneDigits)) {
-      setAccountError("شماره موبایل باید ۱۱ رقم و با ۰۹ شروع شود.");
-      return;
-    }
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       setAccountError("قالب رایانامه درست نیست.");
       return;
     }
     setAccountBusy(true);
     try {
+      // شماره موبایل شناسه ورود است؛ بک‌اند تغییر آن را از این مسیر نمی‌پذیرد و ارسال نمی‌شود.
       const updated = await updateAccountProfile({
         first_name: account.firstName.trim(),
         last_name: account.lastName.trim(),
         email,
-        phone: phoneDigits,
       });
       const fullName = `${updated.first_name || ""} ${updated.last_name || ""}`.trim();
       setAccount({
@@ -372,11 +370,12 @@ export function CoffeeProfilePage() {
           <h2>مشخصات حساب</h2>
           <div className="cm-checkout-fields">
             <label>نام کاربری<input dir="ltr" value={account.username} readOnly autoComplete="username" /></label>
-            <label>شماره موبایل<input inputMode="tel" value={account.phone} onChange={e => setAccount(current => ({ ...current, phone: e.target.value }))} autoComplete="tel" placeholder="09xxxxxxxxx" /></label>
+            <label>شماره موبایل (شناسه ورود)<input dir="ltr" value={account.phone} readOnly autoComplete="tel" placeholder="09xxxxxxxxx" /></label>
             <label>نام<input value={account.firstName} onChange={e => setAccount(current => ({ ...current, firstName: e.target.value }))} autoComplete="given-name" placeholder="نام" /></label>
             <label>نام خانوادگی<input value={account.lastName} onChange={e => setAccount(current => ({ ...current, lastName: e.target.value }))} autoComplete="family-name" placeholder="نام خانوادگی" /></label>
             <label className="cm-field-wide">رایانامه<input dir="ltr" type="email" value={account.email} onChange={e => setAccount(current => ({ ...current, email: e.target.value }))} autoComplete="email" placeholder="name@example.com" /></label>
           </div>
+          <small className="cm-profile-hint">شماره موبایل شناسه ورود است و از این صفحه تغییر نمی‌کند.</small>
           {accountError && <p className="cm-form-error">{accountError}</p>}
           {accountSaved && <p className="cm-form-success">{accountSaved}</p>}
           {!accountLoaded

@@ -91,7 +91,8 @@ export interface ListQuery {
   status?: ApiStatus;
 }
 
-const baseUrl = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000/api/v1";
+// بک‌اند هر اپ را در ریشه سوار می‌کند و پیشوند /api/v1 ندارد.
+const baseUrl = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
 
 export const manufacturerApi = createApi({
   reducerPath: "manufacturerApi",

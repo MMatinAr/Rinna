@@ -3,7 +3,8 @@ import { ArrowLeft, Building2, ChevronDown, ClipboardList, Heart, LogOut, Menu, 
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { setMobileMenuOpen } from "../store/uiSlice";
 import { readAccountProfile, type AccountProfile } from "../services/accountSync";
-import { BUSINESS_APPLICATIONS_EVENT, getApprovedApplicationForUser, getLatestApplicationForUser, type BusinessApplication } from "../services/businessApplications";
+import { fetchMyPartnershipRequests, panelHrefFor, PARTNERSHIP_REQUESTS_EVENT, type PartnershipRequest } from "../services/businessApplications";
+import { getBackendAuthSession } from "../services/cafeApiClient";
 import { clearCoffeeAuthSession } from "../services/coffeeMarketIdentity";
 import { getCoffeeWishlist } from "../services/coffeeMarketCart";
 
@@ -22,8 +23,15 @@ export default function Navbar() {
   const open = useAppSelector((s) => s.ui.mobileMenuOpen);
   const [scrolled, setScrolled] = useState(false);
   const [profile, setProfile] = useState<AccountProfile | null>(() => readAccountProfile());
-  // سینک وضعیت کسب‌وکار: پس از تأیید ادمین، دکمه «ثبت‌نام کسب‌وکار» به «ورود به پنل» تبدیل می‌شود
-  const [application, setApplication] = useState<BusinessApplication | null>(() => readAccountProfile()?.username ? getLatestApplicationForUser(readAccountProfile()!.username!) : null);
+  // سینک وضعیت کسب‌وکار از سرور: پس از تأیید ادمین، دکمه «ثبت‌نام کسب‌وکار» به «ورود به پنل» تبدیل می‌شود
+  const [application, setApplication] = useState<PartnershipRequest | null>(null);
+  const loadApplication = () => {
+    if (!getBackendAuthSession()) { setApplication(null); return; }
+    void fetchMyPartnershipRequests().then(list => {
+      const approved = list.find(row => row.status === "approved");
+      setApplication(approved || list.find(row => row.status === "pending") || null);
+    }).catch(() => { /* وضعیت نامشخص: دکمه پیش‌فرض نمایش داده می‌شود */ });
+  };
   const logout = () => { clearCoffeeAuthSession(); setProfile(null); setApplication(null); window.location.href = "/"; };
   const [panelMenuOpen, setPanelMenuOpen] = useState(false);
   const userRef = useRef<HTMLDivElement>(null);
@@ -35,15 +43,16 @@ export default function Navbar() {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setPanelMenuOpen(false); };
     const onAuthChange = () => {
       setProfile(readAccountProfile());
-      setApplication(readAccountProfile()?.username ? getLatestApplicationForUser(readAccountProfile()!.username!) : null);
+      loadApplication();
     };
     document.addEventListener("click", onDocClick);
     document.addEventListener("keydown", onKey);
     window.addEventListener("rinna:coffee-auth-updated", onAuthChange);
     window.addEventListener("rinna:account-updated", onAuthChange);
-    window.addEventListener(BUSINESS_APPLICATIONS_EVENT, onAuthChange);
+    window.addEventListener(PARTNERSHIP_REQUESTS_EVENT, onAuthChange);
     window.addEventListener("storage", onAuthChange);
-    return () => { document.removeEventListener("click", onDocClick); document.removeEventListener("keydown", onKey); window.removeEventListener("rinna:coffee-auth-updated", onAuthChange); window.removeEventListener("rinna:account-updated", onAuthChange); window.removeEventListener(BUSINESS_APPLICATIONS_EVENT, onAuthChange); window.removeEventListener("storage", onAuthChange); };
+    onAuthChange();
+    return () => { document.removeEventListener("click", onDocClick); document.removeEventListener("keydown", onKey); window.removeEventListener("rinna:coffee-auth-updated", onAuthChange); window.removeEventListener("rinna:account-updated", onAuthChange); window.removeEventListener(PARTNERSHIP_REQUESTS_EVENT, onAuthChange); window.removeEventListener("storage", onAuthChange); };
   }, []);
   // سینک منوی حساب: به‌جای فهرست پنل‌های کاری، مسیرهای واقعی این کاربر در کافی‌مارکت نمایش داده می‌شود
   const [wishlistCount, setWishlistCount] = useState(getCoffeeWishlist().length);
@@ -60,8 +69,8 @@ export default function Navbar() {
     { icon: Heart, title: "علاقه‌مندی‌ها", description: wishlistCount > 0 ? wishlistCount.toLocaleString("fa-IR") + " قهوه ذخیره‌شده" : "قهوه‌های ذخیره‌شده تو", href: "/coffeeMarket/wishlist" },
     { icon: Store, title: "بازار قهوه", description: "خرید مستقیم از رُستری‌های تخصصی", href: "/coffeeMarket" }
   ] as const;
-  const approvedApplication = profile?.username ? getApprovedApplicationForUser(profile.username) : null;
-  const pendingApplication = !approvedApplication && profile?.username ? getLatestApplicationForUser(profile.username) : null;
+  const approvedApplication = application?.status === "approved" ? application : null;
+  const pendingApplication = !approvedApplication && application?.status === "pending" ? application : null;
   const userInitial = ((profile?.fullName || profile?.username || "R").trim().charAt(0));
 
   useEffect(() => {
@@ -89,8 +98,8 @@ export default function Navbar() {
 
         <div className="nav-actions">
           {profile ? (<>
-            {approvedApplication?.panelHref
-              ? <a className="nav-biz-btn is-panel" href={approvedApplication.panelHref}><Building2 size={15} /> ورود به پنل</a>
+            {approvedApplication
+              ? <a className="nav-biz-btn is-panel" href={panelHrefFor(approvedApplication)}><Building2 size={15} /> ورود به پنل</a>
               : pendingApplication?.status === "pending"
                 ? <a className="nav-biz-btn is-pending" href="/business-register"><Building2 size={15} /> درخواست در حال بررسی</a>
                 : <a className="nav-biz-btn" href="/business-register"><Building2 size={15} /> ثبت‌نام کسب‌وکار</a>}

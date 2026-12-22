@@ -9,19 +9,19 @@ Target branch: `backend`
 - `POST /auth/register/verify/` accepts `{challenge_id, code}`, checks expiry (5 minutes), attempt limit (5), one-time use and availability of username/email/phone, then creates the user with `role=user` and returns `{access, refresh, user, detail}`.
 - `POST /auth/register/resend/` accepts `{challenge_id}` and, after a 60-second cooldown, replaces the code with a fresh one.
 - `POST /roastery/partnership-requests/` and `POST /cafe/partnership-requests/` require an authenticated user, attach `applicant`, reject a second `pending` request from the same user, and keep the payload fields `{roastery_name|cafe_name, manager_full_name, phone, city}`.
-- `GET /roastery/partnership-requests/me/` and `GET /cafe/partnership-requests/me/` return `{has_request, request}` for the caller's latest request.
+- `GET /roastery/partnership-requests/me/` and `GET /cafe/partnership-requests/me/` return `{has_request, request}` for the caller's latest request; `request` includes `applicant` and, after approval, `roastery_slug`/`cafe_slug`.
 - Admin approval binds the linked `applicant` as owner/manager; phone matching is only the fallback for legacy requests without `applicant`.
-- Login OTP for cafe/roastery/buyer sign-in (items 12–17 above) is still pending; registration OTP and partnership linking are implemented on the `backend` branch.
+- Login OTP for cafe/roastery/buyer sign-in (items 12–17 above) is still pending; registration OTP and partnership linking are implemented on the `backend` branch and the frontend now uses them: registration goes through `POST /auth/register/` → `/verify-otp` → `POST /auth/register/verify/` (with `/auth/register/resend/`), and sign-in uses the backend tokens directly because the backend has no login OTP yet.
+- The fixed frontend test code `1111` is removed; `/verify-otp` only verifies a server-issued registration challenge.
 
 ## Scope
 
 The frontend now exposes a dedicated roastery partnership entry point in the Coffee Market navigation and shared site footer. Roastery owners can open `/roastery/login`, submit credentials, and continue to a separate four-digit verification screen at `/verify-otp`.
 
-The current frontend OTP value `1111` is a development-only mock. It is not a valid production authentication mechanism. The backend must issue and validate real one-time codes.
+The frontend no longer uses a mock OTP: buyer registration sends the server challenge, posts the entered code to `/auth/register/verify/`, and gets tokens only after verification. Buyer, cafe owner, cafe staff, and roastery sign-in use the backend login endpoint directly; a login OTP can be added later when the backend provides it.
 
-The same two-step flow is required after successful password validation for:
+The future login OTP scope (when the backend adds it):
 - Coffee Market buyer login
-- Coffee Market buyer registration (phone verification before a session is granted)
 - Cafe owner login
 - Cafe staff login
 - Roastery owner login
@@ -105,8 +105,8 @@ The same two-step flow is required after successful password validation for:
 - The roastery login screen is `/roastery/login`.
 - The roastery workspace is `/roastery`.
 - The Coffee Market partnership CTA links to the roastery request form at `/contact?role=roastery`.
-- Current demo challenge state uses sessionStorage and the fixed test code `1111`. Replace `src/services/authVerification.ts` with API-backed challenge calls and remove the test code before production.
-- After API integration, the client should only navigate to a workspace after the backend confirms OTP verification and returns an authenticated session.
+- Registration challenge state uses sessionStorage in `src/services/authVerification.ts` and is verified against the backend before tokens and the local coffee session are stored; the test code `1111` is removed.
+- The client navigates to a workspace only after the backend confirms authentication (OTP verification for registration, token response for login).
 
 ## Acceptance criteria
 

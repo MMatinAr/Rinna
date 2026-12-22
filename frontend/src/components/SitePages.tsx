@@ -4,8 +4,8 @@ import Navbar from "./Navbar";
 import Footer from "./Footer";
 import Marketplace from "./Marketplace";
 import ContactCTA from "./ContactCTA";
-import { beginAuthVerification } from "../services/authVerification";
-import { loginCoffeeAccount, registerCoffeeBuyer, type CoffeeAuthSession } from "../services/coffeeMarketIdentity";
+import { beginRegistrationVerification } from "../services/authVerification";
+import { loginCoffeeAccount, saveCoffeeAuthSession, startCoffeeBuyerRegistration } from "../services/coffeeMarketIdentity";
 import { isSignedIn } from "../services/accountSync";
 
 export function MarketplacePage() {
@@ -50,31 +50,35 @@ export function AccountPage({ mode = "login" }: { mode?: "login" | "register" })
     if (password.length < 8) { setError("رمز عبور باید حداقل ۸ کاراکتر باشد."); return; }
     setBusy(true);
     try {
-      // سینک هویت واحد: ورود و ثبت‌نام سایت اصلی روی همان حساب مشترک کافی‌مارکت انجام می‌شود
-      let session: CoffeeAuthSession;
+      // ثبت‌نام با کد پیامکی سرور انجام می‌شود؛ ورود مستقیم توکن می‌گیرد.
       if (isRegister) {
         try {
-          session = await registerCoffeeBuyer({ username, password, fullName, phone });
+          const started = await startCoffeeBuyerRegistration({ username, password, fullName, phone, email: email.trim() || undefined });
+          beginRegistrationVerification({ ...started, destination: "coffee-market", returnTo: safeNext });
+          window.location.href = "/verify-otp";
+          return;
         } catch (registerError) {
           const message = registerError instanceof Error ? registerError.message : "";
           if (!message.includes("قبلاً ثبت شده")) throw registerError;
           // نام کاربری موجود است: اگر رمز درست بود همان حساب را ادامه می‌دهیم
           try {
-            session = await loginCoffeeAccount({ role: "buyer", username, password });
+            const session = await loginCoffeeAccount({ role: "buyer", username, password });
+            saveCoffeeAuthSession(email.trim() ? { ...session, email: email.trim() } : session);
+            window.location.replace(safeNext);
+            return;
           } catch { throw registerError; }
         }
-      } else {
-        try {
-          session = await loginCoffeeAccount({ role: "buyer", username, password });
-        } catch (loginError) {
-          const message = loginError instanceof Error ? loginError.message : "";
-          if (!message.includes("اشتباه است")) throw loginError;
-          throw new Error("حسابی با این نام کاربری و رمز عبور پیدا نشد؛ اگر حساب نداری، ابتدا حساب بساز.");
-        }
       }
-      if (email.trim()) session = { ...session, email: email.trim() };
-      beginAuthVerification({ destination: "coffee-market", coffeeSession: session, returnTo: safeNext });
-      window.location.href = "/verify-otp";
+      let session;
+      try {
+        session = await loginCoffeeAccount({ role: "buyer", username, password });
+      } catch (loginError) {
+        const message = loginError instanceof Error ? loginError.message : "";
+        if (!message.includes("اشتباه است")) throw loginError;
+        throw new Error("حسابی با این نام کاربری و رمز عبور پیدا نشد؛ اگر حساب نداری، ابتدا حساب بساز.");
+      }
+      saveCoffeeAuthSession(email.trim() ? { ...session, email: email.trim() } : session);
+      window.location.replace(safeNext);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "ورود یا ثبت‌نام انجام نشد.");
     } finally {
@@ -87,17 +91,17 @@ export function AccountPage({ mode = "login" }: { mode?: "login" | "register" })
     <div className="rinna-account-card">
       <span className="eyebrow">{isRegister ? "ساخت حساب RINNA" : "ورود به حساب RINNA"}</span>
       <h1>{isRegister ? "حسابت را در RINNA بساز." : "به RINNA خوش آمدی."}</h1>
-      <p>{isRegister ? "اطلاعات زیر را کامل کن تا حساب ساخته شود و به مرحله تأیید کد شماره همراه بروی." : "نام کاربری و رمز عبور حسابت را وارد کن؛ سپس کد تأیید شماره همراهت را تأیید کن."}</p>
+      <p>{isRegister ? "اطلاعات زیر را کامل کن تا کد تأیید به شماره همراهت ارسال شود و حساب ساخته شود." : "نام کاربری و رمز عبور حسابت را وارد کن."}</p>
       <form className="rinna-auth-form" onSubmit={submit} noValidate>
         <label>نام کاربری<input dir="ltr" value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" placeholder="username" /></label>
         {isRegister && <label>نام و نام خانوادگی<input value={fullName} onChange={e => setFullName(e.target.value)} autoComplete="name" placeholder="مثلاً آرام رضایی" /></label>}
         {isRegister && <label>ایمیل (اختیاری)<input dir="ltr" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" placeholder="you@example.com" /></label>}
         {isRegister && <label>شماره همراه<input dir="ltr" inputMode="tel" value={phone} onChange={e => setPhone(e.target.value)} autoComplete="tel" placeholder="0912 123 4567" /></label>}
         <label>رمز عبور<input dir="ltr" type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete={isRegister ? "new-password" : "current-password"} placeholder={isRegister ? "حداقل ۸ کاراکتر" : "رمز عبور"} /></label>
-        <button type="submit" disabled={busy}>{busy ? "در حال بررسی…" : isRegister ? "ساخت حساب و دریافت کد" : "ورود و دریافت کد"} <ArrowLeft size={16} /></button>
+        <button type="submit" disabled={busy}>{busy ? "در حال بررسی…" : isRegister ? "ساخت حساب و دریافت کد" : "ورود به حساب"} <ArrowLeft size={16} /></button>
         {error && <p className="rinna-auth-error" role="alert">{error}</p>}
       </form>
-      <div className="rinna-account-note"><ShieldCheck size={17} /><span>پس از ثبت اطلاعات، کد تأیید چهاررقمی برای شماره همراهت ارسال می‌شود. در این نسخه آزمایشی کد ۱۱۱۱ به‌صورت خودکار در جعبه کد قرار می‌گیرد و اتصال به بک‌اند در مراحل بعدی انجام خواهد شد. این حساب مشترک است و با همان ورود در بازار قهوه هم شناخته می‌شود.</span></div>
+      <div className="rinna-account-note"><ShieldCheck size={17} /><span>در ثبت‌نام، کد تأیید چهاررقمی از طرف سرور برای شماره همراهت فرستاده می‌شود و حساب فقط پس از واردکردن آن ساخته می‌شود. این حساب مشترک است و با همان ورود در بازار قهوه هم شناخته می‌شود.</span></div>
       <div className="rinna-account-switch">{isRegister ? "قبلاً حساب داری؟" : "حساب کاربری نداری؟"} <a href={(isRegister ? "/login?next=" : "/register?next=") + encodeURIComponent(safeNext)}>{isRegister ? "ورود به حساب" : "ساخت حساب"}</a></div>
       <a className="rinna-back-link" href="/"><ArrowRight size={16} /> بازگشت به صفحه اصلی</a>
     </div>

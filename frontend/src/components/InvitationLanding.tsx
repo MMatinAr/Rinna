@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Eye, EyeOff, Link2, ShieldAlert } from "lucide-react";
-import { apiErrorMessage, cafeApiUrl, type BackendAuthSession, type BackendUser } from "../services/cafeApiClient";
-import { beginAuthVerification } from "../services/authVerification";
+import { apiErrorMessage, cafeApiUrl, saveBackendAuthSession, type BackendUser } from "../services/cafeApiClient";
+import { grantCafePortalAccess } from "../services/authVerification";
 
 type AcceptInviteResponse = {
   access?: string;
@@ -34,17 +34,15 @@ export default function InvitationLanding() {
       if (!response.ok || !data.access || !data.refresh) {
         throw new Error(apiErrorMessage(data, "پذیرش دعوت‌نامه ناموفق بود."));
       }
-      // The tokens are carried by the verification challenge and stored by the OTP page on success.
-      const session: BackendAuthSession = { access: data.access, refresh: data.refresh };
+      saveBackendAuthSession({ access: data.access, refresh: data.refresh });
       const slug = data.cafe?.slug || "";
       const username = data.user?.username || "";
-      beginAuthVerification({
-        destination: "cafe-portal",
-        backendAuth: session,
-        cafePortal: slug ? { slug, username, role: data.cafe?.role === "manager" ? "owner" : "staff" } : undefined,
-        returnTo: slug && username ? `/${encodeURIComponent(slug)}/${encodeURIComponent(username)}` : "/login"
-      });
-      window.location.href = "/verify-otp";
+      if (slug && username) {
+        grantCafePortalAccess(slug, username, data.cafe?.role === "manager" ? "owner" : "staff");
+        window.location.href = `/${encodeURIComponent(slug)}/${encodeURIComponent(username)}`;
+      } else {
+        window.location.href = "/";
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "پذیرش دعوت‌نامه ناموفق بود.");
     } finally {

@@ -53,6 +53,7 @@ type ShippingForm = {
 type Profile = {
   id: number; name: string; slug: string; city: string; province: string;
   address_text: string; landline_phone: string; mobile_phone: string; bio: string;
+  instagram_url: string; website_url: string;
   status: "pending" | "active" | "rejected" | "suspended"; avatar?: string | null;
 };
 type ProductForm = {
@@ -65,6 +66,7 @@ const money = (value: number) => new Intl.NumberFormat("fa-IR").format(value) + 
 const unitLabel = (unit: string) => unit === "gram" ? "گرم" : unit === "kilogram" ? "کیلوگرم" : unit === "milliliter" ? "میلی‌لیتر" : "لیتر";
 const originLabel = (value: string) => value === "blend" ? "بلند" : value === "single_origin" ? "تک‌خاستگاه" : "نامشخص";
 const roastLabel = (value: string) => value === "light" ? "روشن" : value === "medium" ? "متوسط" : value === "medium_dark" ? "متوسط رو به تیره" : value === "dark" ? "تیره" : "نامشخص";
+const coffeeTypeLabel = (value: string) => value === "arabica" ? "عربیکا" : value === "robusta" ? "روبوستا" : value === "blend" ? "ترکیبی" : "نامشخص";
 const publicationLabel = (value: string) => value === "published" ? "منتشرشده" : value === "archived" ? "بایگانی" : "پیش‌نویس";
 const orderStatusLabel = (value: string) => value === "registered" ? "ثبت‌شده" : value === "processing" ? "در حال آماده‌سازی" : value === "shipped" ? "ارسال‌شده" : value === "delivered" ? "تحویل‌شده" : "لغوشده";
 const roasteryStatusLabel = (value: string) => value === "active" ? "تأییدشده" : value === "pending" ? "در انتظار تأیید" : value === "rejected" ? "ردشده" : "معلق";
@@ -92,7 +94,7 @@ export default function RoasteryDashboard() {
   const [tab, setTab] = useState("overview"), [mobileNav, setMobileNav] = useState(false), [accessReady, setAccessReady] = useState(false), [accessError, setAccessError] = useState("");
   const [products, setProducts] = useState<Product[]>([]), [orders, setOrders] = useState<Order[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]), [movements, setMovements] = useState<Movement[]>([]), [shippingMethods, setShippingMethods] = useState<ShippingMethod[]>([]);
-  const [profile, setProfile] = useState<Profile>({ id: 0, name: "", slug: "", city: "", province: "", address_text: "", landline_phone: "", mobile_phone: "", bio: "", status: "pending" });
+  const [profile, setProfile] = useState<Profile>({ id: 0, name: "", slug: "", city: "", province: "", address_text: "", landline_phone: "", mobile_phone: "", bio: "", instagram_url: "", website_url: "", status: "pending" });
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState(""), [showProduct, setShowProduct] = useState(false), [editing, setEditing] = useState<Product | null>(null);
   const [productForm, setProductForm] = useState<ProductForm>(defaultProductForm);
@@ -116,7 +118,7 @@ export default function RoasteryDashboard() {
           cafeApiGetAll<Movement>("/roastery/inventory/movements/")
         ]);
         if (!active) return;
-        setProfile(me); setProducts(productRows); setOrders(orderRows); setReviews(reviewRows); setShippingMethods(shippingRows); setMovements(movementRows); setAccessReady(true);
+        setProfile({ ...me, instagram_url: me.instagram_url || "", website_url: me.website_url || "" }); setProducts(productRows); setOrders(orderRows); setReviews(reviewRows); setShippingMethods(shippingRows); setMovements(movementRows); setAccessReady(true);
       } catch (error) {
         if (active) setAccessError(error instanceof Error ? error.message : "دسترسی به پنل رستری ممکن نشد.");
       }
@@ -371,9 +373,10 @@ export default function RoasteryDashboard() {
     try {
       const updated = await cafeApiMutation<Profile>("/roastery/me/", "PATCH", {
         name: profile.name.trim(), city: profile.city.trim(), province: profile.province.trim(), address_text: profile.address_text.trim(),
-        landline_phone: profile.landline_phone.trim(), mobile_phone: profile.mobile_phone.trim(), bio: profile.bio.trim()
+        landline_phone: profile.landline_phone.trim(), mobile_phone: profile.mobile_phone.trim(), bio: profile.bio.trim(),
+        instagram_url: profile.instagram_url.trim(), website_url: profile.website_url.trim()
       }, "ذخیره پروفایل ناموفق بود.");
-      setProfile(updated);
+      setProfile({ ...updated, instagram_url: updated.instagram_url || "", website_url: updated.website_url || "" });
       setNotice("پروفایل رستری ذخیره شد.");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "ذخیره پروفایل ناموفق بود.");
@@ -510,7 +513,7 @@ export default function RoasteryDashboard() {
           </table></div> : <div className="rd-empty"><Truck size={30} /><b>هنوز روش ارسالی ثبت نشده است.</b><p>با دکمه «روش ارسال جدید» اولین روش ارسال رستری را اضافه کن.</p></div>}
         </section>}
 
-        {tab === "profile" && <div className="rd-profile-grid"><section className="rd-card rd-profile-form"><h3>اطلاعات رستری</h3><label>نام رستری<input value={profile.name} onChange={e => setProfile({ ...profile, name: e.target.value })} /></label><label>شهر<input value={profile.city} onChange={e => setProfile({ ...profile, city: e.target.value })} /></label><label>استان<input value={profile.province} onChange={e => setProfile({ ...profile, province: e.target.value })} /></label><label>نشانی<input value={profile.address_text} onChange={e => setProfile({ ...profile, address_text: e.target.value })} /></label><label>شماره تماس<input value={profile.landline_phone} onChange={e => setProfile({ ...profile, landline_phone: e.target.value })} inputMode="tel" /></label><label>موبایل<input value={profile.mobile_phone} onChange={e => setProfile({ ...profile, mobile_phone: e.target.value })} inputMode="tel" /></label><label>معرفی کوتاه<textarea rows={4} value={profile.bio} onChange={e => setProfile({ ...profile, bio: e.target.value })} /></label><button className="rd-primary" onClick={() => void saveProfile()} disabled={busy}>ذخیره اطلاعات <Check size={16} /></button></section><aside className="rd-profile-preview"><span className="rd-eyebrow">PUBLIC PROFILE PREVIEW</span><div className="rd-profile-avatar"><Bean size={32} /></div><h3>{profile.name || "نام رستری"}</h3><p>{profile.bio}</p><small>{profile.city} {profile.mobile_phone && "· " + profile.mobile_phone}</small><span className="rd-preview-tag">وضعیت رستری: {roasteryStatusLabel(profile.status)}</span></aside></div>}
+        {tab === "profile" && <div className="rd-profile-grid"><section className="rd-card rd-profile-form"><h3>اطلاعات رستری</h3><label>نام رستری<input value={profile.name} onChange={e => setProfile({ ...profile, name: e.target.value })} /></label><label>شهر<input value={profile.city} onChange={e => setProfile({ ...profile, city: e.target.value })} /></label><label>استان<input value={profile.province} onChange={e => setProfile({ ...profile, province: e.target.value })} /></label><label>نشانی<input value={profile.address_text} onChange={e => setProfile({ ...profile, address_text: e.target.value })} /></label><label>شماره تماس<input value={profile.landline_phone} onChange={e => setProfile({ ...profile, landline_phone: e.target.value })} inputMode="tel" /></label><label>موبایل<input value={profile.mobile_phone} onChange={e => setProfile({ ...profile, mobile_phone: e.target.value })} inputMode="tel" /></label><label>معرفی کوتاه<textarea rows={4} value={profile.bio} onChange={e => setProfile({ ...profile, bio: e.target.value })} /></label><label>اینستاگرام<input dir="ltr" value={profile.instagram_url} onChange={e => setProfile({ ...profile, instagram_url: e.target.value })} placeholder="instagram.com/roastery" /></label><label>وب‌سایت<input dir="ltr" value={profile.website_url} onChange={e => setProfile({ ...profile, website_url: e.target.value })} placeholder="roastery.example" /></label><button className="rd-primary" onClick={() => void saveProfile()} disabled={busy}>ذخیره اطلاعات <Check size={16} /></button></section><aside className="rd-profile-preview"><span className="rd-eyebrow">PUBLIC PROFILE PREVIEW</span><div className="rd-profile-avatar"><Bean size={32} /></div><h3>{profile.name || "نام رستری"}</h3><p>{profile.bio}</p><small>{profile.city} {profile.mobile_phone && "· " + profile.mobile_phone}</small>{profile.instagram_url && <small dir="ltr">{profile.instagram_url}</small>}{profile.website_url && <small dir="ltr">{profile.website_url}</small>}<span className="rd-preview-tag">وضعیت رستری: {roasteryStatusLabel(profile.status)}</span></aside></div>}
         <footer className="rd-footer"><span>RINNA ROASTERY WORKSPACE</span><span>متصل به سرور RINNA · تغییرات در سرور ذخیره می‌شوند</span></footer>
       </div>
     </main>
@@ -521,7 +524,7 @@ export default function RoasteryDashboard() {
         <label>نوع قهوه<div className="rd-choice-row">{([{ value: "single_origin", label: "تک‌خاستگاه" }, { value: "blend", label: "بلند" }, { value: "", label: "نامشخص" }] as const).map(x => <button type="button" key={x.value || "none"} className={productForm.origin_type === x.value ? "active" : ""} onClick={() => setProductForm({ ...productForm, origin_type: x.value })}>{x.label}</button>)}</div></label>
         <label>درجه رست<div className="rd-choice-row">{([{ value: "light", label: "روشن" }, { value: "medium", label: "متوسط" }, { value: "medium_dark", label: "متوسط رو به تیره" }, { value: "dark", label: "تیره" }, { value: "", label: "نامشخص" }] as const).map(x => <button type="button" key={x.value || "none"} className={productForm.roast_level === x.value ? "active" : ""} onClick={() => setProductForm({ ...productForm, roast_level: x.value })}>{x.label}</button>)}</div></label>
       </div>
-      <label>نوع دانه / توضیح کوتاه<input value={productForm.coffee_type} onChange={e => setProductForm({ ...productForm, coffee_type: e.target.value })} placeholder="مثلاً عربیکا" /></label>
+      <label>نوع دانه<div className="rd-choice-row">{([{ value: "arabica", label: coffeeTypeLabel("arabica") }, { value: "robusta", label: coffeeTypeLabel("robusta") }, { value: "blend", label: coffeeTypeLabel("blend") }, { value: "", label: "نامشخص" }] as const).map(x => <button type="button" key={x.value || "none"} className={productForm.coffee_type === x.value ? "active" : ""} onClick={() => setProductForm({ ...productForm, coffee_type: x.value })}>{x.label}</button>)}</div></label>
       <label>توضیحات<textarea rows={3} value={productForm.description} onChange={e => setProductForm({ ...productForm, description: e.target.value })} /></label>
       <label>وضعیت انتشار<div className="rd-choice-row"><button type="button" className={productForm.publication_status === "draft" ? "active" : ""} onClick={() => setProductForm({ ...productForm, publication_status: "draft" })}>پیش‌نویس</button><button type="button" className={productForm.publication_status === "published" ? "active" : ""} onClick={() => setProductForm({ ...productForm, publication_status: "published" })}>منتشرشده</button></div></label>
       {editing && <div className="rd-variant-list">

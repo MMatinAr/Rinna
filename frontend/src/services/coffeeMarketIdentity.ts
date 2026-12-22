@@ -68,16 +68,45 @@ function sessionFromUser(role: CoffeeAccountRole, user: BackendUser | undefined,
   };
 }
 
-export async function registerCoffeeBuyer(input: { username: string; password: string; fullName: string; phone: string }): Promise<CoffeeAuthSession> {
+export type CoffeeRegistrationStart = {
+  challengeId: string;
+  maskedDestination: string;
+  expiresIn: number;
+  username: string;
+  fullName: string;
+  phone: string;
+  email?: string;
+};
+
+/** Starts phone-verified buyer registration; the account exists only after /auth/register/verify/. */
+export async function startCoffeeBuyerRegistration(input: { username: string; password: string; fullName: string; phone: string; email?: string }): Promise<CoffeeRegistrationStart> {
   const username = input.username.trim().toLowerCase();
   if (!/^[a-z0-9._-]{3,24}$/.test(username)) throw new Error("نام کاربری باید ۳ تا ۲۴ نویسه انگلیسی، عدد یا نقطه و خط تیره باشد.");
   if (input.password.length < 8) throw new Error("رمز عبور باید حداقل ۸ نویسه باشد.");
   if (input.fullName.trim().length < 3) throw new Error("نام و نام خانوادگی را کامل وارد کن.");
   const normalizedPhone = normalizeDigits(input.phone).replace(/[\s-]/g, "");
   if (!/^09\d{9}$/.test(normalizedPhone)) throw new Error("شماره موبایل معتبر وارد کن.");
-  // The backend profile has no first/last name on registration; keep the full name in the session.
-  const result = await backendRegister({ username, password: input.password, passwordConfirm: input.password, phone: normalizedPhone });
-  return sessionFromUser("buyer", result.user, { username, fullName: input.fullName, phone: normalizedPhone });
+  const challenge = await backendRegister({
+    username,
+    password: input.password,
+    passwordConfirm: input.password,
+    phone: normalizedPhone,
+    email: input.email?.trim() || ""
+  });
+  return {
+    challengeId: challenge.challenge_id,
+    maskedDestination: challenge.masked_destination,
+    expiresIn: challenge.expires_in,
+    username,
+    fullName: input.fullName.trim(),
+    phone: normalizedPhone,
+    email: input.email?.trim() || undefined
+  };
+}
+
+/** Builds the local coffee session from the backend user returned by login or OTP verification. */
+export function buildCoffeeAuthSession(role: CoffeeAccountRole, user: BackendUser | undefined, input: { username: string; fullName: string; phone?: string }): CoffeeAuthSession {
+  return sessionFromUser(role, user, input);
 }
 
 export async function loginCoffeeAccount(input: { role: CoffeeAccountRole; username: string; password: string }): Promise<CoffeeAuthSession> {

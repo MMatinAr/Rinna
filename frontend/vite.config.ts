@@ -12,6 +12,7 @@ const apiPrefixes = [
   "auth",
   "cafe",
   "commerce",
+  "customer",
   "market",
   "marketplace",
   "public",
