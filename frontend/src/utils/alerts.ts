@@ -63,3 +63,29 @@ export async function confirmAction(options: {
   });
   return result.isConfirmed;
 }
+
+// ورودی متنی داخل مودال (برای تغییر رمز عبور کاربران در پنل ادمین)
+export async function promptText(options: {
+  title: string;
+  text?: string;
+  placeholder?: string;
+  confirmText?: string;
+  inputType?: "text" | "password";
+}) {
+  const result = await Swal.fire({
+    ...base,
+    icon: "question",
+    title: options.title,
+    text: options.text,
+    input: options.inputType || "text",
+    inputPlaceholder: options.placeholder || "",
+    showCancelButton: true,
+    confirmButtonText: options.confirmText || "ثبت",
+    cancelButtonText: "انصراف",
+    reverseButtons: true,
+    focusCancel: false,
+    allowOutsideClick: false,
+    inputValidator: (value: string) => (value && value.trim() ? null : "این مقدار نمی‌تواند خالی باشد.")
+  });
+  return result.isConfirmed && typeof result.value === "string" ? result.value.trim() : null;
+}

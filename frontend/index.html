@@ -13,9 +13,19 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+      /* CSS حیاتی پرده: قبل از لود استایل اصلی، صفحه سفید با لوگوی بزرگ دیده نشود */
+      html.rinna-curtain-hold{background:#1a2820}
+      .rinna-curtain{position:fixed;inset:0;z-index:99990;background:#1a2820;display:flex;align-items:center;justify-content:center;transform:translateY(-102%);visibility:hidden}
+      .rinna-curtain-inner{display:flex;align-items:center;justify-content:center}
+      .rinna-curtain-inner img{width:min(230px,44vw);height:auto;display:block}
+      html.rinna-curtain-hold .rinna-curtain{transform:none;visibility:visible}
+    </style>
   </head>
   <body>
+    <div class="rinna-curtain" aria-hidden="true"><div class="rinna-curtain-inner"><img src="/rinna-logo-primary.svg" alt="" /></div></div>
     <div id="root"></div>
+    <script>if(location.pathname==="/"||location.pathname.indexOf("/coffeeMarket")===0)document.documentElement.classList.add("rinna-curtain-hold");</script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

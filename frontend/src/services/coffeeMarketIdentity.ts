@@ -7,6 +7,7 @@ import {
   getBackendAuthSession,
   type BackendUser
 } from "./cafeApiClient";
+import { syncProfileFromSession, clearAccountProfile } from "./accountSync";
 
 export type CoffeeAccountRole = "buyer" | "cafe-owner";
 export type CoffeeAuthSession = {
@@ -15,6 +16,7 @@ export type CoffeeAuthSession = {
   username: string;
   fullName: string;
   phone?: string;
+  email?: string;
   cafeSlug?: string;
   cafeName?: string;
   signedInAt: string;
@@ -33,11 +35,15 @@ function write<T>(key: string, value: T) { localStorage.setItem(key, JSON.string
 
 export function saveCoffeeAuthSession(session: CoffeeAuthSession) {
   write(SESSION_KEY, session);
+  // سینک هویت واحد: پروفایل نوار بالای سایت اصلی هم از همین نشست پر می‌شود
+  syncProfileFromSession(session);
   window.dispatchEvent(new CustomEvent("rinna:coffee-auth-updated"));
 }
 
 export function clearCoffeeAuthSession() {
   localStorage.removeItem(SESSION_KEY);
+  // خروج یکپارچه: پروفایل نمایشی سایت اصلی هم پاک می‌شود
+  clearAccountProfile();
   // backendLogout reads the refresh token synchronously, then blacklists it in the background.
   const logout = backendLogout();
   clearBackendAuthSession();

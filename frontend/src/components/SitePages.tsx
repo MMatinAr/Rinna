@@ -1,38 +1,108 @@
-import { ArrowLeft, ArrowRight, Building2, Coffee, Factory, ShieldCheck, Store, ShoppingBag, Truck } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { ArrowLeft, ArrowRight, Building2, ShieldCheck, Store, ShoppingBag, Truck } from "lucide-react";
 import Navbar from "./Navbar";
 import Footer from "./Footer";
 import Marketplace from "./Marketplace";
 import ContactCTA from "./ContactCTA";
+import { beginAuthVerification } from "../services/authVerification";
+import { loginCoffeeAccount, registerCoffeeBuyer, type CoffeeAuthSession } from "../services/coffeeMarketIdentity";
+import { isSignedIn } from "../services/accountSync";
 
 export function MarketplacePage() {
   return <><Navbar /><main className="rinna-route rinna-marketplace-route"><Marketplace /></main><Footer /></>;
 }
 
 export function ContactPage() {
-  return <><Navbar /><main className="rinna-route"><div className="rinna-route-intro"><span className="eyebrow">ارتباط با RINNA</span><h1>برای شروع یک همکاری<br />در دسترس هستیم.</h1><p>نوع همکاری را انتخاب کن و اطلاعات تماس را ثبت کن تا درخواستت پیگیری شود.</p></div><ContactCTA /></main><Footer /></>;
+  return <div className="premium-shell contact-shell"><Navbar /><main className="rinna-route rinna-contact-route" dir="rtl">
+    <div className="premium-ambient" aria-hidden="true"><i /><i /><i /></div>
+    <div className="rinna-route-intro"><span className="eyebrow">ارتباط با RINNA</span><h1>برای شروع یک همکاری<br />در دسترس هستیم.</h1><p>نوع همکاری را انتخاب کن و اطلاعات تماس را ثبت کن تا درخواستت پیگیری شود.</p></div><ContactCTA /></main><Footer /></div>;
 }
+
+const normalizeAuthDigits = (value: string) => value
+  .replace(/[۰-۹]/g, digit => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+  .replace(/[٠-٩]/g, digit => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)));
 
 export function AccountPage({ mode = "login" }: { mode?: "login" | "register" }) {
   const isRegister = mode === "register";
-  const roles = [
-    {key:"buyer",icon:ShoppingBag,title:isRegister?"ثبت‌نام خریدار":"ورود خریدار",description:"خرید مواد اولیه و قهوه و پیگیری سفارش‌ها",href:isRegister?"/coffeeMarket/account":"/coffeeMarket/account?role=buyer&mode=login&next=/coffeeMarket"},
-    {key:"cafe",icon:Store,title:isRegister?"ثبت درخواست صاحب کافه":"ورود صاحب کافه",description:"خرید سازمانی، مدیریت انبار و هزینه‌های کافه",href:isRegister?"/contact?role=cafe":"/coffeeMarket/account?role=cafe-owner&mode=login&next=/coffeeMarket"},
-    {key:"distributor",icon:Truck,title:isRegister?"ثبت‌نام پخش‌کننده":"فضای پخش‌کننده",description:"مدیریت موجودی، محدوده ارسال و سفارش‌ها",href:isRegister?"/contact?role=distributor":"/distributor"},
-    {key:"supplier",icon:Factory,title:isRegister?"ثبت‌نام تأمین‌کننده":"فضای تأمین‌کننده",description:"مدیریت کالاها، قیمت‌ها و عرضه",href:isRegister?"/contact?role=supplier":"/manufacturer"},
-    {key:"roastery",icon:Coffee,title:isRegister?"درخواست همکاری رستری":"ورود مدیر رستری",description:"عرضه قهوه، مدیریت کاتالوگ و سفارش‌های عمده",href:isRegister?"/contact?role=roastery":"/roastery/login"}
-  ];
-  return <><Navbar /><main className="rinna-route rinna-account-route" dir="rtl">
-    <div className="rinna-account-card">
-      <span className="eyebrow">{isRegister ? "ساخت حساب و شروع همکاری" : "ورود به فضای کاری"}</span>
-      <h1>{isRegister ? "نقش خودت را در RINNA انتخاب کن." : "به RINNA خوش آمدی."}</h1>
-      <p>{isRegister ? "برای شروع، نوع فعالیتت را مشخص کن تا مسیر درست ثبت‌نام و بررسی درخواست نمایش داده شود." : "فضای متناسب با نقش خودت را انتخاب کن و با نام کاربری و رمز عبور وارد شو."}</p>
-      <div className="rinna-account-options">{roles.map(role=>{const Icon=role.icon;return <a href={role.href} className="rinna-account-option" key={role.key}><span><Icon size={21}/></span><div><b>{role.title}</b><small>{role.description}</small></div><ArrowLeft size={17}/></a>;})}</div>
-      <div className="rinna-account-note"><ShieldCheck size={17}/><span>{isRegister ? "ثبت درخواست همکاری به‌معنای فعال شدن فوری حساب نیست؛ دسترسی نقش‌های سازمانی پس از بررسی و تأیید RINNA فعال می‌شود." : "برای بازار اختصاصی قهوه، نقش‌های خریدار و صاحب کافه در صفحه ورود همان بازار در دسترس هستند."}</span></div>
-      <div className="rinna-account-switch">{isRegister ? "قبلاً حساب یا دسترسی دارید؟" : "برای شروع همکاری تازه وارد RINNA می‌شوید؟"} <a href={isRegister ? "/login" : "/register"}>{isRegister ? "ورود به پنل" : "ثبت‌نام و درخواست همکاری"}</a></div><a className="rinna-back-link" href="/"><ArrowRight size={16}/> بازگشت به صفحه اصلی</a>
-    </div>
-  </main><Footer /></>;
-}
+  // پنل ورود اصلی RINNA: تنها پنل لاگین سامانه است؛ پس از ورود به مسیر next برمی‌گردد
+  // (مثلاً /login?next=/coffeeMarket/orders → پس از تأیید کد، مستقیم به سفارش‌ها می‌رود)
+  const nextParam = new URLSearchParams(window.location.search).get("next") || "";
+  const safeNext = nextParam.startsWith("/") && !nextParam.startsWith("//") && !nextParam.includes("\\") ? nextParam : "/";
+  const [signedIn, setSignedIn] = useState(() => isSignedIn());
+  const [username, setUsername] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState(""); // ایمیل اختیاری است
+  const [phone, setPhone] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
+  // سینک احراز هویت: کاربر واردشده نباید دوباره فرم ورود/ثبت‌نام ببیند
+  useEffect(() => { if (signedIn) window.location.replace(safeNext); }, [signedIn]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    if (username.trim().length < 3) { setError("نام کاربری باید حداقل ۳ کاراکتر باشد."); return; }
+    if (isRegister && fullName.trim().length < 3) { setError("نام و نام خانوادگی را کامل وارد کن."); return; }
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError("ایمیل واردشده معتبر نیست؛ مانند name@mail.com."); return; }
+    if (isRegister && !/^(?:\+98|0098|98|0)?9\d{9}$/.test(normalizeAuthDigits(phone).replace(/[\s()-]/g, ""))) { setError("شماره موبایل معتبر وارد کن؛ مانند ۰۹۱۲۱۲۳۴۵۶۷."); return; }
+    if (password.length < 8) { setError("رمز عبور باید حداقل ۸ کاراکتر باشد."); return; }
+    setBusy(true);
+    try {
+      // سینک هویت واحد: ورود و ثبت‌نام سایت اصلی روی همان حساب مشترک کافی‌مارکت انجام می‌شود
+      let session: CoffeeAuthSession;
+      if (isRegister) {
+        try {
+          session = await registerCoffeeBuyer({ username, password, fullName, phone });
+        } catch (registerError) {
+          const message = registerError instanceof Error ? registerError.message : "";
+          if (!message.includes("قبلاً ثبت شده")) throw registerError;
+          // نام کاربری موجود است: اگر رمز درست بود همان حساب را ادامه می‌دهیم
+          try {
+            session = await loginCoffeeAccount({ role: "buyer", username, password });
+          } catch { throw registerError; }
+        }
+      } else {
+        try {
+          session = await loginCoffeeAccount({ role: "buyer", username, password });
+        } catch (loginError) {
+          const message = loginError instanceof Error ? loginError.message : "";
+          if (!message.includes("اشتباه است")) throw loginError;
+          throw new Error("حسابی با این نام کاربری و رمز عبور پیدا نشد؛ اگر حساب نداری، ابتدا حساب بساز.");
+        }
+      }
+      if (email.trim()) session = { ...session, email: email.trim() };
+      beginAuthVerification({ destination: "coffee-market", coffeeSession: session, returnTo: safeNext });
+      window.location.href = "/verify-otp";
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "ورود یا ثبت‌نام انجام نشد.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="premium-shell auth-shell"><Navbar /><main className="rinna-route rinna-account-route" dir="rtl">
+    <div className="premium-ambient" aria-hidden="true"><i /><i /><i /></div>
+    <div className="rinna-account-card">
+      <span className="eyebrow">{isRegister ? "ساخت حساب RINNA" : "ورود به حساب RINNA"}</span>
+      <h1>{isRegister ? "حسابت را در RINNA بساز." : "به RINNA خوش آمدی."}</h1>
+      <p>{isRegister ? "اطلاعات زیر را کامل کن تا حساب ساخته شود و به مرحله تأیید کد شماره همراه بروی." : "نام کاربری و رمز عبور حسابت را وارد کن؛ سپس کد تأیید شماره همراهت را تأیید کن."}</p>
+      <form className="rinna-auth-form" onSubmit={submit} noValidate>
+        <label>نام کاربری<input dir="ltr" value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" placeholder="username" /></label>
+        {isRegister && <label>نام و نام خانوادگی<input value={fullName} onChange={e => setFullName(e.target.value)} autoComplete="name" placeholder="مثلاً آرام رضایی" /></label>}
+        {isRegister && <label>ایمیل (اختیاری)<input dir="ltr" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" placeholder="you@example.com" /></label>}
+        {isRegister && <label>شماره همراه<input dir="ltr" inputMode="tel" value={phone} onChange={e => setPhone(e.target.value)} autoComplete="tel" placeholder="0912 123 4567" /></label>}
+        <label>رمز عبور<input dir="ltr" type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete={isRegister ? "new-password" : "current-password"} placeholder={isRegister ? "حداقل ۸ کاراکتر" : "رمز عبور"} /></label>
+        <button type="submit" disabled={busy}>{busy ? "در حال بررسی…" : isRegister ? "ساخت حساب و دریافت کد" : "ورود و دریافت کد"} <ArrowLeft size={16} /></button>
+        {error && <p className="rinna-auth-error" role="alert">{error}</p>}
+      </form>
+      <div className="rinna-account-note"><ShieldCheck size={17} /><span>پس از ثبت اطلاعات، کد تأیید چهاررقمی برای شماره همراهت ارسال می‌شود. در این نسخه آزمایشی کد ۱۱۱۱ به‌صورت خودکار در جعبه کد قرار می‌گیرد و اتصال به بک‌اند در مراحل بعدی انجام خواهد شد. این حساب مشترک است و با همان ورود در بازار قهوه هم شناخته می‌شود.</span></div>
+      <div className="rinna-account-switch">{isRegister ? "قبلاً حساب داری؟" : "حساب کاربری نداری؟"} <a href={(isRegister ? "/login?next=" : "/register?next=") + encodeURIComponent(safeNext)}>{isRegister ? "ورود به حساب" : "ساخت حساب"}</a></div>
+      <a className="rinna-back-link" href="/"><ArrowRight size={16} /> بازگشت به صفحه اصلی</a>
+    </div>
+  </main><Footer /></div>;
+}
 const pageContent = {
   about: {
     eyebrow: "درباره RINNA",

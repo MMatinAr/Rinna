@@ -2559,3 +2559,468 @@ input[type="number"] {
 .brand-logo { display:block; width:136px; height:36px; max-height:36px; object-fit:contain; filter:none!important; }
 .brand-light .brand-logo { filter:none!important; }
 @media(max-width:760px){.brand-logo{width:112px;height:30px;max-height:30px}}
+
+
+/* ---- قواعد منتقل‌شده از نسخه جدید: پنل مدیریت کاربران ---- */
+.admin-stat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}
+.admin-row-action-group{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+/* Landing polish: soft sage-white surfaces (no stark white, no beige), fade bridges between dark
+   and light chapters, rounded shapes and rich motion.
+   همه سلکتورهای این بلوک فقط بخش‌های صفحه اصلی (لندینگ) را هدف می‌گیرند. */
+
+/* --- 1) پالت: سفیدِ سبزفامِ ملایم (نه سفیدِ خیره، نه بژ) — یکسان در همه بخش‌های روشن لندینگ --- */
+.instant-section { background: #eef1ea; }
+.management { background: #eef1ea; }
+.how-section { background: #eef1ea; }
+.faq-section { background: #eef1ea; }
+.cost-demo { background: #fbfdfa; border-color: #dfe6de; box-shadow: 0 22px 60px rgba(38,61,54,.07); }
+.cost-result { background: #e9efe8; }
+.purchase-event { border-color: #e2e9e2; }
+.result-foot { border-color: #dfe6de; }
+.dash-stats div { background: #eef2ec; }
+.dashboard-window { background: #fbfdfa; }
+.management-item:hover { background: #e9efe8; }
+.management-item > span { background: #e6eee7; }
+.menu-toggle { background: #fbfdfa; }
+.step-icon { box-shadow: 0 0 0 5px #eef1ea; }
+.step-number { color: #8fa398; }
+.faq-list { border-top-color: #d9e1d8; }
+.faq-item { border-bottom-color: #d9e1d8; }
+.rinna-city-control { background: rgba(251,253,250,.8); border-color: #dfe6de; }
+
+/* --- 2) فرم‌های نرم‌تر: دکمه‌ها و کارت‌های گرد --- */
+.hero-flow-actions .btn,
+.management-copy .btn,
+.supplier-parallax-section .supplier-copy .btn { border-radius: 999px; padding-inline: 27px; }
+.nav-primary-cta { border-radius: 999px; padding-inline: 21px; }
+.market-intro-cta { border-radius: 999px; padding: 15px 27px; box-shadow: 0 10px 26px rgba(148,88,44,.22); }
+.market-intro-cta svg { transition: transform .25s ease; }
+.market-intro-cta:hover svg { transform: translateX(-5px); }
+.step {
+  background: #fbfdfa;
+  border: 1px solid #dfe6de;
+  border-radius: 20px;
+  padding: 22px 18px 20px;
+  box-shadow: 0 8px 22px rgba(38,61,54,.06);
+  transition: transform .25s ease, box-shadow .25s ease, border-color .25s ease;
+}
+.step:hover {
+  transform: translateY(-5px);
+  border-color: #bfd0c2;
+  box-shadow: 0 18px 38px rgba(38,61,54,.12);
+}
+.step-icon { border-radius: 999px; transition: transform .25s ease; }
+.step:hover .step-icon { transform: scale(1.08) rotate(-4deg); }
+.step h3 { color: #2c3a31; }
+.step p { color: #6b7a6f; }
+.faq-item { border-radius: 16px; transition: background .3s ease, box-shadow .3s ease, border-color .3s ease; }
+.faq-item button { border-radius: 16px; padding-inline: 6px; transition: background .22s ease, color .22s ease, padding .3s ease; }
+.faq-item button:hover { background: rgba(38,61,54,.06); color: #33564a; }
+.faq-item button:hover svg { color: #33564a; }
+.faq-item.faq-active { background: #fbfdfa; border-bottom-color: transparent; box-shadow: 0 14px 34px rgba(38,61,54,.1); }
+.faq-item.faq-active button { padding-inline: 18px; color: #2c4a3c; }
+.faq-answer { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .35s ease; }
+.faq-answer > div { overflow: hidden; min-height: 0; }
+.faq-answer p { margin: 0; padding: 0 18px 18px; opacity: 0; transform: translateY(-8px); transition: opacity .24s ease, transform .3s ease; }
+.faq-answer.faq-open { grid-template-rows: 1fr; }
+.faq-answer.faq-open p { opacity: 1; transform: translateY(0); }
+.management-item { border-radius: 14px; }
+.management-item > span { transition: transform .22s ease, background .22s ease; }
+.management-item:hover > span { transform: translateY(-2px) scale(1.05); }
+
+/* --- 3) هاور و انیمیشن بخش معرفی بازار قهوه (رُست) — بدون لبه گرد تا درز رنگ ایجاد نشود --- */
+.market-intro-cta:hover {
+  background: #d08e63;
+  transform: translateY(-3px);
+  box-shadow: 0 16px 34px rgba(148,88,44,.3);
+}
+.market-intro-chip { border-radius: 999px; backdrop-filter: blur(6px); animation: rinna-chip-float 5.5s ease-in-out infinite; }
+.market-intro-chip.chip-two { animation-delay: 1.1s; }
+.market-intro-chip.chip-three { animation-delay: 2.2s; }
+.market-intro-bean { animation: rinna-bean-bob 7s ease-in-out infinite; }
+.market-intro-orbit { transition: opacity .3s ease; }
+.orbit-one { animation: rinna-orbit-one 24s linear infinite; }
+.orbit-two { animation: rinna-orbit-two 30s linear infinite; }
+.market-intro-visual:hover .market-intro-bean { animation-duration: 4s; }
+@keyframes rinna-chip-float {
+  0%,100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+@keyframes rinna-bean-bob {
+  0%,100% { transform: rotate(-25deg) translateY(0); }
+  50% { transform: rotate(-21deg) translateY(-10px); }
+}
+@keyframes rinna-orbit-one {
+  from { transform: rotate(-25deg); }
+  to { transform: rotate(335deg); }
+}
+@keyframes rinna-orbit-two {
+  from { transform: rotate(48deg); }
+  to { transform: rotate(408deg); }
+}
+
+/* --- 4) هاور دکمه‌های اصلی و ورودی‌ها --- */
+.hero-flow-actions .btn { transition: transform .25s ease, box-shadow .25s ease, background .25s ease, border-color .25s ease; }
+.hero-flow-actions .btn:hover { transform: translateY(-3px); box-shadow: 0 16px 36px rgba(0,0,0,.22); }
+.hero-flow-actions .btn svg,
+.management-copy .btn svg { transition: transform .25s ease; }
+.hero-flow-actions .btn:hover svg,
+.management-copy .btn:hover svg { transform: translateX(-4px); }
+.management-copy .btn { transition: transform .25s ease, box-shadow .25s ease, background .25s ease, border-color .25s ease; }
+.management-copy .btn:hover { transform: translateY(-3px); box-shadow: 0 14px 30px rgba(29,48,38,.2); }
+.supplier-parallax-section .supplier-copy .btn-outline { transition: transform .25s ease, background .25s ease, border-color .25s ease; }
+.supplier-parallax-section .supplier-copy .btn-outline:hover { transform: translateY(-3px); }
+
+/* --- 5) لینک «بیشتر درباره ابزارهای مدیریت»: دکمه واقعی با متن سفید --- */
+.instant-copy .text-link {
+  margin-top: 4px;
+  padding: 14px 24px;
+  border-radius: 999px;
+  background: #263d36;
+  color: #fff;
+  font-size: 12px;
+  box-shadow: 0 10px 26px rgba(38,61,54,.18);
+  transition: background .25s ease, transform .25s ease, box-shadow .25s ease;
+}
+.instant-copy .text-link:hover { background: #1d302a; color: #fff; transform: translateY(-3px); box-shadow: 0 16px 34px rgba(38,61,54,.26); }
+.instant-copy .text-link svg { transition: transform .25s ease; }
+.instant-copy .text-link:hover svg { transform: translateX(-4px); }
+
+/* --- 6) فید بین بخش‌های لندینگ به‌کلی حذف شد — مرزها صاف و تمیز هستند --- */
+
+/* --- 6ب) ترنزیشن پرده‌ای — فقط برای لود اصلی سایت و ورود به بازار قهوه --- */
+.rinna-curtain{position:fixed;inset:0;z-index:99990;background:linear-gradient(150deg,#161f19 0%,#22352a 52%,#182420 100%);display:flex;align-items:center;justify-content:center;transform:translateY(-102%);pointer-events:none;visibility:hidden}
+.rinna-curtain-inner{display:flex;align-items:center;justify-content:center}
+.rinna-curtain-inner img{width:min(230px,44vw);height:auto;display:block;animation:rinna-logo-in .8s cubic-bezier(.2,.85,.3,1.15) both}
+@keyframes rinna-logo-in{from{opacity:0;transform:scale(.88)}to{opacity:1;transform:none}}
+/* حالت اولِ لود: پرده کل صفحه را پوشانده و بی‌ترنزیشن است */
+html.rinna-curtain-hold .rinna-curtain{transform:translateY(0);transition:none;visibility:visible}
+/* رونمایی: پرده به بالا لغیده می‌شود و صفحه بی‌حرکت آشکار می‌شود */
+html.rinna-curtain-reveal .rinna-curtain{transform:translateY(-102%);transition:transform .8s cubic-bezier(.76,0,.24,1) .12s;visibility:visible}
+/* خروج: پرده از پایین می‌آید و صفحه را می‌پوشاند، بعد ناوبری انجام می‌شود */
+html.rinna-curtain-snap .rinna-curtain{transform:translateY(102%);transition:none;visibility:visible}
+html.rinna-curtain-sweep .rinna-curtain{transform:translateY(0);transition:transform .55s cubic-bezier(.65,0,.35,1);visibility:visible}
+/* بعد از پایان رونمایی، پرده خاموش می‌شود */
+html.rinna-curtain-idle .rinna-curtain{visibility:hidden}
+@media(prefers-reduced-motion:reduce){.rinna-curtain{animation:none!important;transition:none!important}}
+
+/* --- 7) انیمیشن‌های بیشتر: شناوری آرام کارت‌ها، پالس نشان زنده و رسم نمودار --- */
+.cost-demo { animation: rinna-soft-float 9s ease-in-out infinite; }
+.dashboard-window { animation: rinna-soft-float 11s ease-in-out infinite; }
+.supplier-side-note { animation: rinna-soft-float 10s ease-in-out infinite; }
+.live-indicator i { animation: rinna-live-pulse 2.4s ease-in-out infinite; }
+.chart-box path { stroke-dasharray: 1400; animation: rinna-chart-draw 7s ease-in-out infinite alternate; }
+.event-icon { animation: rinna-icon-drift 8s ease-in-out infinite; }
+@keyframes rinna-soft-float {
+  0%,100% { transform: translateY(0); }
+  50% { transform: translateY(-7px); }
+}
+@keyframes rinna-live-pulse {
+  0%,100% { box-shadow: 0 0 0 4px rgba(120,155,131,.25); }
+  50% { box-shadow: 0 0 0 7px rgba(120,155,131,.4); }
+}
+@keyframes rinna-chart-draw {
+  from { stroke-dashoffset: 1400; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes rinna-icon-drift {
+  0%,100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+/* --- 8) ورود نرم و پلکانی هنگام اسکرول (فقط مرورگرهای مدرن، بدون شکستن بقیه) --- */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .market-intro-copy,.market-intro-visual,
+    .instant-copy,
+    .management-copy,.management-visual,
+    .step,
+    .supplier-parallax-section .supplier-copy,
+    .faq-grid .section-heading,.faq-list {
+      animation: rinna-reveal-up linear backwards;
+      animation-timeline: view();
+      animation-range: entry 8% cover 32%;
+    }
+    .step:nth-child(2),.step:nth-child(4) { animation-range: entry 18% cover 42%; }
+    .instant-points span { animation: rinna-reveal-up linear backwards; animation-timeline: view(); animation-range: entry 5% cover 28%; }
+    .instant-points span:nth-child(2) { animation-range: entry 12% cover 34%; }
+    .instant-points span:nth-child(3) { animation-range: entry 19% cover 40%; }
+    .purchase-event { animation: rinna-reveal-up linear backwards; animation-timeline: view(); animation-range: entry 4% cover 26%; }
+    .cost-result { animation: rinna-reveal-up linear backwards; animation-timeline: view(); animation-range: entry 12% cover 34%; }
+    .manager-approval { animation: rinna-reveal-up linear backwards; animation-timeline: view(); animation-range: entry 20% cover 42%; }
+    .management-item { animation: rinna-reveal-up linear backwards; animation-timeline: view(); animation-range: entry 6% cover 30%; }
+    .management-item:nth-child(2) { animation-range: entry 14% cover 37%; }
+    .management-item:nth-child(3) { animation-range: entry 22% cover 44%; }
+    .management-item:nth-child(4) { animation-range: entry 30% cover 51%; }
+    .supplier-parallax-section .supplier-copy li { animation: rinna-reveal-up linear backwards; animation-timeline: view(); animation-range: entry 10% cover 34%; }
+    .supplier-parallax-section .supplier-copy li:nth-child(2) { animation-range: entry 18% cover 41%; }
+    .supplier-parallax-section .supplier-copy li:nth-child(3) { animation-range: entry 26% cover 48%; }
+    .supplier-parallax-section .supplier-copy li:nth-child(4) { animation-range: entry 34% cover 55%; }
+    .faq-item { animation: rinna-reveal-up linear backwards; animation-timeline: view(); animation-range: entry 5% cover 30%; }
+    .faq-item:nth-child(2) { animation-range: entry 13% cover 37%; }
+    .faq-item:nth-child(3) { animation-range: entry 21% cover 44%; }
+    .faq-item:nth-child(4) { animation-range: entry 29% cover 51%; }
+    .faq-item:nth-child(5) { animation-range: entry 37% cover 58%; }
+    .faq-item:nth-child(6) { animation-range: entry 45% cover 65%; }
+    .faq-item:nth-child(7) { animation-range: entry 53% cover 72%; }
+  }
+}
+@keyframes rinna-reveal-up {
+  from { opacity: 0; transform: translateY(34px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* --- 6) هماهنگی موبایل --- */
+@media (max-width: 760px) {
+  .step { padding: 18px 14px 16px; border-radius: 16px; }
+  .market-intro-cta { padding: 13px 22px; }
+  .faq-item.faq-active button { padding-inline: 14px; }
+  .faq-answer p { padding: 0 14px 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .market-intro-chip,.market-intro-bean,.orbit-one,.orbit-two,
+  .cost-demo,.dashboard-window,.supplier-side-note,.live-indicator i,
+  .chart-box path,.management-item > span,.event-icon { animation: none !important; }
+  .step,.management-item > span,.market-intro-cta,.hero-flow-actions .btn,.management-copy .btn { transition: none !important; }
+}
+
+/* ---- سیستم پرمیوم صفحات ورود / ثبت‌نام / تماس (پوسته تیره اسپرسو-مسی) ---- */
+.premium-shell{min-height:100dvh;display:flex;flex-direction:column;background:radial-gradient(900px 520px at 88% -8%,rgba(80,120,92,.35),transparent 60%),radial-gradient(760px 480px at 6% 108%,rgba(150,105,66,.2),transparent 55%),linear-gradient(165deg,#101713,#1a231d 55%,#131a15);color:#f3ead9}
+.premium-shell .navbar{background:rgba(15,21,17,.82);backdrop-filter:blur(18px);border-bottom:1px solid rgba(255,255,255,.08)}
+.premium-shell .brand-logo{filter:brightness(0) invert(1)}
+.premium-shell .nav-links a,.premium-shell .login-link{color:#c9bcae}
+.premium-shell .nav-links a:hover,.premium-shell .login-link:hover{color:#e0b184}
+.premium-shell .nav-primary-cta{color:#1b3025}
+.premium-shell>main{position:relative;z-index:1;flex:1;display:flex;flex-direction:column;justify-content:center;width:100%;min-height:calc(100dvh - 78px)}
+.premium-ambient{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+.premium-ambient i{position:absolute;border-radius:50%;filter:blur(70px);opacity:.5;animation:premium-orb 16s ease-in-out infinite}
+.premium-ambient i:nth-child(1){width:430px;height:430px;top:-130px;left:-110px;background:radial-gradient(circle,#3f6a50,transparent 70%)}
+.premium-ambient i:nth-child(2){width:370px;height:370px;bottom:-110px;right:-90px;background:radial-gradient(circle,#8a5c36,transparent 70%);animation-delay:-6s}
+.premium-ambient i:nth-child(3){width:230px;height:230px;top:42%;left:56%;background:radial-gradient(circle,#2e4536,transparent 70%);animation-delay:-11s}
+@keyframes premium-orb{0%,100%{transform:translate(0,0) scale(1)}33%{transform:translate(42px,-28px) scale(1.08)}66%{transform:translate(-32px,26px) scale(.94)}}
+.premium-kicker{font-size:9.5px;letter-spacing:3px;color:#c98d5f;font-weight:800}
+.premium-field{display:flex;flex-direction:column;gap:8px;font-size:11px;color:#b3a894;text-align:right}
+.premium-field input{height:48px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(10,16,12,.55);color:#f3ead9;padding:0 15px;font:inherit;font-size:12.5px;outline:none;transition:border-color .25s,box-shadow .25s,background .25s}
+.premium-field input::placeholder{color:#6d675a}
+.premium-field input:focus{border-color:rgba(217,167,127,.65);box-shadow:0 0 0 4px rgba(217,167,127,.12);background:rgba(10,16,12,.8)}
+.premium-submit{position:relative;overflow:hidden;min-height:50px;border:0;border-radius:13px;background:linear-gradient(120deg,#b97f52,#d9a77f 55%,#b97f52);color:#1d140c;font:inherit;font-size:13px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:9px;box-shadow:0 16px 36px rgba(185,127,82,.3);transition:transform .25s,box-shadow .25s}
+.premium-submit:hover{transform:translateY(-2px);box-shadow:0 20px 44px rgba(185,127,82,.42)}
+.premium-submit:active{transform:translateY(0)}
+.premium-submit:after{content:"";position:absolute;top:0;bottom:0;width:44%;left:-60%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.45),transparent);transform:skewX(-18deg);transition:left .7s cubic-bezier(.2,.7,.3,1)}
+.premium-submit:hover:after{left:120%}
+.premium-submit:disabled{opacity:.7;cursor:wait}
+@keyframes premium-rise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.premium-ambient i,.premium-card-in,.ra-card,.ra-card *{animation:none!important}}
+
+/* ---- بازطراحی پرمیوم: انتخاب نقش ورود/ثبت‌نام ---- */
+.premium-shell>main{justify-content:flex-start}
+.auth-shell .rinna-route,.contact-shell .rinna-route{background:transparent;padding:44px clamp(16px,4vw,40px);min-height:calc(100dvh - 78px);display:flex;flex-direction:column}
+.rinna-account-card{position:relative;margin:auto;width:min(680px,100%);background:rgba(16,24,19,.72);border:1px solid rgba(255,255,255,.09);border-radius:28px;backdrop-filter:blur(22px);box-shadow:0 40px 90px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.08);text-align:center;overflow:hidden;animation:premium-card-in .8s cubic-bezier(.2,.75,.25,1) both}
+.rinna-account-card:before{content:"";position:absolute;inset:14px;border:1px solid rgba(217,167,127,.14);border-radius:20px;pointer-events:none}
+.rinna-account-card>.eyebrow{color:#c98d5f;font-size:10px;letter-spacing:2.5px;animation:premium-fade-down .7s cubic-bezier(.2,.7,.3,1) .1s backwards}
+.rinna-account-card h1{position:relative;color:#f3ead9;animation:premium-rise .7s cubic-bezier(.2,.7,.3,1) .2s backwards}
+.rinna-account-card>p{position:relative;color:#a99f8d;animation:premium-rise .7s cubic-bezier(.2,.7,.3,1) .28s backwards}
+.rinna-account-options{position:relative;z-index:1;display:flex;flex-direction:column;gap:11px;margin:26px 0}
+.rinna-account-option{display:flex;align-items:center;gap:15px;padding:14px 17px;border-radius:15px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.09);text-decoration:none;color:#e9d7bf;transition:transform .3s cubic-bezier(.2,.7,.3,1),border-color .3s,background .3s;animation:premium-rise .6s cubic-bezier(.2,.7,.3,1) backwards}
+.rinna-account-option>span{flex:none;width:46px;height:46px;border-radius:13px;display:grid;place-items:center;color:#e9c9a2;background:linear-gradient(145deg,rgba(217,167,127,.2),rgba(217,167,127,.05));border:1px solid rgba(217,167,127,.28);transition:transform .3s}
+.rinna-account-option:hover{transform:translateX(-6px);border-color:rgba(217,167,127,.42);background:rgba(217,167,127,.07)}
+.rinna-account-option:hover>span{transform:scale(1.08) rotate(-4deg)}
+.rinna-account-option>div{flex:1;text-align:right;min-width:0}
+.rinna-account-option b{display:block;font-size:13.5px;color:#f3ead9}
+.rinna-account-option small{display:block;margin-top:3px;font-size:10.5px;color:#9c937f;line-height:1.8}
+.rinna-account-option>svg{flex:none;color:#c98d5f;transition:transform .3s}
+.rinna-account-option:hover>svg{transform:translateX(-4px)}
+.rinna-account-note{position:relative;z-index:1;display:flex;gap:11px;align-items:flex-start;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.08);border-radius:13px;padding:13px 15px;color:#9c937f;font-size:10.5px;line-height:1.9;text-align:right;animation:premium-rise .6s cubic-bezier(.2,.7,.3,1) .78s backwards}
+.rinna-account-note svg{flex:none;margin-top:2px;color:#c9a06c}
+.rinna-account-switch{position:relative;z-index:1;margin-top:18px;font-size:11.5px;color:#a99f8d;animation:premium-rise .6s cubic-bezier(.2,.7,.3,1) .84s backwards}
+.rinna-account-switch a{color:#d9a77f;text-decoration:none;font-weight:700;border-bottom:1px dashed rgba(217,167,127,.4);transition:color .25s}
+.rinna-account-switch a:hover{color:#f0cfa4}
+.auth-shell .rinna-back-link{display:inline-flex;align-items:center;gap:7px;color:#9c937f;text-decoration:none;font-size:11.5px;transition:color .25s;animation:premium-rise .6s cubic-bezier(.2,.7,.3,1) .9s backwards;margin:auto auto 0;padding-top:24px}
+.auth-shell .rinna-back-link:hover{color:#e0b184}
+
+/* ---- بازطراحی پرمیوم: صفحه تماس و درخواست همکاری ---- */
+.contact-shell .rinna-route-intro{position:relative;z-index:1;margin-top:auto;margin-bottom:6px}
+.contact-shell .rinna-route-intro .eyebrow{color:#c98d5f;letter-spacing:2.5px;animation:premium-fade-down .7s cubic-bezier(.2,.7,.3,1) .1s backwards}
+.contact-shell .rinna-route-intro h1{color:#f3ead9;animation:premium-rise .8s cubic-bezier(.2,.7,.3,1) .18s backwards}
+.contact-shell .rinna-route-intro p{color:#a99f8d;animation:premium-rise .8s cubic-bezier(.2,.7,.3,1) .28s backwards}
+.contact-shell .contact-section{position:relative;z-index:1;margin:22px auto auto;width:min(1020px,100%);padding:0;background:none}
+.contact-shell .contact-card{display:grid;grid-template-columns:1fr 1fr;gap:clamp(24px,4vw,44px);width:100%;background:rgba(16,24,19,.72);border:1px solid rgba(255,255,255,.09);border-radius:28px;backdrop-filter:blur(22px);box-shadow:0 40px 90px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.08);padding:clamp(26px,4.5vw,46px);animation:premium-card-in .8s cubic-bezier(.2,.75,.25,1) .25s both;position:relative;overflow:hidden}
+.contact-shell .contact-card:before{content:"";position:absolute;inset:14px;border:1px solid rgba(217,167,127,.13);border-radius:20px;pointer-events:none}
+.contact-shell .contact-copy{position:relative;z-index:1}
+.contact-shell .contact-copy .eyebrow{color:#c98d5f;animation:premium-rise .6s cubic-bezier(.2,.7,.3,1) .4s backwards}
+.contact-shell .contact-copy h2{color:#f3ead9;font-size:clamp(23px,3vw,32px);line-height:1.6;letter-spacing:-.02em;margin:12px 0;animation:premium-rise .7s cubic-bezier(.2,.7,.3,1) .46s backwards}
+.contact-shell .contact-copy p{color:#a99f8d;font-size:12.5px;line-height:2.15;animation:premium-rise .7s cubic-bezier(.2,.7,.3,1) .52s backwards}
+.contact-shell .contact-assurance{display:flex;gap:9px;align-items:center;margin-top:20px;color:#c9a06c;font-size:10.5px;line-height:1.9;background:rgba(217,167,127,.08);border:1px solid rgba(217,167,127,.24);border-radius:12px;padding:12px 14px;animation:premium-rise .7s cubic-bezier(.2,.7,.3,1) .58s backwards}
+.contact-shell .contact-assurance svg{flex:none}
+.contact-shell .lead-form{position:relative;z-index:1;display:flex;flex-direction:column;gap:14px}
+.contact-shell .lead-form label{display:flex;flex-direction:column;gap:8px;font-size:11px;color:#b3a894;text-align:right;animation:premium-rise .55s cubic-bezier(.2,.7,.3,1) backwards}
+.contact-shell .lead-form label:nth-of-type(1){animation-delay:.45s}
+.contact-shell .lead-form label:nth-of-type(2){animation-delay:.52s}
+.contact-shell .lead-form label:nth-of-type(3){animation-delay:.59s}
+.contact-shell .lead-form label:nth-of-type(4){animation-delay:.66s}
+.contact-shell .lead-form input{height:48px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(10,16,12,.55);color:#f3ead9;padding:0 15px;font:inherit;font-size:12.5px;outline:none;transition:border-color .25s,box-shadow .25s,background .25s}
+.contact-shell .lead-form input::placeholder{color:#6d675a}
+.contact-shell .lead-form input:focus{border-color:rgba(217,167,127,.65);box-shadow:0 0 0 4px rgba(217,167,127,.12);background:rgba(10,16,12,.8)}
+.contact-shell .lead-form .submit-btn{position:relative;overflow:hidden;min-height:50px;border:0;border-radius:13px;background:linear-gradient(120deg,#b97f52,#d9a77f 55%,#b97f52);color:#1d140c;font:inherit;font-size:13px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:9px;box-shadow:0 16px 36px rgba(185,127,82,.3);transition:transform .25s,box-shadow .25s;animation:premium-rise .55s cubic-bezier(.2,.7,.3,1) .73s backwards}
+.contact-shell .lead-form .submit-btn:hover{transform:translateY(-2px);box-shadow:0 20px 44px rgba(185,127,82,.42)}
+.contact-shell .lead-form .submit-btn:after{content:"";position:absolute;top:0;bottom:0;width:44%;left:-60%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.45),transparent);transform:skewX(-18deg);transition:left .7s cubic-bezier(.2,.7,.3,1)}
+.contact-shell .lead-form .submit-btn:hover:after{left:120%}
+.contact-shell .form-error{margin:0;color:#f0b8a4;background:rgba(200,90,70,.14);border:1px solid rgba(200,90,70,.35);border-radius:10px;padding:10px 14px;font-size:11px;animation:premium-shake .5s cubic-bezier(.2,.7,.3,1)}
+.contact-shell .form-success{margin:0;color:#c4e2b4;background:rgba(110,160,90,.13);border:1px solid rgba(110,160,90,.35);border-radius:10px;padding:11px 14px;font-size:11px;animation:premium-success-pop .6s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes premium-success-pop{0%{opacity:0;transform:scale(.9)}60%{transform:scale(1.02)}100%{opacity:1;transform:scale(1)}}
+.contact-shell .lead-form-note{display:flex;gap:8px;align-items:flex-start;margin:0;color:#877e6c;font-size:9.5px;line-height:1.9;animation:premium-rise .55s cubic-bezier(.2,.7,.3,1) .8s backwards}
+.contact-shell .lead-form-note svg{flex:none;margin-top:2px}
+@media(max-width:820px){.contact-shell .contact-card{grid-template-columns:1fr}}
+
+/* ---- جبران نوار fixed (ارتفاع ۸۶px) در صفحات پرمیوم + فاصله متقارن ---- */
+.premium-shell>main{min-height:100dvh;padding:86px clamp(16px,4vw,40px)}
+.auth-shell .rinna-route,.contact-shell .rinna-route{min-height:100dvh;padding:86px clamp(16px,4vw,40px)}
+.contact-shell .contact-card{align-items:start}
+.contact-shell .lead-form{background:rgba(10,16,12,.5);border:1px solid rgba(255,255,255,.08);border-radius:20px;padding:clamp(18px,3vw,26px)}
+.contact-shell .lead-form::before{content:none}
+.contact-shell .lead-form-title{display:block;color:#f3ead9;font-size:14px;font-weight:800;text-align:right;animation:premium-rise .55s cubic-bezier(.2,.7,.3,1) .4s backwards}
+
+/* ---- متن سفید دکمه «ابزارهای مدیریت» صفحه اصلی ---- */
+.cost-demo .manager-approval-link{color:#fff}
+
+/* ---- فیکس بیرون‌زدگی متن ستون راست پنل همکاری + انیمیشن‌های بیشتر ---- */
+.contact-card{grid-template-columns:minmax(0,1.05fr) minmax(0,.85fr)}
+.contact-copy{min-width:0;overflow-wrap:break-word;animation:premium-rise .7s cubic-bezier(.2,.7,.3,1) .12s backwards}
+.contact-copy h2{font-size:clamp(24px,3vw,38px);overflow-wrap:break-word;word-break:break-word}
+.contact-copy p,.contact-copy .eyebrow,.contact-assurance{max-width:100%}
+.lead-form{min-width:0;animation:premium-rise .7s cubic-bezier(.2,.7,.3,1) .26s backwards}
+.lead-form>*{animation:premium-rise .55s cubic-bezier(.2,.7,.3,1) backwards}
+.lead-form>*:nth-child(1){animation-delay:.36s}
+.lead-form>*:nth-child(2){animation-delay:.42s}
+.lead-form>*:nth-child(3){animation-delay:.48s}
+.lead-form>*:nth-child(4){animation-delay:.54s}
+.lead-form>*:nth-child(5){animation-delay:.6s}
+.lead-form>*:nth-child(6){animation-delay:.66s}
+.lead-form>*:nth-child(n+7){animation-delay:.72s}
+.lead-form input{transition:border-color .25s,background .25s,transform .25s,box-shadow .25s}
+.lead-form input:hover{transform:translateY(-1px)}
+.lead-form input:focus{transform:none;box-shadow:0 10px 26px rgba(46,125,92,.14)}
+.contact-card::before{animation:contact-orb-float 11s ease-in-out infinite alternate}
+.contact-card::after{animation:contact-orb-float 9s ease-in-out 1.6s infinite alternate-reverse}
+@keyframes contact-orb-float{from{transform:translate(0,0)}to{transform:translate(34px,26px)}}
+.contact-assurance{display:flex;align-items:center;gap:9px;animation:premium-rise .6s cubic-bezier(.2,.7,.3,1) .3s backwards}
+.contact-assurance svg{animation:contact-check-pop 2.6s ease-in-out 1.4s infinite}
+@keyframes contact-check-pop{0%,88%,100%{transform:scale(1)}92%{transform:scale(1.25)}}
+
+/* ---- فاصله پنل ورود از نوار بالا (تم اصلی فول سبز حفظ شده است) ---- */
+.auth-shell .rinna-route{padding:112px clamp(16px,4vw,40px) 96px}
+
+/* ---- فرم یکپارچه ورود/ثبت‌نام (بدون انتخاب نقش) ---- */
+.rinna-auth-form{display:grid;gap:15px;margin:26px 0 0;position:relative;z-index:1}
+.rinna-auth-form label{display:grid;gap:8px;font-size:11px;color:#c9c2b2;font-weight:600;text-align:right;animation:premium-rise .55s cubic-bezier(.2,.7,.3,1) backwards}
+.rinna-auth-form label:nth-child(1){animation-delay:.3s}
+.rinna-auth-form label:nth-child(2){animation-delay:.38s}
+.rinna-auth-form label:nth-child(3){animation-delay:.46s}
+.rinna-auth-form label:nth-child(4){animation-delay:.54s}
+.rinna-auth-form button{animation:premium-rise .55s cubic-bezier(.2,.7,.3,1) .62s backwards}
+.rinna-auth-form input{width:100%;height:50px;padding:0 14px;border-radius:12px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#f3ead9;font:inherit;font-size:12.5px;outline:none;transition:border-color .25s,background .25s,box-shadow .25s,transform .25s}
+.rinna-auth-form input::placeholder{color:#8a9384}
+.rinna-auth-form input:hover{transform:translateY(-1px);background:rgba(255,255,255,.09)}
+.rinna-auth-form input:focus{border-color:#e0b184;background:rgba(255,255,255,.1);box-shadow:0 0 0 4px rgba(224,177,132,.16),0 12px 30px rgba(0,0,0,.25);transform:none}
+.rinna-auth-form button{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;gap:10px;min-height:52px;border:0;border-radius:13px;background:linear-gradient(120deg,#b97f52,#d9a77f 55%,#b97f52);color:#1d140c;font:inherit;font-size:13.5px;font-weight:800;cursor:pointer;box-shadow:0 16px 36px rgba(185,127,82,.3);transition:transform .25s,box-shadow .25s}
+.rinna-auth-form button:hover{transform:translateY(-2px);box-shadow:0 20px 44px rgba(185,127,82,.42)}
+.rinna-auth-form button:disabled{opacity:.7;cursor:wait;transform:none}
+.rinna-auth-form button:after{content:"";position:absolute;top:0;bottom:0;width:44%;left:-60%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.45),transparent);transform:skewX(-18deg);transition:left .7s cubic-bezier(.2,.7,.3,1)}
+.rinna-auth-form button:hover:after{left:120%}
+.rinna-auth-error{margin:0;color:#ffc9bd;background:rgba(122,40,32,.35);border:1px solid rgba(255,120,104,.35);border-radius:10px;padding:10px 13px;font-size:11px;animation:otp-pop .4s cubic-bezier(.2,.7,.3,1)}
+@keyframes otp-pop{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+
+/* ---- اتوفیل کد OTP ---- */
+.rinna-otp-input.rinna-otp-autofilled{border-color:#8fc7a9;box-shadow:0 0 0 4px rgba(87,169,124,.18),0 12px 30px rgba(24,73,52,.2);animation:otp-autofill-pop .45s cubic-bezier(.2,.9,.3,1.3)}
+@keyframes otp-autofill-pop{0%{transform:scale(1)}50%{transform:scale(1.045)}100%{transform:scale(1)}}
+
+/* ---- چیپ کاربر واردشده در نوار + لینک ورود با آیکون ---- */
+.login-link{display:inline-flex;align-items:center;gap:7px}
+.login-link svg{opacity:.8}
+.nav-user-chip{display:inline-flex;align-items:center;gap:11px;padding:2px 4px;border:0;background:transparent;cursor:pointer;font:inherit;animation:premium-rise .55s cubic-bezier(.2,.7,.3,1) .35s backwards}
+.nav-user-exit{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border:0;border-radius:50%;background:rgba(255,255,255,.12);color:#e8e2d4;cursor:pointer;transition:background .25s,color .25s,transform .25s}
+.nav-user-exit:hover{background:rgba(190,60,45,.3);color:#ffc2b5;transform:rotate(-12deg)}
+@keyframes nav-avatar-pop{from{transform:scale(0) rotate(-40deg)}to{transform:scale(1)}}
+
+/* ---- تأخیر ورود پلکانی فیلدها برای فرم‌های ۲ و ۵ فیلدی ---- */
+.rinna-auth-form label:nth-child(1){animation-delay:.28s}
+.rinna-auth-form label:nth-child(2){animation-delay:.35s}
+.rinna-auth-form label:nth-child(3){animation-delay:.42s}
+.rinna-auth-form label:nth-child(4){animation-delay:.49s}
+.rinna-auth-form label:nth-child(5){animation-delay:.56s}
+.rinna-auth-form label:nth-child(6){animation-delay:.63s}
+.rinna-auth-form button{animation-delay:.78s}
+
+/* ---- منوی پروفایل: چیپ بازطراحی‌شده بدون باکس (فقط پروفایل و اسم) + دراپ‌داون ---- */
+.nav-user{position:relative;display:inline-flex}
+.nav-user-avatar{position:relative;width:37px;height:37px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:linear-gradient(145deg,#4d9a70,#2e7d5c);color:#fff;font-weight:800;font-size:14px;animation:nav-avatar-pop .65s cubic-bezier(.2,.9,.3,1.45) .5s backwards,nav-avatar-glow 3.2s ease-in-out 1.2s infinite;transition:transform .35s cubic-bezier(.2,.9,.3,1.4)}
+.nav-user-avatar:after{content:"";position:absolute;inset:-6px;border-radius:50%;border:1.5px solid rgba(143,199,169,.4);opacity:0;transform:scale(.75);transition:opacity .35s,transform .35s cubic-bezier(.2,.9,.3,1.3)}
+.nav-user-chip:hover .nav-user-avatar{transform:scale(1.1) rotate(-5deg)}
+.nav-user-chip:hover .nav-user-avatar:after,.nav-user.is-open .nav-user-avatar:after{opacity:1;transform:scale(1.04)}
+@keyframes nav-avatar-glow{0%,100%{box-shadow:0 4px 12px rgba(46,125,92,.4),inset 0 0 0 2px rgba(255,255,255,.22)}50%{box-shadow:0 6px 22px rgba(77,154,112,.75),inset 0 0 0 2px rgba(255,255,255,.34)}}
+.nav-user-name{position:relative;color:#f3ead9;font-size:13px;font-weight:700;letter-spacing:.2px;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:color .3s;animation:premium-rise .55s cubic-bezier(.2,.7,.3,1) .42s backwards}
+.nav-user-name:after{content:"";position:absolute;inset-inline-start:0;bottom:-5px;height:2px;width:100%;border-radius:2px;background:linear-gradient(90deg,#4d9a70,#8fc7a9);transform:scaleX(0);transform-origin:right;transition:transform .35s cubic-bezier(.2,.8,.3,1)}
+.nav-user-chip:hover .nav-user-name,.nav-user.is-open .nav-user-name{color:#a8dcc2}
+.nav-user-chip:hover .nav-user-name:after,.nav-user.is-open .nav-user-name:after{transform:scaleX(1)}
+.nav-user-avatar.is-large{width:44px;height:44px;font-size:18px;border-radius:50%;box-shadow:0 10px 24px rgba(46,125,92,.4),inset 0 0 0 2px rgba(255,255,255,.22)}
+.nav-user-caret{color:rgba(243,234,217,.55);transition:transform .35s cubic-bezier(.2,.9,.3,1.4),color .3s;animation:premium-rise .55s cubic-bezier(.2,.7,.3,1) .48s backwards}
+.nav-user-chip:hover .nav-user-caret{color:#8fc7a9}
+.nav-user.is-open .nav-user-caret{transform:rotate(180deg);color:#8fc7a9}
+.nav-user-menu{position:absolute;top:calc(100% + 12px);inset-inline-end:0;width:min(320px,calc(100vw - 34px));padding:10px;border-radius:20px;background:linear-gradient(170deg,rgba(20,32,25,.97),rgba(13,22,17,.97));border:1px solid rgba(143,199,169,.28);box-shadow:0 30px 70px rgba(8,20,14,.55),inset 0 1px 0 rgba(255,255,255,.08);backdrop-filter:blur(12px);transform-origin:top inset-inline-end;animation:nav-menu-pop .42s cubic-bezier(.2,.9,.3,1.35);z-index:60}
+@keyframes nav-menu-pop{from{opacity:0;transform:translateY(-10px) scale(.9)}to{opacity:1;transform:none}}
+.nav-user-menu:before{content:"";position:absolute;top:-6px;inset-inline-end:44px;width:12px;height:12px;transform:rotate(45deg);background:rgba(20,32,25,.97);border-top:1px solid rgba(143,199,169,.28);border-right:1px solid rgba(143,199,169,.28)}
+/* هدر ساده منو: فقط پروفایل و نام، بدون باکس و خط جداکننده */
+.nav-user-id{display:flex;align-items:center;gap:12px;padding:8px 12px 6px}
+.nav-user-id b{color:#f3ead9;font-size:13.5px;font-weight:700}
+.nav-user-menu-label{color:rgba(243,234,217,.45);font-size:9px;font-weight:800;letter-spacing:1px;padding:4px 12px 7px}
+.nav-user-panel{display:flex;align-items:center;gap:11px;padding:11px 12px;border-radius:14px;text-decoration:none;color:#e6e0d2;transition:background .25s,transform .25s;animation:premium-rise .5s cubic-bezier(.2,.8,.3,1) backwards}
+.nav-user-panel:hover{background:rgba(143,199,169,.12);transform:translateX(-3px)}
+.nav-user-panel-icon{flex:none;width:34px;height:34px;border-radius:11px;display:flex;align-items:center;justify-content:center;background:rgba(143,199,169,.14);color:#8fc7a9;transition:background .25s,color .25s,transform .25s}
+.nav-user-panel:hover .nav-user-panel-icon{background:linear-gradient(145deg,#4d9a70,#2e7d5c);color:#fff;transform:scale(1.08)}
+.nav-user-panel>div{flex:1;min-width:0}
+.nav-user-panel b{display:block;color:#f3ead9;font-size:12px}
+.nav-user-panel small{display:block;color:rgba(243,234,217,.5);font-size:9.5px;margin-top:2px}
+.nav-user-panel>svg{color:rgba(243,234,217,.35);transition:transform .25s,color .25s}
+.nav-user-panel:hover>svg{transform:translateX(-4px);color:#8fc7a9}
+.nav-user-logout{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;margin-top:8px;padding:11px;border:0;border-top:1px solid rgba(255,255,255,.1);background:transparent;color:#e8b1a4;border-radius:0 0 14px 14px;font:inherit;font-size:11.5px;font-weight:700;cursor:pointer;transition:background .25s,color .25s}
+.nav-user-logout:hover{background:rgba(190,60,45,.18);color:#ffc2b5}
+
+/* ---- دکمه ثبت‌نام کسب‌وکار در نوار + صفحه ثبت‌نام کسب‌وکار ---- */
+.nav-biz-btn{display:inline-flex;align-items:center;gap:7px;padding:8px 15px;border-radius:99px;background:linear-gradient(120deg,rgba(77,154,112,.9),rgba(46,125,92,.9));border:1px solid rgba(143,199,169,.4);color:#f7f4ec;font:inherit;font-size:11px;font-weight:700;text-decoration:none;box-shadow:0 10px 24px rgba(46,125,92,.3);transition:transform .3s,box-shadow .3s,background .3s;animation:premium-rise .55s cubic-bezier(.2,.7,.3,1) .28s backwards}
+.nav-biz-btn:hover{transform:translateY(-2px);box-shadow:0 14px 30px rgba(46,125,92,.42);background:linear-gradient(120deg,#4d9a70,#2e7d5c)}
+.br-choices{display:grid;gap:14px;margin:26px 0 0;position:relative;z-index:1}
+.br-choice{display:flex;align-items:center;gap:13px;width:100%;padding:15px 16px;border-radius:17px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:inherit;font:inherit;text-align:right;cursor:pointer;transition:border-color .25s,background .25s,transform .25s;animation:premium-rise .6s cubic-bezier(.2,.7,.3,1) backwards}
+.br-choice:hover{border-color:rgba(143,199,169,.55);background:rgba(143,199,169,.1);transform:translateX(-4px)}
+.br-choice-icon{flex:none;width:44px;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:rgba(143,199,169,.15);color:#8fc7a9;transition:background .25s,color .25s,transform .25s}
+.br-choice:hover .br-choice-icon{background:linear-gradient(145deg,#4d9a70,#2e7d5c);color:#fff;transform:scale(1.08)}
+.br-choice>div{flex:1;min-width:0}
+.br-choice b{display:block;color:#f3ead9;font-size:12.5px;line-height:1.7}
+.br-choice small{display:block;color:rgba(243,234,217,.55);font-size:10.5px;line-height:1.9;margin-top:3px}
+.br-choice>svg{flex:none;color:rgba(243,234,217,.35);transition:transform .25s,color .25s}
+.br-choice:hover>svg{transform:translateX(-4px);color:#8fc7a9}
+.rinna-auth-form select{width:100%;height:50px;padding:0 14px;border-radius:12px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#f3ead9;font:inherit;font-size:12.5px;outline:none;transition:border-color .25s,box-shadow .25s}
+.rinna-auth-form select:focus{border-color:#e0b184;box-shadow:0 0 0 4px rgba(224,177,132,.16)}
+.rinna-auth-form select option{background:#14201a;color:#f3ead9}
+.br-go-auth{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;gap:10px;min-height:50px;margin:26px 0 0;border-radius:13px;background:linear-gradient(120deg,#b97f52,#d9a77f 55%,#b97f52);color:#1d140c;font:inherit;font-size:13px;font-weight:800;text-decoration:none;box-shadow:0 16px 36px rgba(185,127,82,.3);transition:transform .25s,box-shadow .25s;animation:premium-rise .55s cubic-bezier(.2,.7,.3,1) .35s backwards}
+.br-go-auth:hover{transform:translateY(-2px);box-shadow:0 20px 44px rgba(185,127,82,.42)}
+.br-go-auth.is-secondary{margin-top:12px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);color:#f3ead9;box-shadow:none}
+.br-success{display:flex;align-items:center;justify-content:center;gap:11px;margin:24px 0 4px;padding:14px;border-radius:15px;background:rgba(143,199,169,.12);border:1px solid rgba(143,199,169,.35);color:#bfe3cd;font-size:12px;animation:otp-pop .45s cubic-bezier(.2,.7,.3,1)}
+.br-success svg{color:#4d9a70;animation:otp-success-pop .7s cubic-bezier(.2,.9,.3,1.4)}
+.br-success b{color:#eaf6ee}
+.nav-biz-btn.is-panel{background:linear-gradient(120deg,#b97f52,#d9a77f 55%,#b97f52);border-color:rgba(224,177,132,.5);color:#1d140c;box-shadow:0 10px 24px rgba(185,127,82,.32)}
+.nav-biz-btn.is-panel:hover{background:linear-gradient(120deg,#c98e60,#e2b48c 55%,#c98e60);box-shadow:0 14px 30px rgba(185,127,82,.44)}
+.nav-biz-btn.is-pending{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.2);color:rgba(243,234,217,.8);box-shadow:none;cursor:default}
+.nav-biz-btn.is-pending:hover{transform:none;box-shadow:none;background:rgba(255,255,255,.07)}
+.br-status{display:grid;justify-items:center;text-align:center;gap:4px;position:relative;z-index:1}
+.br-status-icon{width:76px;height:76px;display:grid;place-items:center;border-radius:24px;margin-bottom:10px;animation:otp-success-pop .7s cubic-bezier(.2,.9,.3,1.4)}
+.br-status-icon.is-ok{background:rgba(77,154,112,.16);color:#6dbd91;border:1px solid rgba(143,199,169,.4)}
+.br-status-icon.is-wait{background:rgba(224,177,132,.14);color:#e0b184;border:1px solid rgba(224,177,132,.4)}
+.br-status-icon.is-bad{background:rgba(196,98,86,.14);color:#d98a7f;border:1px solid rgba(196,98,86,.4)}
+.br-status h1{margin:0}
+.br-status p{max-width:420px}
+.br-success.is-ok{background:rgba(77,154,112,.14);border-color:rgba(143,199,169,.45)}
+.br-success.is-ok svg{color:#6dbd91}
+.br-success.is-bad{background:rgba(196,98,86,.12);border-color:rgba(196,98,86,.4)}
+.br-success.is-bad svg{color:#d98a7f}
+.br-status-meta{display:grid;gap:7px;margin:18px 0 4px;padding:14px 18px;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);color:rgba(243,234,217,.8);font-size:11px;text-align:right;width:100%}
+.br-status-meta b{color:#f3ead9}
