@@ -299,3 +299,35 @@ class WholesaleReview(models.Model):
 
     def __str__(self) -> str:
         return f"review {self.order_id}"
+
+
+class CoffeeMarketArticle(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = "draft", "پیش‌نویس"
+        PUBLISHED = "published", "منتشرشده"
+
+    title = models.CharField(max_length=220)
+    slug = models.SlugField(max_length=220, unique=True)
+    category = models.CharField(max_length=100, blank=True)
+    excerpt = models.CharField(max_length=320)
+    content_html = models.TextField()
+    cover_image = models.ImageField(upload_to="coffee-market/articles/%Y/%m/", blank=True)
+    seo_title = models.CharField(max_length=220, blank=True)
+    seo_description = models.CharField(max_length=320, blank=True)
+    focus_keyword = models.CharField(max_length=120, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.DRAFT)
+    published_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-published_at", "-updated_at", "-id"]
+
+    def __str__(self):
+        return self.title
+
+    @property
+    def read_time(self):
+        from django.utils.html import strip_tags
+        words = len(strip_tags(self.content_html or "").split())
+        return max(1, (words + 179) // 180)
