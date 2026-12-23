@@ -177,6 +177,9 @@ export default function AdminDashboard(){
     finally{setDataBusy(false);}
   },[]);
   useEffect(()=>{
+    if(adminState==="login") window.location.replace("/admin/auth");
+  },[adminState]);
+  useEffect(()=>{
     let active=true;
     (async()=>{
       if(!getBackendAuthSession()){if(active)setAdminState("login");return;}
