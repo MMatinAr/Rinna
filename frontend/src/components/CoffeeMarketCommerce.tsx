@@ -19,8 +19,11 @@ function MarketHeader() { return <Navbar variant="coffee"/>; }
 function CommerceShell({ children }: { children: ReactNode }) {
   return <><MarketHeader /><main className="cm-commerce" dir="rtl">{children}</main><Footer /></>;
 }
-export function CoffeeLoginRedirect() {
-  useEffect(() => { window.location.replace("/login"); }, []);
+export function CoffeeLoginRedirect({ next = "/" }: { next?: string }) {
+  useEffect(() => {
+    const safeNext = next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") ? next : "/";
+    window.location.replace(safeNext === "/" ? "/login" : "/login?next=" + encodeURIComponent(safeNext));
+  }, [next]);
   return null;
 }
 
@@ -362,7 +365,7 @@ export function CoffeeProfilePage() {
     }
   };
 
-  if (!session) return <CoffeeLoginRedirect />;
+  if (!session) return <CoffeeLoginRedirect next="/coffeeMarket/profile" />;
   if (loading) return <CommerceShell><div className="cm-commerce-empty"><UserRound size={42} /><h2>در حال دریافت پروفایل…</h2></div></CommerceShell>;
   return <CommerceShell>
     <a className="cm-back" href="/coffeeMarket"><ArrowRight size={16} /> بازگشت به بازار قهوه</a>
@@ -534,7 +537,7 @@ export function CoffeeCheckoutPage() {
     }
   };
 
-  if (!session) return <CoffeeLoginRedirect />;
+  if (!session) return <CoffeeLoginRedirect next="/coffeeMarket/checkout" />;
   const items = server.items;
   if (server.loading && !items.length) return <CommerceShell><div className="cm-commerce-empty"><ShoppingBag size={42} /><h2>در حال دریافت سبد خرید…</h2></div></CommerceShell>;
   if (!items.length) return <CommerceShell><EmptyCart /></CommerceShell>;
@@ -656,7 +659,7 @@ export function CoffeeOrderPage({ id }: { id: string }) {
     }
   };
 
-  if (!session) return <CoffeeLoginRedirect />;
+  if (!session) return <CoffeeLoginRedirect next={"/coffeeMarket/orders/" + id} />;
   if (loading) return <CommerceShell><div className="cm-commerce-empty"><ShoppingBag size={42} /><h2>در حال دریافت سفارش…</h2></div></CommerceShell>;
   if (error) return <CommerceShell><div className="cm-commerce-empty"><h2>دریافت سفارش ممکن نشد.</h2><p>{error}</p><a className="cm-primary" href="/coffeeMarket/orders">بازگشت به سفارش‌ها</a></div></CommerceShell>;
   if (!order) return <CommerceShell><div className="cm-commerce-empty"><h2>سفارشی با این شناسه پیدا نشد.</h2><a className="cm-primary" href="/coffeeMarket/orders">مشاهده سفارش‌ها <ArrowLeft size={16} /></a></div></CommerceShell>;
@@ -723,7 +726,7 @@ export function CoffeeOrdersPage() {
 
   useEffect(() => { void load(); }, [load]);
 
-  if (!session) return <CoffeeLoginRedirect />;
+  if (!session) return <CoffeeLoginRedirect next="/coffeeMarket/orders" />;
   const cafeConnected = session.role === "cafe-owner" && Boolean(session.cafeSlug);
   return <CommerceShell>
     <div className="cm-commerce-title"><span className="cm-kicker">ORDER HISTORY</span><h1>سفارش‌های من</h1><p>{cafeConnected ? "خریدهای ثبت‌شده برای " + (session.cafeName || "کافه") + " و سفارش‌های این حساب." : "سفارش‌های ثبت‌شده در حساب کاربری تو در سرور RINNA."}</p></div>
