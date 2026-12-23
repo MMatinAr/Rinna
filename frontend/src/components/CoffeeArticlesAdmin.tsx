@@ -98,7 +98,7 @@ export default function CoffeeArticlesAdmin(){
  const filtered=articles.filter(article=>(statusFilter==="all"||article.status===statusFilter)&&[article.title,article.category,article.slug].join(" ").toLowerCase().includes(query.toLowerCase()));
  const seoTitle=draft.seo_title||draft.title;
  const seoDescription=draft.seo_description||draft.excerpt;
- const seoScore=[!!draft.title,!!draft.slug,!!draft.excerpt,!!draft.focus_keyword,!!draft.seo_title,!!draft.seo_description,!!draft.cover_image||!!preview,!!(editor.current?.innerText||"").trim()].filter(Boolean).length;
+ const seoScore=[!!draft.title,!!draft.slug,!!draft.excerpt,!!draft.focus_keyword,!!draft.seo_title,!!draft.seo_description,!!cover||!!preview,!!(editor.current?.innerText||"").trim()].filter(Boolean).length;
  return <div className="rinna-articles-admin" dir="rtl">
   <header className="raa-heading"><div><span className="raa-eyebrow">RINNA COFFEE JOURNAL / CMS</span><h2>مدیریت مجله قهوه</h2><p>مقاله‌ها، محتوای تحریریه و اطلاعات موتورهای جست‌وجو را از اینجا کنترل کن.</p></div><button className="raa-primary" onClick={startNew}><Plus size={17}/> مقاله جدید</button></header>
   {(error||notice)&&<div className={error?"raa-alert":"raa-notice"} role={error?"alert":"status"}>{error||notice}<button onClick={()=>{setError("");setNotice("");}}><X size={15}/></button></div>}
