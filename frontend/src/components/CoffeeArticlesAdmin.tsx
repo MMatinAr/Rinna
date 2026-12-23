@@ -22,7 +22,7 @@ export default function CoffeeArticlesAdmin(){
  const [draft,setDraft]=useState<Draft>(emptyDraft());
  const [editing,setEditing]=useState<number|null>(null);
  const [editorOpen,setEditorOpen]=useState(false);
- const [cover,setCover]=useState<File|null>(null);
+ const [cover,setCover]=useState<File|null>(null);\n const [removeCover,setRemoveCover]=useState(false);
  const [preview,setPreview]=useState("");
  const [query,setQuery]=useState("");
  const [statusFilter,setStatusFilter]=useState("all");
@@ -44,12 +44,12 @@ export default function CoffeeArticlesAdmin(){
  useEffect(()=>{if(!cover){setPreview("");return;}const url=URL.createObjectURL(cover);setPreview(url);return()=>URL.revokeObjectURL(url);},[cover]);
 
  const setField=<K extends keyof Draft>(key:K,value:Draft[K])=>setDraft(current=>({...current,[key]:value}));
- const reset=()=>{setDraft(emptyDraft());setEditing(null);setEditorOpen(false);setCover(null);setPreview("");setNotice("");if(editor.current)editor.current.innerHTML="<p><br></p>";};
+ const reset=()=>{setDraft(emptyDraft());setEditing(null);setEditorOpen(false);setCover(null);setRemoveCover(false);setPreview("");setNotice("");if(editor.current)editor.current.innerHTML="<p><br></p>";};
  const startNew=()=>{reset();setEditorOpen(true);setError("");};
  const edit=(article:Article)=>{
   setEditing(article.id);
   setDraft({title:article.title,slug:article.slug,category:article.category,excerpt:article.excerpt,content_html:article.content_html,seo_title:article.seo_title,seo_description:article.seo_description,focus_keyword:article.focus_keyword,status:article.status});
-  setCover(null);setPreview(article.cover_image_url||"");setError("");setNotice("");
+  setCover(null);setRemoveCover(false);setPreview(article.cover_image_url||"");setError("");setNotice("");
   window.setTimeout(()=>{if(editor.current)editor.current.innerHTML=article.content_html||"<p><br></p>";},0);
  };
  const command=(name:string,value?:string)=>{
@@ -68,7 +68,7 @@ export default function CoffeeArticlesAdmin(){
   event.preventDefault();setError("");setNotice("");
   const html=editor.current?.innerHTML||draft.content_html;
   const plain=editor.current?.innerText.trim()||"";
-  if(!draft.title.trim()||!draft.slug.trim()||!draft.excerpt.trim()||!plain){setError("عنوان، نشانی، خلاصه و متن مقاله الزامی هستند.");return;}
+  if(!draft.title.trim()||!draft.excerpt.trim()||!plain){setError("عنوان، خلاصه و متن مقاله الزامی هستند.");return;}\n  const finalSlug=draft.slug.trim()||("article-"+Date.now());
   setBusy(true);
   try{
    const body=new FormData();
@@ -130,7 +130,7 @@ export default function CoffeeArticlesAdmin(){
    </section>
    <aside className="raa-editor-side">
     <section className="raa-side-card"><h3>انتشار</h3><label className="raa-field">وضعیت مقاله<select value={draft.status} onChange={e=>setField("status",e.target.value as Draft["status"])}><option value="draft">پیش‌نویس</option><option value="published">منتشرشده</option></select></label><p className="raa-muted">پیش‌نویس‌ها در سایت عمومی نمایش داده نمی‌شوند.</p><button className="raa-primary raa-full" type="submit" disabled={busy}><Save size={15}/>{draft.status==="published"?"انتشار مقاله":"ذخیره پیش‌نویس"}</button></section>
-    <section className="raa-side-card"><h3>تصویر شاخص</h3><button type="button" className="raa-image-picker" onClick={()=>fileInput.current?.click()}>{preview?<img src={preview} alt="پیش‌نمایش تصویر مقاله"/>:<><FileImage size={26}/><b>انتخاب تصویر</b><small>JPG، PNG یا WebP</small></>}</button><input ref={fileInput} hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setCover(e.target.files?.[0]||null)}/>{preview&&<button type="button" className="raa-remove-image" onClick={()=>{setCover(null);setPreview("");}}>حذف تصویر انتخاب‌شده</button>}</section>
+    <section className="raa-side-card"><h3>تصویر شاخص</h3><button type="button" className="raa-image-picker" onClick={()=>fileInput.current?.click()}>{preview?<img src={preview} alt="پیش‌نمایش تصویر مقاله"/>:<><FileImage size={26}/><b>انتخاب تصویر</b><small>JPG، PNG یا WebP</small></>}</button><input ref={fileInput} hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{setCover(e.target.files?.[0]||null);setRemoveCover(false);}}/>{preview&&<button type="button" className="raa-remove-image" onClick={()=>{setCover(null);setPreview("");setRemoveCover(true);}}>حذف تصویر انتخاب‌شده</button>}</section>
     <section className="raa-side-card"><div className="raa-seo-head"><h3>بهینه‌سازی SEO</h3><span>{fa(Math.round(seoScore/8*100))}/۱۰۰</span></div><div className="raa-seo-meter"><span style={{width:(seoScore/8*100)+"%"}}/></div><label className="raa-field">کلمه کلیدی اصلی<input value={draft.focus_keyword} onChange={e=>setField("focus_keyword",e.target.value)} placeholder="مثلاً آسیاب قهوه"/></label><label className="raa-field">عنوان SEO<input maxLength={220} value={draft.seo_title} onChange={e=>setField("seo_title",e.target.value)} placeholder="در صورت خالی بودن، عنوان مقاله"/></label><small className="raa-count">{fa(seoTitle.length)} / ۶۰ نویسه پیشنهادی</small><label className="raa-field">توضیحات متا<textarea rows={3} maxLength={320} value={draft.seo_description} onChange={e=>setField("seo_description",e.target.value)} placeholder="توضیح مختصر و جذاب برای موتور جست‌وجو"/></label><small className="raa-count">{fa(seoDescription.length)} / ۱۶۰ نویسه پیشنهادی</small><div className="raa-seo-preview"><small>پیش‌نمایش نتیجه جست‌وجو</small><b>{seoTitle||"عنوان مقاله"}</b><span>rinna.ir › coffeeMarket › articles › {draft.slug||"article-slug"}</span><p>{seoDescription||"توضیحات متای مقاله اینجا نمایش داده می‌شود."}</p></div></section>
    </aside>
   </form>:null}
