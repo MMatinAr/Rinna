@@ -509,6 +509,7 @@ from .article_sanitizer import sanitize_article_html
 
 class CoffeeMarketArticleSerializer(serializers.ModelSerializer):
     cover_image_url = serializers.SerializerMethodField()
+    clear_cover_image = serializers.BooleanField(write_only=True, required=False, default=False)
     read_time = serializers.IntegerField(read_only=True)
 
     class Meta:
@@ -552,11 +553,16 @@ class CoffeeMarketArticleSerializer(serializers.ModelSerializer):
         return value
 
     def create(self, validated_data):
+        validated_data.pop("clear_cover_image", False)
         if validated_data.get("status") == CoffeeMarketArticle.Status.PUBLISHED:
             validated_data["published_at"] = timezone.now()
         return super().create(validated_data)
 
     def update(self, instance, validated_data):
+        clear_cover = validated_data.pop("clear_cover_image", False)
+        if clear_cover and instance.cover_image:
+            instance.cover_image.delete(save=False)
+            instance.cover_image = ""
         next_status = validated_data.get("status", instance.status)
         if next_status == CoffeeMarketArticle.Status.PUBLISHED and instance.published_at is None:
             validated_data["published_at"] = timezone.now()
