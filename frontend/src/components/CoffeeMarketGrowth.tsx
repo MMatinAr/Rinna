@@ -122,7 +122,7 @@ export function CoffeeReviews({product,source="demo",onReviewsChanged}:{product:
 
    {!session&&<div className="cm-review-login">
     <p>برای ثبت نظر ابتدا با حساب خریدار وارد شو. فقط خریدارانی که این محصول را تحویل گرفته‌اند می‌توانند نظر ثبت کنند.</p>
-    <a className="cm-growth-primary" href={"/coffeeMarket/account?next="+encodeURIComponent(nextPath)}>ورود به حساب خریدار <ArrowLeft size={16}/></a>
+    <a className="cm-growth-primary" href={"/login?next="+encodeURIComponent(nextPath)}>ورود به حساب خریدار <ArrowLeft size={16}/></a>
    </div>}
 
    {session&&ownReview&&!editing&&<div className="cm-review-form">
