@@ -18,6 +18,7 @@ import {
 import { confirmAction, notifyError, notifyMessage, notifySuccess } from "../utils/alerts";
 import UsersAdmin from "./UsersAdmin";
 import BusinessApplicationsAdmin from "./BusinessApplicationsAdmin";
+import CoffeeArticlesAdmin from "./CoffeeArticlesAdmin";
 import { ONBOARDING_EVENT } from "../data/cafeOnboarding";
 
 type ModuleItem = { id: string; label: string; group: string; icon: typeof LayoutDashboard; description: string };
@@ -44,6 +45,7 @@ const modules: ModuleItem[] = [
   {id:"invoices",label:"فاکتورها",group:"مالی",icon:FileText,description:"فاکتور خرید و اسناد مالی"},
   {id:"refunds",label:"بازپرداخت‌ها",group:"مالی",icon:ArrowDownToLine,description:"مدیریت بازپرداخت و مغایرت مالی"},
   {id:"reviews",label:"نظرات و امتیازها",group:"اعتماد و محتوا",icon:Activity,description:"نظرات خریداران و گزارش محتوای نامناسب"},
+  {id:"journal",label:"مجله CoffeeMarket",group:"اعتماد و محتوا",icon:FileText,description:"ساخت، ویرایش، انتشار و بهینه‌سازی SEO مقاله‌های مجله قهوه"},
   {id:"reports",label:"گزارش تخلف",group:"اعتماد و محتوا",icon:AlertTriangle,description:"گزارش کاربران، کالاها و فروشندگان"},
   {id:"exports",label:"خروجی و گزارش‌ساز",group:"گزارش‌ها",icon:Download,description:"خروجی CSV و JSON از داده‌های در دسترس"},
   {id:"sales-report",label:"گزارش فروش",group:"گزارش‌ها",icon:BarChart3,description:"فروش بر اساس شهر، فروشنده و دسته"},
@@ -824,7 +826,7 @@ export default function AdminDashboard(){
           <section className="admin-panel admin-module-directory"><div className="admin-panel-head"><div><h3>کتابخانه قابلیت‌ها</h3><p>{fa(modules.length)} ابزار و بخش مدیریتی در {fa(Object.keys(grouped).length)} گروه</p></div><span className="admin-count-pill">{fa(modules.length)} MODULES</span></div><div className="admin-module-grid">{modules.filter(x=>x.id!=="overview").map(item=><button key={item.id} onClick={()=>setSection(item.id)}><item.icon size={17}/><span>{item.label}</span><ChevronLeft size={14}/></button>)}</div></section>
         </>:<>
           <div className="admin-module-banner"><div className="admin-module-icon"><selected.icon size={24}/></div><div><h2>{selected.label}</h2><p>{selected.description}</p></div><span>{dataBusy?"در حال دریافت داده…":fa(modules.length)+" ابزار فعال در پنل"}</span></div>
-          {section==="users"?<UsersAdmin/>:section==="business-applications"?<BusinessApplicationsAdmin/>:section==="business-onboarding"?<div className="admin-onboarding-layout">
+          {section==="users"?<UsersAdmin/>:section==="business-applications"?<BusinessApplicationsAdmin/>:section==="journal"?<CoffeeArticlesAdmin/>:section==="business-onboarding"?<div className="admin-onboarding-layout">
             <section className="admin-panel admin-data-panel">
               <div className="admin-panel-head"><div><h3>کسب‌وکارهای ثبت‌شده</h3><p>{fa(businesses.length)} کسب‌وکار در سامانه</p></div><button className="admin-export-btn" disabled={dataBusy} onClick={()=>setShowBusinessForm(v=>!v)}><Building2 size={14}/>{showBusinessForm?"بستن فرم":"ثبت کسب‌وکار جدید"}</button></div>
               <div className="admin-table-wrap"><table><thead><tr><th>نام کسب‌وکار</th><th>نوع</th><th>شهر</th><th>مدیر</th><th>شماره تماس</th><th>وضعیت</th><th>عملیات</th><th>فضای کاری</th></tr></thead><tbody>{businesses.map(business=><tr key={business.id}>
