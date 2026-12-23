@@ -486,3 +486,19 @@
 .cm-review-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:6px}
 .cm-review-actions .cm-growth-primary{text-decoration:none}
 .cm-review-login .cm-growth-primary{text-decoration:none;margin-top:0}
+
+
+/* Shared site header: CoffeeMarket uses the exact homepage Navbar structure with its existing espresso palette. */
+.navbar.navbar-coffee{background:rgba(33,26,21,.96);border-bottom-color:rgba(217,167,127,.2);color:#fff;box-shadow:0 8px 26px rgba(18,12,8,.12)}
+.navbar.navbar-coffee.navbar-scrolled{background:rgba(33,26,21,.97);box-shadow:0 10px 30px rgba(18,12,8,.22)}
+.navbar.navbar-coffee .brand-logo{filter:brightness(0) invert(1)}
+.navbar.navbar-coffee .nav-links a{color:#d8c8ba}
+.navbar.navbar-coffee .nav-links a:hover,.navbar.navbar-coffee .nav-links a:focus-visible{color:#e7b68f}
+.navbar.navbar-coffee .login-link{color:#f0d7c0}
+.navbar.navbar-coffee .icon-button{color:#f0d7c0}
+.navbar.navbar-coffee .nav-user-name{color:#f3ead9}
+.navbar.navbar-coffee .nav-user-caret{color:rgba(243,234,217,.65)}
+.navbar.navbar-coffee .nav-mobile-login{color:#f0d7c0}
+
+/* CoffeeMarket hero background bleeds edge-to-edge instead of appearing as a rounded card. */
+.cm-main>.cm-hero{box-sizing:border-box;width:100vw;max-width:none;margin-inline:calc(50% - 50vw);border-radius:0}
