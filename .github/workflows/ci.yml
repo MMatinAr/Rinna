@@ -4,10 +4,12 @@ on:
   pull_request:
     branches:
       - main
+      - Rinna-fronted-1
   push:
     branches:
       - main
       - frontend
+      - Rinna-fronted-1
       - backend
       - dev
       - test
