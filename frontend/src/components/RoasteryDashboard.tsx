@@ -5,7 +5,7 @@ import RoasteryReports from "./RoasteryReports";
 import RoasteryEmployees from "./RoasteryEmployees";
 import "./RoasteryDashboard.css";
 import { clearRoasteryAccess, hasRoasteryAccess } from "../services/authVerification";
-import { backendLogout, cafeApiGetAll, cafeApiJson, cafeApiMutation, clearBackendAuthSession, getBackendAuthSession } from "../services/cafeApiClient";
+import { backendLogout, cafeApiFetch, cafeApiGetAll, cafeApiJson, cafeApiMutation, cafeMediaUrl, clearBackendAuthSession, getBackendAuthSession, readApiError } from "../services/cafeApiClient";
 
 type Variant = {
   id: number; catalog_item: number | null; catalog_item_name: string | null;
@@ -16,8 +16,8 @@ type Variant = {
 type Product = {
   id: number; name: string; product_code: string | null; coffee_type: string;
   roast_level: "" | "light" | "medium" | "medium_dark" | "dark";
-  description: string; publication_status: "draft" | "published" | "archived";
-  origin_type: "" | "single_origin" | "blend"; tasting_notes: string; origin: string;
+  roasted_at: string | null; description: string; publication_status: "draft" | "published" | "archived";
+  origin_type: "" | "single_origin" | "blend"; tasting_notes: string; brew_recommendation: string; origin: string;
   processing_method: string; image?: string | null; variants: Variant[];
   created_at: string; updated_at: string;
 };
@@ -56,10 +56,13 @@ type Profile = {
   instagram_url: string; website_url: string;
   status: "pending" | "active" | "rejected" | "suspended"; avatar?: string | null;
 };
+type VariantDraft = { quantity: string; unit: Variant["unit"]; price: string; stock: string; is_active: boolean };
+type PackageDraft = VariantDraft & { key: number };
 type ProductForm = {
   name: string; product_code: string; origin_type: Product["origin_type"]; roast_level: Product["roast_level"];
-  coffee_type: string; description: string; publication_status: "draft" | "published";
-  packageWeight: string; packagePrice: string; packageStock: string;
+  coffee_type: string; roasted_at: string; origin: string; processing_method: string; tasting_notes: string; brew_recommendation: string;
+  description: string; publication_status: "draft" | "published";
+  image: File | null; imagePreview: string; packages: PackageDraft[];
 };
 
 const money = (value: number) => new Intl.NumberFormat("fa-IR").format(value) + " تومان";
@@ -86,7 +89,22 @@ const variantPackageLabel = (variant: Variant) =>
   variant.display_quantity && variant.display_unit
     ? `${variant.display_quantity} ${unitLabel(variant.display_unit)}`
     : `${variant.quantity} ${unitLabel(variant.unit)}`;
-const defaultProductForm = (): ProductForm => ({ name: "", product_code: "", origin_type: "blend", roast_level: "medium", coffee_type: "", description: "", publication_status: "draft", packageWeight: "250", packagePrice: "", packageStock: "0" });
+const unitOptions: { value: Variant["unit"]; label: string }[] = [
+  { value: "gram", label: "گرم" }, { value: "kilogram", label: "کیلوگرم" },
+  { value: "milliliter", label: "میلی‌لیتر" }, { value: "liter", label: "لیتر" }
+];
+const unitFamily = (unit: string) => unit === "gram" || unit === "kilogram" ? "weight" : "volume";
+const newPackage = (): PackageDraft => ({ key: Date.now() + Math.random(), quantity: "250", unit: "gram", price: "", stock: "0", is_active: true });
+const variantDraft = (variant: Variant): VariantDraft => ({
+  quantity: String(variant.display_quantity || variant.quantity),
+  unit: ((variant.display_unit || variant.unit) as Variant["unit"]),
+  price: String(Number(variant.price)), stock: String(variant.stock_quantity), is_active: variant.is_active
+});
+const defaultProductForm = (): ProductForm => ({
+  name: "", product_code: "", origin_type: "blend", roast_level: "medium", coffee_type: "", roasted_at: "", origin: "",
+  processing_method: "", tasting_notes: "", brew_recommendation: "", description: "", publication_status: "draft",
+  image: null, imagePreview: "", packages: [newPackage()]
+});
 const defaultShippingForm = (): ShippingForm => ({ name: "", method_type: "courier", description: "", shipping_cost: "0", estimated_delivery: "", is_active: true });
 const nav = [{ id: "overview", label: "داشبورد", icon: LayoutDashboard }, { id: "products", label: "محصولات", icon: Coffee }, { id: "inventory", label: "انبار و موجودی", icon: Boxes }, { id: "orders", label: "سفارش‌ها", icon: ShoppingBag }, { id: "reports", label: "گزارش‌ها", icon: BarChart3 }, { id: "reviews", label: "نظرات", icon: MessageSquare }, { id: "shipping", label: "روش‌های ارسال", icon: Truck }, { id: "employees", label: "کارکنان", icon: Users }, { id: "profile", label: "پروفایل رستری", icon: Store }];
 
@@ -98,7 +116,8 @@ export default function RoasteryDashboard() {
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState(""), [showProduct, setShowProduct] = useState(false), [editing, setEditing] = useState<Product | null>(null);
   const [productForm, setProductForm] = useState<ProductForm>(defaultProductForm);
-  const [variantEdits, setVariantEdits] = useState<Record<number, { price: string; stock: string }>>({});
+  const [variantEdits, setVariantEdits] = useState<Record<number, VariantDraft>>({});
+  const [formError, setFormError] = useState("");
   const [stockEdit, setStockEdit] = useState<{ productId: number; variantId: number; delta: string; note: string } | null>(null), [notice, setNotice] = useState("");
   const [reviewFilter, setReviewFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
   const [replyingId, setReplyingId] = useState<number | null>(null), [replyDraft, setReplyDraft] = useState("");
@@ -148,49 +167,79 @@ export default function RoasteryDashboard() {
   const openOrders = orders.filter(order => order.order_status !== "delivered" && order.order_status !== "cancelled");
   const totalSales = orders.filter(order => order.order_status !== "cancelled").reduce((sum, order) => sum + Number(order.total_price || 0), 0);
 
-  const openNew = () => { setEditing(null); setProductForm(defaultProductForm()); setVariantEdits({}); setShowProduct(true); };
+  const openNew = () => { setEditing(null); setProductForm(defaultProductForm()); setVariantEdits({}); setFormError(""); setShowProduct(true); };
+  const closeProduct = () => { setShowProduct(false); setFormError(""); };
   const openEdit = (product: Product) => {
     setEditing(product);
     setProductForm({
       name: product.name, product_code: product.product_code || "", origin_type: product.origin_type || "", roast_level: product.roast_level || "",
-      coffee_type: product.coffee_type || "", description: product.description || "", publication_status: product.publication_status === "published" ? "published" : "draft",
-      packageWeight: "250", packagePrice: "", packageStock: "0"
+      coffee_type: product.coffee_type || "", roasted_at: product.roasted_at || "", origin: product.origin || "",
+      processing_method: product.processing_method || "", tasting_notes: product.tasting_notes || "", brew_recommendation: product.brew_recommendation || "",
+      description: product.description || "", publication_status: product.publication_status === "published" ? "published" : "draft",
+      image: null, imagePreview: "", packages: []
     });
-    const edits: Record<number, { price: string; stock: string }> = {};
-    product.variants.forEach(variant => { edits[variant.id] = { price: String(Number(variant.price)), stock: String(variant.stock_quantity) }; });
+    const edits: Record<number, VariantDraft> = {};
+    product.variants.forEach(variant => { edits[variant.id] = variantDraft(variant); });
     setVariantEdits(edits);
+    setFormError("");
     setShowProduct(true);
+  };
+
+  const pickProductImage = (file: File | null) => {
+    if (!file) { setProductForm(current => ({ ...current, image: null, imagePreview: "" })); return; }
+    const reader = new FileReader();
+    reader.onload = () => setProductForm(current => ({ ...current, image: file, imagePreview: typeof reader.result === "string" ? reader.result : "" }));
+    reader.readAsDataURL(file);
   };
 
   const saveProduct = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    setFormError("");
     const name = productForm.name.trim();
-    if (!name) { setNotice("نام محصول را وارد کن."); return; }
+    if (!name) { setFormError("نام محصول را وارد کن."); return; }
+    const today = new Date().toISOString().slice(0, 10);
+    if (productForm.roasted_at && productForm.roasted_at > today) { setFormError("تاریخ رست نمی‌تواند بعد از امروز باشد."); return; }
+    const packagePayloads: { quantity: number; unit: Variant["unit"]; price: number; stock_quantity: number; is_active: boolean }[] = [];
+    let family = editing?.variants.length ? unitFamily(editing.variants[0].unit) : "";
+    for (const pkg of productForm.packages) {
+      const quantity = Number(toEnglishDigits(pkg.quantity));
+      const price = Number(toEnglishDigits(pkg.price));
+      const stock = Number(toEnglishDigits(pkg.stock || "0"));
+      if (!Number.isInteger(quantity) || quantity < 1) { setFormError("مقدار هر بسته باید عدد صحیح و بزرگ‌تر از صفر باشد."); return; }
+      if (pkg.price.trim() === "" || !Number.isFinite(price) || price < 0) { setFormError("قیمت هر بسته را معتبر و نامنفی وارد کن."); return; }
+      if (!Number.isInteger(stock) || stock < 0) { setFormError("موجودی هر بسته باید عدد صحیح و نامنفی باشد."); return; }
+      const pkgFamily = unitFamily(pkg.unit);
+      if (family && family !== pkgFamily) { setFormError("همه بسته‌های یک محصول باید هم‌جنس باشند: گرم/کیلوگرم یا میلی‌لیتر/لیتر."); return; }
+      family = pkgFamily;
+      packagePayloads.push({ quantity, unit: pkg.unit, price, stock_quantity: stock, is_active: pkg.is_active });
+    }
     setBusy(true); setNotice("");
     try {
-      const payload = {
-        name, product_code: productForm.product_code.trim() || null, origin_type: productForm.origin_type, roast_level: productForm.roast_level,
-        coffee_type: productForm.coffee_type.trim(), description: productForm.description.trim(), publication_status: productForm.publication_status
-      };
-      let productId = editing?.id;
-      if (editing) {
-        await cafeApiMutation(`/roastery/products/${editing.id}/`, "PATCH", payload, "ویرایش محصول ناموفق بود.");
-      } else {
-        const created = await cafeApiMutation<Product>("/roastery/products/", "POST", payload, "ثبت محصول ناموفق بود.");
-        productId = created.id;
-      }
-      const weight = Number(productForm.packageWeight), price = Number(productForm.packagePrice), stock = Number(productForm.packageStock || 0);
-      if (productId && weight > 0 && price > 0) {
-        await cafeApiMutation(`/roastery/products/${productId}/variants/`, "POST", {
-          quantity: weight, unit: "gram", price, stock_quantity: Number.isFinite(stock) && stock >= 0 ? stock : 0
-        }, "ثبت بسته فروش ناموفق بود.");
-      }
+      // Product, image and packages go in one request so the server saves
+      // all of them or none of them; a failure keeps the modal open.
+      const form = new FormData();
+      form.append("name", name);
+      form.append("product_code", productForm.product_code.trim());
+      form.append("origin_type", productForm.origin_type);
+      form.append("roast_level", productForm.roast_level);
+      form.append("coffee_type", productForm.coffee_type);
+      form.append("roasted_at", productForm.roasted_at);
+      form.append("origin", productForm.origin.trim());
+      form.append("processing_method", productForm.processing_method.trim());
+      form.append("tasting_notes", productForm.tasting_notes.trim());
+      form.append("brew_recommendation", productForm.brew_recommendation.trim());
+      form.append("description", productForm.description.trim());
+      form.append("publication_status", productForm.publication_status);
+      if (productForm.image) form.append("image", productForm.image, productForm.image.name || "product-image");
+      form.append("variants", JSON.stringify(packagePayloads));
+      const response = await cafeApiFetch(editing ? `/roastery/products/${editing.id}/` : "/roastery/products/", { method: editing ? "PATCH" : "POST", body: form });
+      if (!response.ok) throw new Error(await readApiError(response, editing ? "ویرایش محصول ناموفق بود." : "ثبت محصول ناموفق بود."));
       await reloadProducts();
       setShowProduct(false);
       setNotice(editing ? "محصول ذخیره شد." : "محصول جدید ثبت شد.");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "ثبت محصول ناموفق بود.");
+      setFormError(error instanceof Error ? error.message : "ثبت محصول ناموفق بود.");
     } finally {
       setBusy(false);
     }
@@ -213,14 +262,25 @@ export default function RoasteryDashboard() {
   const saveVariant = async (productId: number, variantId: number) => {
     const draft = variantEdits[variantId];
     if (!draft) return;
-    const price = Number(draft.price), stock = Number(draft.stock);
-    if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(stock) || stock < 0) { setNotice("قیمت و موجودی بسته را معتبر وارد کن."); return; }
+    const quantity = Number(toEnglishDigits(draft.quantity));
+    const price = Number(toEnglishDigits(draft.price));
+    const stock = Number(toEnglishDigits(draft.stock));
+    if (!Number.isInteger(quantity) || quantity < 1) { setNotice("مقدار بسته باید عدد صحیح و بزرگ‌تر از صفر باشد."); return; }
+    if (draft.price.trim() === "" || !Number.isFinite(price) || price < 0) { setNotice("قیمت بسته را معتبر و نامنفی وارد کن."); return; }
+    if (!Number.isInteger(stock) || stock < 0) { setNotice("موجودی بسته را عدد صحیح و نامنفی وارد کن."); return; }
     setBusy(true); setNotice("");
     try {
-      await cafeApiMutation(`/roastery/products/${productId}/variants/${variantId}/`, "PATCH", { price, stock_quantity: stock }, "ذخیره بسته فروش ناموفق بود.");
+      await cafeApiMutation(`/roastery/products/${productId}/variants/${variantId}/`, "PATCH", {
+        quantity, unit: draft.unit, price, stock_quantity: stock, is_active: draft.is_active
+      }, "ذخیره بسته فروش ناموفق بود.");
       const rows = await reloadProducts();
       const fresh = rows.find(row => row.id === productId) || null;
-      if (fresh) setEditing(fresh);
+      if (fresh) {
+        setEditing(fresh);
+        const edits: Record<number, VariantDraft> = {};
+        fresh.variants.forEach(variant => { edits[variant.id] = variantDraft(variant); });
+        setVariantEdits(edits);
+      }
       setNotice("بسته فروش ذخیره شد.");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "ذخیره بسته فروش ناموفق بود.");
@@ -401,7 +461,7 @@ export default function RoasteryDashboard() {
         {notice && <div className="rd-notice"><Check size={17} />{notice}<button onClick={() => setNotice("")} aria-label="بستن"><X size={15} /></button></div>}
         {tab === "overview" && <><div className="rd-welcome"><div><span>خوش آمدی، مدیر رستری</span><h2>{profile.name || "رستری من"}</h2><p>برای شروع، کاتالوگ و موجودی بسته‌هایت را به‌روز نگه دار.</p></div><div className="rd-welcome-icon"><Coffee size={40} /></div></div><div className="rd-kpis"><article><span className="rd-kpi-icon"><Package /></span><small>کل محصولات</small><strong>{products.length.toLocaleString("fa-IR")}</strong><em>{products.filter(p => p.publication_status === "published").length.toLocaleString("fa-IR")} محصول منتشرشده</em></article><article><span className="rd-kpi-icon"><Boxes /></span><small>بسته‌های کم‌موجودی</small><strong>{lowStock.length.toLocaleString("fa-IR")}</strong><em>موجودی ۵ یا کمتر</em></article><article><span className="rd-kpi-icon"><ShoppingBag /></span><small>سفارش‌های باز</small><strong>{openOrders.length.toLocaleString("fa-IR")}</strong><em>سفارش‌های ثبت‌شده در سرور</em></article><article><span className="rd-kpi-icon"><ChartNoAxesCombined /></span><small>فروش ثبت‌شده</small><strong>{money(totalSales)}</strong><em>مجموع سفارش‌های لغونشده</em></article></div><div className="rd-overview-grid"><section className="rd-card"><div className="rd-card-heading"><div><h3>هشدار موجودی</h3><p>بسته‌هایی که موجودی آن‌ها کم است</p></div><button onClick={() => setTab("inventory")}>مدیریت انبار <ChevronLeft size={15} /></button></div>{lowStock.length ? lowStock.map(({ product, variant }) => <div className="rd-stock-alert" key={`${product.id}-${variant.id}`}><span className="rd-alert-mark"><Activity size={17} /></span><div><b>{product.name}</b><small>{variantPackageLabel(variant)} موجود · {money(Number(variant.price))}</small></div><span>نیاز به تأمین</span></div>) : <div className="rd-empty-inline"><Check />موجودی همه بسته‌ها مناسب است.</div>}</section><section className="rd-card"><div className="rd-card-heading"><div><h3>محصولات اخیر</h3><p>آخرین تغییرات کاتالوگ</p></div><button onClick={() => setTab("products")}>همه محصولات <ChevronLeft size={15} /></button></div>{products.slice(0, 4).map(p => <div className="rd-product-line" key={p.id}><div className="rd-product-icon"><Coffee size={17} /></div><span><b>{p.name}</b><small>{p.product_code || "بدون کد"} · {p.variants.length} بسته</small></span><strong>{p.variants[0] ? money(Number(p.variants[0].price)) : "—"}</strong></div>)}{!products.length && <div className="rd-empty-inline"><Check />هنوز محصولی ثبت نشده است.</div>}</section></div></>}
 
-        {tab === "products" && <section className="rd-card"><div className="rd-card-heading"><div><h3>کاتالوگ محصولات</h3><p>محصولات قابل عرضه، پیش‌نویس‌ها و بسته‌های فروش</p></div><label className="rd-search"><Search size={16} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="جست‌وجوی نام یا کد محصول" /></label></div><div className="rd-table-wrap"><table className="rd-table"><thead><tr><th>محصول</th><th>نوع</th><th>رست</th><th>بسته‌ها</th><th>قیمت پایه</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>{visibleProducts.map(p => <tr key={p.id}><td><b>{p.name}</b><small>{p.product_code || "—"}</small></td><td>{originLabel(p.origin_type)}</td><td>{roastLabel(p.roast_level)}</td><td>{pendingVariantCount(p) ? p.variants.map(v => variantPackageLabel(v)).join(" · ") : "بدون بسته"}</td><td>{p.variants[0] ? money(Number(p.variants[0].price)) : "—"}</td><td><span className={p.publication_status === "published" ? "rd-status active" : "rd-status draft"}>{publicationLabel(p.publication_status)}</span></td><td><div className="rd-row-actions"><button onClick={() => openEdit(p)} disabled={busy}>ویرایش</button><button className="danger" onClick={() => void removeProduct(p)} disabled={busy || p.publication_status === "archived"}><Trash2 size={15} /></button></div></td></tr>)}</tbody></table>{!visibleProducts.length && <div className="rd-empty">محصولی با این مشخصات پیدا نشد.</div>}</div></section>}
+        {tab === "products" && <section className="rd-card"><div className="rd-card-heading"><div><h3>کاتالوگ محصولات</h3><p>محصولات قابل عرضه، پیش‌نویس‌ها و بسته‌های فروش</p></div><label className="rd-search"><Search size={16} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="جست‌وجوی نام یا کد محصول" /></label></div><div className="rd-table-wrap"><table className="rd-table"><thead><tr><th>محصول</th><th>تصویر</th><th>نوع</th><th>نوع دانه</th><th>رست</th><th>تاریخ رست</th><th>خاستگاه / فرآوری</th><th>نُت‌ها و دم‌آوری</th><th>بسته‌ها</th><th>قیمت پایه</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>{visibleProducts.map(p => <tr key={p.id}><td><b>{p.name}</b><small>{p.product_code || "—"}</small>{p.description && <small className="rd-cell-description">{p.description}</small>}</td><td>{p.image ? <img className="rd-thumb" src={cafeMediaUrl(p.image)} alt={p.name} /> : "—"}</td><td>{originLabel(p.origin_type)}</td><td>{coffeeTypeLabel(p.coffee_type)}</td><td>{roastLabel(p.roast_level)}</td><td>{p.roasted_at ? new Date(p.roasted_at).toLocaleDateString("fa-IR") : "—"}</td><td><b>{p.origin || "—"}</b><small>{p.processing_method || "—"}</small></td><td className="rd-cell-notes"><b>{p.tasting_notes || "—"}</b><small>{p.brew_recommendation || "—"}</small></td><td>{pendingVariantCount(p) ? p.variants.map(v => variantPackageLabel(v)).join(" · ") : "بدون بسته"}</td><td>{p.variants[0] ? money(Number(p.variants[0].price)) : "—"}</td><td><span className={p.publication_status === "published" ? "rd-status active" : "rd-status draft"}>{publicationLabel(p.publication_status)}</span></td><td><div className="rd-row-actions"><button onClick={() => openEdit(p)} disabled={busy}>ویرایش</button><button className="danger" onClick={() => void removeProduct(p)} disabled={busy || p.publication_status === "archived"}><Trash2 size={15} /></button></div></td></tr>)}</tbody></table>{!visibleProducts.length && <div className="rd-empty">محصولی با این مشخصات پیدا نشد.</div>}</div></section>}
 
         {tab === "inventory" && <>
           <div className="rd-section-note"><Boxes size={19} /><span><b>موجودی بسته‌های فروش</b><small>موجودی هر بسته از سرور خوانده می‌شود؛ هر اصلاح با مقدار افزایش/کاهش و دلیل ثبت می‌شود و در گردش انبار می‌ماند.</small></span></div>
@@ -517,33 +577,66 @@ export default function RoasteryDashboard() {
         <footer className="rd-footer"><span>RINNA ROASTERY WORKSPACE</span><span>متصل به سرور RINNA · تغییرات در سرور ذخیره می‌شوند</span></footer>
       </div>
     </main>
-    {showProduct && <div className="rd-modal-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) setShowProduct(false); }}><form className="rd-modal" onSubmit={saveProduct}><div className="rd-modal-head"><div><span className="rd-eyebrow">PRODUCT CATALOG</span><h2>{editing ? "ویرایش محصول" : "افزودن محصول جدید"}</h2></div><button type="button" onClick={() => setShowProduct(false)} aria-label="بستن"><X /></button></div>
+    {showProduct && <div className="rd-modal-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) closeProduct(); }}><form className="rd-modal" onSubmit={saveProduct}><div className="rd-modal-head"><div><span className="rd-eyebrow">PRODUCT CATALOG</span><h2>{editing ? "ویرایش محصول" : "افزودن محصول جدید"}</h2></div><button type="button" onClick={closeProduct} aria-label="بستن"><X /></button></div>
+      {formError && <div className="rd-notice rd-form-error" role="alert">{formError}<button type="button" onClick={() => setFormError("")} aria-label="بستن"><X size={15} /></button></div>}
       <label>نام محصول<input autoFocus required value={productForm.name} onChange={e => setProductForm({ ...productForm, name: e.target.value })} placeholder="مثلاً اتیوپی گوجی" /></label>
-      <label>کد محصول / SKU<input value={productForm.product_code} onChange={e => setProductForm({ ...productForm, product_code: e.target.value })} placeholder="مثلاً ET-GUJ-250" /></label>
       <div className="rd-form-grid">
-        <label>نوع قهوه<div className="rd-choice-row">{([{ value: "single_origin", label: "تک‌خاستگاه" }, { value: "blend", label: "بلند" }, { value: "", label: "نامشخص" }] as const).map(x => <button type="button" key={x.value || "none"} className={productForm.origin_type === x.value ? "active" : ""} onClick={() => setProductForm({ ...productForm, origin_type: x.value })}>{x.label}</button>)}</div></label>
+        <label>کد محصول / SKU<input value={productForm.product_code} onChange={e => setProductForm({ ...productForm, product_code: e.target.value })} placeholder="مثلاً ET-GUJ-250" /></label>
+        <label>تاریخ رست<input type="date" max={new Date().toISOString().slice(0, 10)} value={productForm.roasted_at} onChange={e => setProductForm({ ...productForm, roasted_at: e.target.value })} /></label>
+      </div>
+      <div className="rd-form-grid">
+        <label>خاستگاه محصول<div className="rd-choice-row">{([{ value: "single_origin", label: "تک‌خاستگاه" }, { value: "blend", label: "ترکیبی" }, { value: "", label: "نامشخص" }] as const).map(x => <button type="button" key={x.value || "none"} className={productForm.origin_type === x.value ? "active" : ""} onClick={() => setProductForm({ ...productForm, origin_type: x.value })}>{x.label}</button>)}</div></label>
         <label>درجه رست<div className="rd-choice-row">{([{ value: "light", label: "روشن" }, { value: "medium", label: "متوسط" }, { value: "medium_dark", label: "متوسط رو به تیره" }, { value: "dark", label: "تیره" }, { value: "", label: "نامشخص" }] as const).map(x => <button type="button" key={x.value || "none"} className={productForm.roast_level === x.value ? "active" : ""} onClick={() => setProductForm({ ...productForm, roast_level: x.value })}>{x.label}</button>)}</div></label>
       </div>
       <label>نوع دانه<div className="rd-choice-row">{([{ value: "arabica", label: coffeeTypeLabel("arabica") }, { value: "robusta", label: coffeeTypeLabel("robusta") }, { value: "blend", label: coffeeTypeLabel("blend") }, { value: "", label: "نامشخص" }] as const).map(x => <button type="button" key={x.value || "none"} className={productForm.coffee_type === x.value ? "active" : ""} onClick={() => setProductForm({ ...productForm, coffee_type: x.value })}>{x.label}</button>)}</div></label>
+      <div className="rd-form-grid">
+        <label>خاستگاه جغرافیایی<input value={productForm.origin} onChange={e => setProductForm({ ...productForm, origin: e.target.value })} placeholder="مثلاً اتیوپی، سیدامو" /></label>
+        <label>روش فرآوری<input value={productForm.processing_method} onChange={e => setProductForm({ ...productForm, processing_method: e.target.value })} placeholder="مثلاً شسته (Washed)" /></label>
+      </div>
+      <label>نُت‌های چشایی<textarea rows={2} value={productForm.tasting_notes} onChange={e => setProductForm({ ...productForm, tasting_notes: e.target.value })} placeholder="مثلاً شکوفه پرتقال، عسل، شکلات تلخ" /></label>
+      <label>پیشنهاد دم‌آوری<textarea rows={2} value={productForm.brew_recommendation} onChange={e => setProductForm({ ...productForm, brew_recommendation: e.target.value })} placeholder="مثلاً ۱۵ گرم قهوه، ۲۵۰ میلی‌لیتر آب، ۹۳ درجه" /></label>
       <label>توضیحات<textarea rows={3} value={productForm.description} onChange={e => setProductForm({ ...productForm, description: e.target.value })} /></label>
+      <div className="rd-image-field">
+        <span className="rd-field-title">تصویر محصول</span>
+        <div className="rd-image-preview">{productForm.imagePreview ? <img src={productForm.imagePreview} alt="پیش‌نمایش تصویر محصول" /> : editing?.image ? <img src={cafeMediaUrl(editing.image)} alt={editing.name} /> : <span>بدون تصویر</span>}</div>
+        <label className="rd-secondary rd-upload-button">{productForm.imagePreview || editing?.image ? "تغییر تصویر" : "انتخاب تصویر"}<input type="file" accept="image/*" hidden onChange={e => { pickProductImage(e.target.files?.[0] || null); e.currentTarget.value = ""; }} /></label>
+      </div>
       <label>وضعیت انتشار<div className="rd-choice-row"><button type="button" className={productForm.publication_status === "draft" ? "active" : ""} onClick={() => setProductForm({ ...productForm, publication_status: "draft" })}>پیش‌نویس</button><button type="button" className={productForm.publication_status === "published" ? "active" : ""} onClick={() => setProductForm({ ...productForm, publication_status: "published" })}>منتشرشده</button></div></label>
       {editing && <div className="rd-variant-list">
         <b>بسته‌های فروش این محصول</b>
-        {editing.variants.map(variant => <div className="rd-variant-row" key={variant.id}>
-          <span>{variantPackageLabel(variant)}</span>
-          <input inputMode="numeric" value={variantEdits[variant.id]?.price ?? ""} onChange={e => setVariantEdits(current => ({ ...current, [variant.id]: { price: e.target.value.replace(/[^0-9]/g, ""), stock: current[variant.id]?.stock ?? String(variant.stock_quantity) } }))} placeholder="قیمت" />
-          <input inputMode="numeric" value={variantEdits[variant.id]?.stock ?? ""} onChange={e => setVariantEdits(current => ({ ...current, [variant.id]: { price: current[variant.id]?.price ?? String(Number(variant.price)), stock: e.target.value.replace(/[^0-9]/g, "") } }))} placeholder="موجودی" />
-          <button type="button" onClick={() => void saveVariant(editing.id, variant.id)} disabled={busy}>ذخیره</button>
-          <button type="button" className="danger" onClick={() => void removeVariant(editing.id, variant.id)} disabled={busy}><Trash2 size={14} /></button>
-        </div>)}
+        {editing.variants.map(variant => {
+          const draft = variantEdits[variant.id] || variantDraft(variant);
+          const update = (patch: Partial<VariantDraft>) => setVariantEdits(current => ({ ...current, [variant.id]: { ...draft, ...patch } }));
+          return <div className="rd-variant-row rd-variant-row-edit" key={variant.id}>
+            <span>{variantPackageLabel(variant)}</span>
+            <input inputMode="numeric" value={draft.quantity} onChange={e => update({ quantity: toEnglishDigits(e.target.value).replace(/[^0-9]/g, "") })} placeholder="مقدار" title="مقدار بسته" />
+            <select value={draft.unit} onChange={e => update({ unit: e.target.value as Variant["unit"] })} title="واحد بسته">{unitOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
+            <input inputMode="numeric" value={draft.price} onChange={e => update({ price: toEnglishDigits(e.target.value).replace(/[^0-9]/g, "") })} placeholder="قیمت" />
+            <input inputMode="numeric" value={draft.stock} onChange={e => update({ stock: toEnglishDigits(e.target.value).replace(/[^0-9]/g, "") })} placeholder="موجودی" />
+            <button type="button" className={draft.is_active ? "active-toggle" : "active-toggle is-off"} onClick={() => update({ is_active: !draft.is_active })}>{draft.is_active ? "فعال" : "غیرفعال"}</button>
+            <button type="button" onClick={() => void saveVariant(editing.id, variant.id)} disabled={busy}>ذخیره</button>
+            <button type="button" className="danger" onClick={() => void removeVariant(editing.id, variant.id)} disabled={busy}><Trash2 size={14} /></button>
+          </div>;
+        })}
         {!editing.variants.length && <small>هنوز بسته‌ای برای این محصول ثبت نشده است.</small>}
       </div>}
-      <div className="rd-form-grid">
-        <label>{editing ? "افزودن بسته جدید · وزن (گرم)" : "وزن بسته (گرم)"}<input type="number" min="1" value={productForm.packageWeight} onChange={e => setProductForm({ ...productForm, packageWeight: e.target.value })} /></label>
-        <label>{editing ? "قیمت بسته جدید (تومان)" : "قیمت (تومان)"}<input inputMode="numeric" value={productForm.packagePrice} onChange={e => setProductForm({ ...productForm, packagePrice: e.target.value.replace(/[^0-9]/g, "") })} placeholder="۶۴۰۰۰۰" /></label>
-        <label>{editing ? "موجودی بسته جدید" : "موجودی اولیه"}<input inputMode="numeric" value={productForm.packageStock} onChange={e => setProductForm({ ...productForm, packageStock: e.target.value.replace(/[^0-9]/g, "") })} /></label>
+      <div className="rd-variant-list">
+        <b>{editing ? "افزودن بسته فروش جدید" : "بسته‌های فروش"}</b>
+        <small>همه بسته‌های یک محصول باید هم‌جنس باشند (گرم/کیلوگرم یا میلی‌لیتر/لیتر). موجودی اولیه در گردش انبار ثبت می‌شود.</small>
+        {productForm.packages.map(pkg => {
+          const update = (patch: Partial<PackageDraft>) => setProductForm(current => ({ ...current, packages: current.packages.map(row => row.key === pkg.key ? { ...row, ...patch } : row) }));
+          return <div className="rd-variant-row rd-variant-row-edit" key={pkg.key}>
+            <input inputMode="numeric" value={pkg.quantity} onChange={e => update({ quantity: toEnglishDigits(e.target.value).replace(/[^0-9]/g, "") })} placeholder="مقدار" title="مقدار بسته" />
+            <select value={pkg.unit} onChange={e => update({ unit: e.target.value as Variant["unit"] })} title="واحد بسته">{unitOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
+            <input inputMode="numeric" value={pkg.price} onChange={e => update({ price: toEnglishDigits(e.target.value).replace(/[^0-9]/g, "") })} placeholder="قیمت (تومان)" />
+            <input inputMode="numeric" value={pkg.stock} onChange={e => update({ stock: toEnglishDigits(e.target.value).replace(/[^0-9]/g, "") })} placeholder="موجودی اولیه" />
+            <button type="button" className={pkg.is_active ? "active-toggle" : "active-toggle is-off"} onClick={() => update({ is_active: !pkg.is_active })}>{pkg.is_active ? "فعال" : "غیرفعال"}</button>
+            <button type="button" className="danger" onClick={() => setProductForm(current => ({ ...current, packages: current.packages.filter(row => row.key !== pkg.key) }))} disabled={busy || (!editing && productForm.packages.length === 1)}><Trash2 size={14} /></button>
+          </div>;
+        })}
+        <button type="button" className="rd-secondary rd-add-package" onClick={() => setProductForm(current => ({ ...current, packages: [...current.packages, newPackage()] }))} disabled={busy}><Plus size={15} /> افزودن بسته</button>
       </div>
-      <div className="rd-modal-actions"><button type="button" className="rd-secondary" onClick={() => setShowProduct(false)}>انصراف</button><button className="rd-primary" type="submit" disabled={busy}>ذخیره محصول <Check size={16} /></button></div>
+      <div className="rd-modal-actions"><button type="button" className="rd-secondary" onClick={closeProduct}>انصراف</button><button className="rd-primary" type="submit" disabled={busy}>ذخیره محصول <Check size={16} /></button></div>
     </form></div>}
     {showShipping && <div className="rd-modal-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) setShowShipping(false); }}><form className="rd-modal" onSubmit={saveShipping}><div className="rd-modal-head"><div><span className="rd-eyebrow">SHIPPING METHODS</span><h2>{editingShipping ? "ویرایش روش ارسال" : "افزودن روش ارسال"}</h2></div><button type="button" onClick={() => setShowShipping(false)} aria-label="بستن"><X /></button></div>
       <label>نام روش<input autoFocus required value={shippingForm.name} onChange={e => setShippingForm({ ...shippingForm, name: e.target.value })} placeholder="مثلاً پست پیشتاز" /></label>
