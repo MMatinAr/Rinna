@@ -23,10 +23,15 @@ import WholesaleMarketplace from "./components/WholesaleMarketplace";
 import SellerStore from "./components/SellerStore";
 import CoffeeMarket from "./components/CoffeeMarket";
 import RoasteryDashboard from "./components/RoasteryDashboard";
-import RoasteryAuthPage from "./components/RoasteryAuth";
+
 import OtpVerificationPage from "./components/OtpVerificationPage";
 import BusinessRegisterPage from "./components/BusinessRegisterPage";
 import { AccountPage, ContactPage, InfoPage, NotFoundPage } from "./components/SitePages";
+
+function RoasteryLoginRedirect() {
+  useEffect(() => { window.location.replace("/login?next=%2Froastery"); }, []);
+  return null;
+}
 
 export default function App() {
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
@@ -82,7 +87,7 @@ export default function App() {
 
   if (path === "/coffeeMarket" || path.startsWith("/coffeeMarket/")) return <CoffeeMarket />;
   if (path === "/verify-otp") return <OtpVerificationPage />;
-  if (path === "/roastery/login") return <RoasteryAuthPage />;
+  if (path === "/roastery/login") return <RoasteryLoginRedirect />;
   if (path === "/roastery" || path.startsWith("/roastery/")) return <RoasteryDashboard />;
   if (path === "/admin/auth") return <AdminAuthPage />;
   if (path === "/admin" || path.startsWith("/admin/")) return <AdminDashboard />;
