@@ -2,15 +2,10 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Building2, ShieldCheck, Store, ShoppingBag, Truck } from "lucide-react";
 import Navbar from "./Navbar";
 import Footer from "./Footer";
-import Marketplace from "./Marketplace";
 import ContactCTA from "./ContactCTA";
 import { beginRegistrationVerification } from "../services/authVerification";
 import { loginCoffeeAccount, saveCoffeeAuthSession, startCoffeeBuyerRegistration } from "../services/coffeeMarketIdentity";
 import { isSignedIn } from "../services/accountSync";
-
-export function MarketplacePage() {
-  return <><Navbar /><main className="rinna-route rinna-marketplace-route"><Marketplace /></main><Footer /></>;
-}
 
 export function ContactPage() {
   return <div className="premium-shell contact-shell"><Navbar /><main className="rinna-route rinna-contact-route" dir="rtl">
