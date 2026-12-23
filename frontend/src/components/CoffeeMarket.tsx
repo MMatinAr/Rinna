@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, Coffee, Heart, Map
 import CoffeeMarketGrowth, { CoffeeMarketGrowthLinks, CoffeeCompareButton, CoffeeReviews, CoffeePersonalizedShelf } from "./CoffeeMarketGrowth";
 import { addCoffeeToCart, getCoffeeCart, getCoffeeWishlist, isCoffeeWishlisted, removeCoffeeWishlistItem, toggleCoffeeWishlist } from "../services/coffeeMarketCart";
 import { useServerCart } from "../services/coffeeMarketServerCart";
+import { syncCoffeeWishlistFromServer } from "../services/coffeeMarketServerWishlist";
 import { notifyError } from "../utils/alerts";
 import { CoffeeLoginRedirect, CoffeeCartPage, CoffeeCheckoutPage, CoffeeOrderPage, CoffeeOrdersPage, CoffeeProfilePage } from "./CoffeeMarketCommerce";
 import { getCoffeeAuthSession } from "../services/coffeeMarketIdentity";
