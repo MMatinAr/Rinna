@@ -5,6 +5,7 @@ import { addCoffeeToCart, getCoffeeCart, getCoffeeWishlist, isCoffeeWishlisted, 
 import { useServerCart } from "../services/coffeeMarketServerCart";
 import { syncCoffeeWishlistFromServer } from "../services/coffeeMarketServerWishlist";
 import { notifyError } from "../utils/alerts";
+import { cafeApiFetch } from "../services/cafeApiClient";
 import { CoffeeLoginRedirect, CoffeeCartPage, CoffeeCheckoutPage, CoffeeOrderPage, CoffeeOrdersPage, CoffeeProfilePage } from "./CoffeeMarketCommerce";
 import { getCoffeeAuthSession } from "../services/coffeeMarketIdentity";
 import { useCoffeeCatalog, type CoffeeProduct, type CoffeeRoastery } from "../services/coffeeMarketCatalog";
@@ -15,7 +16,7 @@ import "./CoffeeMarket.css";
 type CoffeeWeight = "1000g" | "750g" | "500g" | "250g" | "100g";
 export type { CoffeeProduct };
 type Roastery = CoffeeRoastery;
-type Article = { slug: string; title: string; category: string; date: string; read: string; excerpt: string; body: string[] };
+type Article = { id?:number; slug:string; title:string; category:string; published_at:string|null; read_time:number; excerpt:string; content_html:string; cover_image_url:string; seo_title:string; seo_description:string; focus_keyword:string };
 
 const demoRoasteries: Roastery[] = [
   { id: "north", slug: "north-roastery", name: "نُرث رُستری", city: "تهران", description: "رُستری تخصصی با تمرکز بر شفافیت خاستگاه، پروفایل‌های دقیق رُست و عرضه تازه‌برشت.", since: "۱۳۹۸", products: 12, rating: 4.9, specialties: ["اسپشیالتی", "تک‌خاستگاه", "رُست روشن"] },
@@ -32,11 +33,18 @@ const demoProducts: CoffeeProduct[] = [
   { id:"c6",slug:"kenya-kirinyaga",name:"کنیا کیرینیاگا",kind:"single-origin",arabica:100,robusta:0,origin:"کنیا · کیرینیاگا",process:"شسته",roast:"روشن",notes:["انگورفرنگی","گریپ‌فروت","عسل"],weight:"۲۵۰ گرم",weightGrams:250,price:810000,rating:4.8,reviews:17,roasteryId:"origin",roastery:"اُریجین لَب",description:"قهوه‌ای زنده با اسیدیته درخشان و رایحه میوه‌ای؛ برای تجربه فصلی و منوی فیلتری.",stock:"in-stock" }
 ];
 
-const articles: Article[] = [
-  { slug:"blend-or-single-origin",title:"بلند یا تک‌خاستگاه؛ کدام برای کافه شما مناسب‌تر است؟",category:"راهنمای خرید",date:"۱۴۰۵/۰۹/۱۰",read:"۶ دقیقه",excerpt:"تفاوت این دو انتخاب فقط در ترکیب دانه‌ها نیست؛ هدف نوشیدنی، ثبات طعم و نوع مشتری هم مهم است.",body:["بلند از ترکیب دانه‌هایی با ویژگی‌های متفاوت ساخته می‌شود تا به پروفایل طعمی مشخص و تکرارپذیر برسد. تک‌خاستگاه اما شخصیت یک منطقه، مزرعه یا محموله را نشان می‌دهد.","برای منوی پرتردد و نوشیدنی‌های شیری، یک بلند خوش‌ساخت می‌تواند ثبات و بدنه مناسبی فراهم کند. برای منوی فیلتری یا پیشنهاد فصلی، تک‌خاستگاه فرصت روایت خاستگاه و تجربه طعمی متفاوت را می‌دهد.","بهترین انتخاب از تست در دستور واقعی کافه می‌آید: نسبت عصاره‌گیری، شیرینی، اسیدیته، هزینه هر شات و بازخورد مشتری را کنار هم بسنجید."] },
-  { slug:"arabica-robusta-ratio",title:"درصد عربیکا و روبوستا چه چیزی درباره قهوه می‌گوید؟",category:"شناخت قهوه",date:"۱۴۰۵/۰۹/۰۶",read:"۴ دقیقه",excerpt:"نسبت ترکیب روی بدنه، کافئین، کرما و تجربه فنجان اثر می‌گذارد؛ اما تنها معیار کیفیت نیست.",body:["درصد عربیکا و روبوستا یکی از مشخصات مهم بلند است. عربیکا معمولاً تنوع عطری و اسیدیته بیشتری دارد و روبوستا می‌تواند بدنه، تلخی و کرمای بیشتری ایجاد کند.","این درصد به‌تنهایی کیفیت را تعیین نمی‌کند. خاستگاه، گونه، فرآوری، تازگی رُست و مهارت عصاره‌گیری هم در نتیجه فنجان نقش دارند.","هنگام خرید، نسبت را با نوع دستگاه، رسپی، نوشیدنی‌های منو و قیمت تمام‌شده کنار هم بررسی کنید."] },
-  { slug:"fresh-roast-storage",title:"چطور تازگی قهوه رُست‌شده را حفظ کنیم؟",category:"نگهداری",date:"۱۴۰۵/۰۹/۰۲",read:"۵ دقیقه",excerpt:"از زمان استراحت بعد از رُست تا بسته‌بندی و نگهداری روزانه؛ چند نکته ساده برای حفظ عطر قهوه.",body:["قهوه پس از رُست به زمان کوتاهی برای خروج گاز نیاز دارد. زمان مناسب مصرف به درجه رُست، نوع دانه و روش دم‌آوری وابسته است.","قهوه را در بسته‌بندی مناسب، دور از نور، گرما، رطوبت و بوهای شدید نگهداری کنید. باز و بسته کردن مکرر ظرف، تماس با هوا را افزایش می‌دهد.","برای کافه، خرید در حجم متناسب با مصرف واقعی معمولاً بهتر از انبارکردن طولانی‌مدت است. تاریخ رُست و شماره بچ را هنگام تحویل ثبت کنید."] }
-];
+
+const articlesEndpoint="/public/coffee-market/articles/";
+async function fetchPublishedArticles():Promise<Article[]>{
+ const response=await cafeApiFetch(articlesEndpoint);
+ if(!response.ok)throw new Error("دریافت مقاله‌های مجله ناموفق بود.");
+ const payload=await response.json();
+ return Array.isArray(payload)?payload:(payload.results||[]);
+}
+const articleReadLabel=(article:Article)=>`${article.read_time||1} دقیقه`;
+const articleDateLabel=(value:string|null)=>value?new Intl.DateTimeFormat("fa-IR",{year:"numeric",month:"long",day:"numeric"}).format(new Date(value)):"";
+const categorySlug=(category:string)=>category==="راهنمای خرید"?"buying-guide":category==="شناخت قهوه"?"coffee-knowledge":category==="نگهداری"?"storage":encodeURIComponent(category);
+const categoryFromSlug=(slug:string)=>({"buying-guide":"راهنمای خرید","coffee-knowledge":"شناخت قهوه","storage":"نگهداری"}[slug]||slug);
 
 const money = (value:number) => new Intl.NumberFormat("fa-IR").format(value) + " تومان";
 const readQuery = () => new URLSearchParams(window.location.search);
@@ -118,7 +126,7 @@ function WishlistPage() {
   return <><Seo title="علاقه‌مندی‌های قهوه | RINNA" description="قهوه‌هایی که برای خرید در بازار قهوه RINNA ذخیره کرده‌ای."/><Header/><main className="cm-subpage" dir="rtl"><div className="cm-subpage-hero"><span className="cm-kicker">YOUR WISHLIST</span><h1>قهوه‌هایی که<br/>چشم‌انتظارشان هستی.</h1><p>محصولات ذخیره‌شده برای بررسی و خرید بعدی.</p></div>{items.length?<div className="cm-products-grid cm-wishlist-grid">{items.map(item=><article className="cm-wishlist-card" key={item.productId}><a href={"/coffeeMarket/products/"+item.slug}><span className="cm-wishlist-card-art"><Coffee size={34}/></span><b>{item.name}</b><small>{item.roastery} · {item.weightLabel}</small><strong>{money(item.price)}</strong></a><div><button type="button" className="cm-secondary" onClick={()=>{addCoffeeToCart(item).catch(error=>notifyError("افزودن به سبد ناموفق بود",error instanceof Error?error.message:""));}}>افزودن به سبد</button><button type="button" className="cm-wishlist-remove" onClick={()=>remove(item.productId)}>حذف</button></div></article>)}</div>:<div className="cm-commerce-empty"><Heart size={38}/><h2>هنوز قهوه‌ای ذخیره نکردی.</h2><p>با لمس قلب روی کارت هر محصول، آن را به این فهرست اضافه کن.</p><a className="cm-primary" href="/coffeeMarket">کشف قهوه‌ها <ArrowLeft size={16}/></a></div>}</main><CartBottomBar/><Footer/></>;
 }
 function ArticleCard({item}:{item:Article}) {
-  return <article className="cm-article-card"><div className="cm-article-art"><BookOpen size={27}/><span>RINNA JOURNAL</span></div><div><small>{item.category} · {item.read}</small><h3><a href={"/coffeeMarket/articles/"+item.slug}>{item.title}</a></h3><p>{item.excerpt}</p><a className="cm-text-link" href={"/coffeeMarket/articles/"+item.slug}>ادامه مطلب <ArrowLeft size={15}/></a></div></article>;
+ return <article className="cm-article-card"><div className="cm-article-art">{item.cover_image_url?<img src={item.cover_image_url} alt={item.title}/>:<><BookOpen size={27}/><span>RINNA JOURNAL</span></>}</div><div><small>{item.category} · {articleReadLabel(item)}</small><h3><a href={"/coffeeMarket/articles/"+item.slug}>{item.title}</a></h3><p>{item.excerpt}</p><a className="cm-text-link" href={"/coffeeMarket/articles/"+item.slug}>ادامه مطلب <ArrowLeft size={15}/></a></div></article>;
 }
 function SortMenu({value,onChange}:{value:string;onChange:(value:string)=>void}) {
   const [open,setOpen]=useState(false);
@@ -130,6 +138,8 @@ function ListingPage() {
   const { products, roasteries, source }=useCoffeeCatalog(demoProducts,demoRoasteries);
   const [filters,setFilters]=useState(readFilters);
   const [showFilters,setShowFilters]=useState(false);
+  const [articles,setArticles]=useState<Article[]>([]);
+  useEffect(()=>{let active=true;fetchPublishedArticles().then(rows=>{if(active)setArticles(rows.slice(0,2));}).catch(()=>{if(active)setArticles([]);});return()=>{active=false;};},[]);
   useEffect(()=>{const onPop=()=>setFilters(readFilters());window.addEventListener("popstate",onPop);return()=>window.removeEventListener("popstate",onPop);},[]);
   const update=(patch:Partial<ReturnType<typeof readFilters>>) => {
     const next={...filters,...patch};setFilters(next);
@@ -229,17 +239,25 @@ function ProductDetailPage({slug}:{slug:string}){
 }
 
 function ArticlesPage(){
- return <><Seo title="مجله قهوه RINNA | راهنمای خرید، شناخت و دم‌آوری" description="مقاله‌ها و راهنماهای تخصصی درباره انتخاب قهوه، بلند و تک‌خاستگاه، درصد عربیکا و روبوستا، رُست و نگهداری." json={{"@context":"https://schema.org","@type":"Blog","name":"مجله قهوه RINNA"}}/><Header active="articles"/><main className="cm-subpage" dir="rtl"><div className="cm-subpage-hero"><span className="cm-kicker">RINNA COFFEE JOURNAL</span><h1>قهوه را<br/>بیشتر بشناس.</h1><p>راهنماهای کاربردی برای انتخاب دانه، شناخت ترکیب‌ها و بهتر کردن فنجان روزانه.</p></div><div className="cm-article-categories"><a href="/coffeeMarket/articles">همه مقاله‌ها</a><a href="/coffeeMarket/articles/categories/buying-guide">راهنمای خرید</a><a href="/coffeeMarket/articles/categories/coffee-knowledge">شناخت قهوه</a><a href="/coffeeMarket/articles/categories/storage">نگهداری</a></div><div className="cm-articles-grid cm-articles-all">{articles.map(a=><ArticleCard key={a.slug} item={a}/>)}</div></main><Footer/></>;
+ const [items,setItems]=useState<Article[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState("");
+ useEffect(()=>{let active=true;fetchPublishedArticles().then(rows=>{if(active)setItems(rows);}).catch(e=>{if(active)setError(e instanceof Error?e.message:"دریافت مقاله‌ها ناموفق بود.");}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[]);
+ const categories=Array.from(new Set(items.map(item=>item.category).filter(Boolean)));
+ return <><Seo title="مجله قهوه RINNA | راهنمای خرید، شناخت و دم‌آوری" description="مقاله‌ها و راهنماهای تخصصی درباره انتخاب قهوه، بلند و تک‌خاستگاه، درصد عربیکا و روبوستا، رُست و نگهداری." json={{"@context":"https://schema.org","@type":"Blog","name":"مجله قهوه RINNA"}}/><Header active="articles"/><main className="cm-subpage" dir="rtl"><div className="cm-subpage-hero"><span className="cm-kicker">RINNA COFFEE JOURNAL</span><h1>قهوه را<br/>بیشتر بشناس.</h1><p>راهنماهای کاربردی برای انتخاب دانه، شناخت ترکیب‌ها و بهتر کردن فنجان روزانه.</p></div><div className="cm-article-categories"><a href="/coffeeMarket/articles">همه مقاله‌ها</a>{categories.map(category=><a key={category} href={"/coffeeMarket/articles/categories/"+categorySlug(category)}>{category}</a>)}</div>{error&&<p role="alert">{error}</p>}{loading?<p>در حال دریافت مقاله‌ها…</p>:items.length?<div className="cm-articles-grid cm-articles-all">{items.map(a=><ArticleCard key={a.slug} item={a}/>)}</div>:<div className="cm-commerce-empty"><BookOpen size={35}/><h2>هنوز مقاله‌ای منتشر نشده است.</h2><p>به‌زودی راهنماهای تازه قهوه در این بخش قرار می‌گیرند.</p></div>}</main><Footer/></>;
 }
 function ArticleCategory({slug}:{slug:string}) {
- const categoryMap:Record<string,string>={"buying-guide":"راهنمای خرید","coffee-knowledge":"شناخت قهوه","storage":"نگهداری"};
- const category=categoryMap[slug];if(!category)return <NotFound/>;
- const items=articles.filter(item=>item.category===category);
- return <><Seo title={category+" قهوه | مجله RINNA"} description="مقاله‌های تخصصی و راهنماهای کاربردی در مجله قهوه RINNA." json={{"@context":"https://schema.org","@type":"CollectionPage","name":category+" قهوه"}}/><Header active="articles"/><main className="cm-subpage" dir="rtl"><a className="cm-back" href="/coffeeMarket/articles"><ArrowRight size={16}/> بازگشت به مجله</a><div className="cm-subpage-hero"><span className="cm-kicker">RINNA COFFEE JOURNAL / CATEGORY</span><h1>{category}</h1><p>مجموعه مقاله‌های مرتبط با {category} قهوه.</p></div><div className="cm-articles-grid cm-articles-all">{items.map(a=><ArticleCard key={a.slug} item={a}/>)}</div></main><Footer/></>;
+ const [items,setItems]=useState<Article[]>([]),[loading,setLoading]=useState(true);
+ const category=categoryFromSlug(slug);
+ useEffect(()=>{let active=true;fetchPublishedArticles().then(rows=>{if(active)setItems(rows.filter(item=>item.category===category));}).catch(()=>{if(active)setItems([]);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[category]);
+ return <><Seo title={category+" قهوه | مجله RINNA"} description="مقاله‌های تخصصی و راهنماهای کاربردی در مجله قهوه RINNA." json={{"@context":"https://schema.org","@type":"CollectionPage","name":category+" قهوه"}}/><Header active="articles"/><main className="cm-subpage" dir="rtl"><a className="cm-back" href="/coffeeMarket/articles"><ArrowRight size={16}/> بازگشت به مجله</a><div className="cm-subpage-hero"><span className="cm-kicker">RINNA COFFEE JOURNAL / CATEGORY</span><h1>{category}</h1><p>مجموعه مقاله‌های مرتبط با {category} قهوه.</p></div>{loading?<p>در حال دریافت مقاله‌ها…</p>:items.length?<div className="cm-articles-grid cm-articles-all">{items.map(a=><ArticleCard key={a.slug} item={a}/>)}</div>:<p className="cm-review-empty">در این دسته هنوز مقاله منتشر نشده است.</p>}</main><Footer/></>;
 }
 function ArticleDetail({slug}:{slug:string}){
- const a=articles.find(x=>x.slug===slug);if(!a)return <NotFound/>;
- return <><Seo title={a.title+" | مجله قهوه RINNA"} description={a.excerpt} type="article" json={{"@context":"https://schema.org","@type":"Article","headline":a.title,"description":a.excerpt,"datePublished":"2026-12-01","author":{"@type":"Organization","name":"RINNA Coffee Journal"}}}/><Header active="articles"/><main className="cm-article-detail" dir="rtl"><a className="cm-back" href="/coffeeMarket/articles"><ArrowRight size={16}/> بازگشت به مجله</a><article><span className="cm-kicker">{a.category} · {a.date} · {a.read}</span><h1>{a.title}</h1><p className="cm-article-lead">{a.excerpt}</p><div className="cm-article-cover"><BookOpen size={56}/><span>RINNA COFFEE JOURNAL</span></div>{a.body.map((paragraph,i)=><p key={i}>{paragraph}</p>)}<a className="cm-primary" href="/coffeeMarket">مشاهده قهوه‌ها <ArrowLeft size={16}/></a></article></main><Footer/></>;
+ const [article,setArticle]=useState<Article|null>(null),[loading,setLoading]=useState(true),[missing,setMissing]=useState(false);
+ useEffect(()=>{let active=true;cafeApiFetch(articlesEndpoint+encodeURIComponent(slug)+"/").then(async response=>{if(response.status===404){if(active)setMissing(true);return;}if(!response.ok)throw new Error("دریافت مقاله ناموفق بود.");const row=await response.json() as Article;if(active)setArticle(row);}).catch(()=>{if(active)setMissing(true);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[slug]);
+ if(loading)return <><Header active="articles"/><main className="cm-subpage"><p>در حال دریافت مقاله…</p></main><Footer/></>;
+ if(missing||!article)return <NotFound/>;
+ const seoTitle=article.seo_title||article.title+" | مجله قهوه RINNA";
+ const seoDescription=article.seo_description||article.excerpt;
+ return <><Seo title={seoTitle} description={seoDescription} type="article" json={{"@context":"https://schema.org","@type":"Article","headline":article.title,"description":seoDescription,"datePublished":article.published_at,"image":article.cover_image_url||undefined,"author":{"@type":"Organization","name":"RINNA Coffee Journal"}}}/><Header active="articles"/><main className="cm-article-detail" dir="rtl"><a className="cm-back" href="/coffeeMarket/articles"><ArrowRight size={16}/> بازگشت به مجله</a><article><span className="cm-kicker">{article.category} · {articleDateLabel(article.published_at)} · {articleReadLabel(article)}</span><h1>{article.title}</h1><p className="cm-article-lead">{article.excerpt}</p>{article.cover_image_url&&<img className="cm-article-cover-image" src={article.cover_image_url} alt={article.title}/>}<div className="cm-article-rich-content" dangerouslySetInnerHTML={{__html:article.content_html}}/><a className="cm-primary" href="/coffeeMarket">مشاهده قهوه‌ها <ArrowLeft size={16}/></a></article></main><Footer/></>;
 }
 function NotFound(){return <><Header/><main className="cm-not-found" dir="rtl"><Coffee size={42}/><h1>این صفحه پیدا نشد.</h1><p>ممکن است نشانی تغییر کرده باشد.</p><a className="cm-primary" href="/coffeeMarket">بازگشت به بازار قهوه <ArrowLeft size={16}/></a></main><Footer/></>;}
 export default function CoffeeMarket(){
