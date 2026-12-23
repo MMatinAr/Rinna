@@ -502,3 +502,23 @@
 
 /* CoffeeMarket hero background bleeds edge-to-edge instead of appearing as a rounded card. */
 .cm-main>.cm-hero{box-sizing:border-box;width:100vw;max-width:none;margin-inline:calc(50% - 50vw);border-radius:0}
+
+
+/* CoffeeMarket hero: full viewport canvas, flush to every edge. */
+.cm-main>.cm-hero{
+  position:relative;
+  box-sizing:border-box;
+  width:100vw;
+  max-width:none;
+  min-height:calc(100vh - 82px);
+  min-height:calc(100svh - 82px);
+  margin-inline:calc(50% - 50vw);
+  border-radius:0!important;
+}
+@media(max-width:760px){
+  .cm-main>.cm-hero{
+    min-height:calc(100vh - 68px);
+    min-height:calc(100svh - 68px);
+    padding-block:58px;
+  }
+}
