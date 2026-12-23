@@ -5,11 +5,13 @@ on:
     branches:
       - main
       - Rinna-fronted-1
+      - Rinna-fronted-2
   push:
     branches:
       - main
       - frontend
       - Rinna-fronted-1
+      - Rinna-fronted-2
       - backend
       - dev
       - test
