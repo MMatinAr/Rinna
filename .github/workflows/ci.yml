@@ -52,7 +52,7 @@ jobs:
 
   backend-tests:
     name: Django checks, commerce and finance API tests
-    if: github.ref == 'refs/heads/backend'
+    if: github.ref == 'refs/heads/backend' || github.ref == 'refs/heads/Rinna-fronted-1'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
