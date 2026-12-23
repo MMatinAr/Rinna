@@ -48,6 +48,7 @@ export default function CoffeeArticlesAdmin(){
  const reset=()=>{setDraft(emptyDraft());setEditing(null);setEditorOpen(false);setCover(null);setRemoveCover(false);setPreview("");setNotice("");if(editor.current)editor.current.innerHTML="<p><br></p>";};
  const startNew=()=>{reset();setEditorOpen(true);setError("");};
  const edit=(article:Article)=>{
+  setEditorOpen(true);
   setEditing(article.id);
   setDraft({title:article.title,slug:article.slug,category:article.category,excerpt:article.excerpt,content_html:article.content_html,seo_title:article.seo_title,seo_description:article.seo_description,focus_keyword:article.focus_keyword,status:article.status});
   setCover(null);setRemoveCover(false);setPreview(article.cover_image_url||"");setError("");setNotice("");
@@ -74,8 +75,9 @@ export default function CoffeeArticlesAdmin(){
   setBusy(true);
   try{
    const body=new FormData();
-   Object.entries({...draft,content_html:html}).forEach(([key,value])=>body.append(key,String(value)));
+   Object.entries({...draft,slug:finalSlug,content_html:html}).forEach(([key,value])=>body.append(key,String(value)));
    if(cover)body.append("cover_image",cover);
+   if(removeCover)body.append("clear_cover_image","true");
    const response=await cafeApiFetch(editing?endpoint+editing+"/":endpoint,{method:editing?"PATCH":"POST",body});
    if(!response.ok)throw new Error(await readApiError(response,"ذخیره مقاله ناموفق بود."));
    const saved=await response.json() as Article;
