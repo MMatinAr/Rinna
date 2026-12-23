@@ -63,7 +63,7 @@ export default function Navbar({ variant = "default" }: { variant?: "default" | 
     return () => { window.removeEventListener("rinna:coffee-wishlist-updated", update); window.removeEventListener("storage", update); };
   }, []);
   const accountLinks = [
-    { icon: UserRound, title: "پنل حساب من", description: "نمای کلی حساب، آمار و وضعیت کسب‌وکار", href: "/coffeeMarket/account" },
+    { icon: UserRound, title: "پنل حساب من", description: "نمای کلی حساب، آمار و وضعیت کسب‌وکار", href: "/coffeeMarket/profile" },
     { icon: ShoppingBag, title: "سبد خرید", description: "قهوه‌های آماده ثبت سفارش", href: "/coffeeMarket/cart" },
     { icon: ClipboardList, title: "سفارش‌های من", description: "پیگیری سفارش‌های همین حساب", href: "/coffeeMarket/orders" },
     { icon: Heart, title: "علاقه‌مندی‌ها", description: wishlistCount > 0 ? wishlistCount.toLocaleString("fa-IR") + " قهوه ذخیره‌شده" : "قهوه‌های ذخیره‌شده تو", href: "/coffeeMarket/wishlist" },
