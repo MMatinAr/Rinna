@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, CheckCircle2, KeyRound, Minus, Plus, ShoppingBag, Trash2, Truck, UserRound } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, Coffee, KeyRound, Minus, Plus, ShoppingBag, Trash2, Truck, UserRound } from "lucide-react";
 import Footer from "./Footer";
 import Navbar from "./Navbar";
 import { clearCoffeeCart, getCoffeeCart, getCoffeeOrders, removeCoffeeCartItem, updateCoffeeCartQuantity, type CoffeeCartItem, type CoffeeOrder } from "../services/coffeeMarketCart";
