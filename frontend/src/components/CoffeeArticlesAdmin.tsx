@@ -21,6 +21,7 @@ export default function CoffeeArticlesAdmin(){
  const [articles,setArticles]=useState<Article[]>([]);
  const [draft,setDraft]=useState<Draft>(emptyDraft());
  const [editing,setEditing]=useState<number|null>(null);
+ const [editorOpen,setEditorOpen]=useState(false);
  const [cover,setCover]=useState<File|null>(null);
  const [preview,setPreview]=useState("");
  const [query,setQuery]=useState("");
@@ -43,8 +44,8 @@ export default function CoffeeArticlesAdmin(){
  useEffect(()=>{if(!cover){setPreview("");return;}const url=URL.createObjectURL(cover);setPreview(url);return()=>URL.revokeObjectURL(url);},[cover]);
 
  const setField=<K extends keyof Draft>(key:K,value:Draft[K])=>setDraft(current=>({...current,[key]:value}));
- const reset=()=>{setDraft(emptyDraft());setEditing(null);setCover(null);setPreview("");setNotice("");if(editor.current)editor.current.innerHTML="<p><br></p>";};
- const startNew=()=>{reset();setError("");};
+ const reset=()=>{setDraft(emptyDraft());setEditing(null);setEditorOpen(false);setCover(null);setPreview("");setNotice("");if(editor.current)editor.current.innerHTML="<p><br></p>";};
+ const startNew=()=>{reset();setEditorOpen(true);setError("");};
  const edit=(article:Article)=>{
   setEditing(article.id);
   setDraft({title:article.title,slug:article.slug,category:article.category,excerpt:article.excerpt,content_html:article.content_html,seo_title:article.seo_title,seo_description:article.seo_description,focus_keyword:article.focus_keyword,status:article.status});
@@ -102,7 +103,7 @@ export default function CoffeeArticlesAdmin(){
   <header className="raa-heading"><div><span className="raa-eyebrow">RINNA COFFEE JOURNAL / CMS</span><h2>مدیریت مجله قهوه</h2><p>مقاله‌ها، محتوای تحریریه و اطلاعات موتورهای جست‌وجو را از اینجا کنترل کن.</p></div><button className="raa-primary" onClick={startNew}><Plus size={17}/> مقاله جدید</button></header>
   {(error||notice)&&<div className={error?"raa-alert":"raa-notice"} role={error?"alert":"status"}>{error||notice}<button onClick={()=>{setError("");setNotice("");}}><X size={15}/></button></div>}
   <div className="raa-stats"><div><span>کل مقاله‌ها</span><b>{fa(articles.length)}</b></div><div><span>منتشرشده</span><b>{fa(articles.filter(a=>a.status==="published").length)}</b></div><div><span>پیش‌نویس</span><b>{fa(articles.filter(a=>a.status==="draft").length)}</b></div></div>
-  {editing!==null||draft.title||draft.excerpt?<form className="raa-editor-layout" onSubmit={submit}>
+  {editorOpen?<form className="raa-editor-layout" onSubmit={submit}>
    <section className="raa-editor-main">
     <div className="raa-editor-top"><div><b>{editing?"ویرایش مقاله":"ساخت مقاله جدید"}</b><small>محتوای مقاله و تنظیمات انتشار</small></div><button type="button" className="raa-close" onClick={reset}><X size={17}/></button></div>
     <label className="raa-field">عنوان مقاله<input value={draft.title} onChange={e=>{setField("title",e.target.value);if(!editing&&!draft.slug)setField("slug",slugify(e.target.value));}} placeholder="عنوان روشن و جذاب مقاله"/></label>
