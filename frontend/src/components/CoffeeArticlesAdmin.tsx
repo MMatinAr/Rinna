@@ -22,7 +22,8 @@ export default function CoffeeArticlesAdmin(){
  const [draft,setDraft]=useState<Draft>(emptyDraft());
  const [editing,setEditing]=useState<number|null>(null);
  const [editorOpen,setEditorOpen]=useState(false);
- const [cover,setCover]=useState<File|null>(null);\n const [removeCover,setRemoveCover]=useState(false);
+ const [cover,setCover]=useState<File|null>(null);
+ const [removeCover,setRemoveCover]=useState(false);
  const [preview,setPreview]=useState("");
  const [query,setQuery]=useState("");
  const [statusFilter,setStatusFilter]=useState("all");
@@ -68,7 +69,8 @@ export default function CoffeeArticlesAdmin(){
   event.preventDefault();setError("");setNotice("");
   const html=editor.current?.innerHTML||draft.content_html;
   const plain=editor.current?.innerText.trim()||"";
-  if(!draft.title.trim()||!draft.excerpt.trim()||!plain){setError("عنوان، خلاصه و متن مقاله الزامی هستند.");return;}\n  const finalSlug=draft.slug.trim()||("article-"+Date.now());
+  if(!draft.title.trim()||!draft.excerpt.trim()||!plain){setError("عنوان، خلاصه و متن مقاله الزامی هستند.");return;}
+  const finalSlug=draft.slug.trim()||("article-"+Date.now());
   setBusy(true);
   try{
    const body=new FormData();
