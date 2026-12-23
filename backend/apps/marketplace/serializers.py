@@ -515,7 +515,7 @@ class CoffeeMarketArticleSerializer(serializers.ModelSerializer):
         model = CoffeeMarketArticle
         fields = [
             "id", "title", "slug", "category", "excerpt", "content_html",
-            "cover_image", "cover_image_url", "seo_title", "seo_description",
+            "cover_image", "cover_image_url", "clear_cover_image", "seo_title", "seo_description",
             "focus_keyword", "status", "published_at", "created_at", "updated_at",
             "read_time",
         ]
