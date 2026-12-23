@@ -12,6 +12,7 @@ import Footer from "./components/Footer";
 import ManufacturerDashboard from "./components/ManufacturerDashboard";
 import DistributorDashboard from "./components/DistributorDashboard";
 import AdminDashboard from "./components/AdminDashboard";
+import AdminAuthPage from "./components/AdminAuthPage";
 import BusinessDashboard from "./components/BusinessDashboard";
 import CafeWorkspace from "./components/CafeWorkspace";
 import CafePortal from "./components/CafePortal";
@@ -83,6 +84,7 @@ export default function App() {
   if (path === "/verify-otp") return <OtpVerificationPage />;
   if (path === "/roastery/login") return <RoasteryAuthPage />;
   if (path === "/roastery" || path.startsWith("/roastery/")) return <RoasteryDashboard />;
+  if (path === "/admin/auth") return <AdminAuthPage />;
   if (path === "/admin" || path.startsWith("/admin/")) return <AdminDashboard />;
   if (path.startsWith("/menu-preview/")) return <PublicCafeMenu previewMode />;
   if (path.startsWith("/menu/")) return <PublicCafeMenu />;
