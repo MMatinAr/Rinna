@@ -247,7 +247,7 @@ export default function CoffeeMarket(){
  const path=decodeURIComponent(window.location.pathname.replace(/\/+$/,"")||"/coffeeMarket");
  if(path==="/coffeeMarket/for-you")return <><Header/><main className="cm-main" dir="rtl"><CoffeePersonalizedShelf products={products} money={money}/></main><Footer/></>;
  if(["/coffeeMarket/finder","/coffeeMarket/compare","/coffeeMarket/wholesale","/coffeeMarket/subscriptions","/coffeeMarket/studio","/coffeeMarket/club"].includes(path))return <><Header/><CoffeeMarketGrowth path={path} products={products} money={money}/><Footer/></>;
- if(path==="/coffeeMarket/account")return <CoffeeLoginRedirect/>;
+ if(path==="/coffeeMarket/account")return <CoffeeLoginRedirect next={new URLSearchParams(window.location.search).get("next")||"/coffeeMarket"}/>;
  if(path==="/coffeeMarket/profile")return <CoffeeProfilePage/>;
  if(path==="/coffeeMarket/cart")return <CoffeeCartPage/>;
  if(path==="/coffeeMarket/wishlist")return <WishlistPage/>;
