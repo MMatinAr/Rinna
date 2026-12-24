@@ -1,7 +1,9 @@
+import json
 import re
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from rest_framework import serializers
 
 from .models import (
@@ -22,7 +24,11 @@ from .models import (
 )
 from apps.commerce.units import units_compatible
 
-from .services import buyer_visible_products, orderable_variants
+from .services import (
+    buyer_visible_products,
+    orderable_variants,
+    record_roastery_opening_stock,
+)
 
 PERSIAN_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
 ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩"
@@ -182,23 +188,26 @@ class RoasteryProductVariantSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
-        product = self.context["roastery_product"]
+        # Nested writes are validated once at the product level (no product
+        # yet) and again when each variant is saved with roastery_product set.
+        product = self.context.get("roastery_product")
         requested_quantity = attrs.get(
             "quantity", getattr(self.instance, "quantity", None)
         )
         requested_unit = attrs.get("unit", getattr(self.instance, "unit", None))
         quantity, unit = to_base_unit(requested_quantity, requested_unit)
-        siblings = RoasteryProductVariant.objects.filter(roastery_product=product)
-        if self.instance is not None:
-            siblings = siblings.exclude(pk=self.instance.pk)
-        if siblings.exclude(unit=unit).exists():
-            raise serializers.ValidationError(
-                "همهٔ بسته‌های یک محصول باید یک واحد داشته باشند."
-            )
-        if siblings.filter(quantity=quantity, unit=unit).exists():
-            raise serializers.ValidationError(
-                "این اندازه بسته قبلاً برای این محصول ثبت شده است."
-            )
+        if product is not None:
+            siblings = RoasteryProductVariant.objects.filter(roastery_product=product)
+            if self.instance is not None:
+                siblings = siblings.exclude(pk=self.instance.pk)
+            if siblings.exclude(unit=unit).exists():
+                raise serializers.ValidationError(
+                    "همهٔ بسته‌های یک محصول باید یک واحد داشته باشند."
+                )
+            if siblings.filter(quantity=quantity, unit=unit).exists():
+                raise serializers.ValidationError(
+                    "این اندازه بسته قبلاً برای این محصول ثبت شده است."
+                )
         size_provided = "quantity" in attrs or "unit" in attrs
         attrs["quantity"] = quantity
         attrs["unit"] = unit
@@ -221,7 +230,7 @@ class RoasteryProductVariantSerializer(serializers.ModelSerializer):
 
 
 class RoasteryProductSerializer(serializers.ModelSerializer):
-    variants = RoasteryProductVariantSerializer(many=True, read_only=True)
+    variants = RoasteryProductVariantSerializer(many=True, required=False)
 
     class Meta:
         model = RoasteryProduct
@@ -244,7 +253,63 @@ class RoasteryProductSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "variants", "created_at", "updated_at"]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    def to_internal_value(self, data):
+        # A multipart body cannot carry nested lists, so the dashboard sends
+        # variants as a JSON string there. A blank date means "no date".
+        if hasattr(data, "getlist"):
+            flattened = {}
+            for key in data.keys():
+                value = data.get(key)
+                if key == "variants" and isinstance(value, str):
+                    if not value.strip():
+                        value = []
+                    else:
+                        try:
+                            value = json.loads(value)
+                        except json.JSONDecodeError:
+                            raise serializers.ValidationError(
+                                {"variants": "ساختار بسته‌های فروش نامعتبر است."}
+                            )
+                if key == "roasted_at" and value == "":
+                    value = None
+                flattened[key] = value
+            data = flattened
+        return super().to_internal_value(data)
+
+    def _write_variants(self, product, items):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        for item in items:
+            data = dict(item)
+            # Nested validation already converted the size to base units; put
+            # the entered size back so the display unit is kept as typed.
+            if data.get("display_quantity") and data.get("display_unit"):
+                data["quantity"] = data["display_quantity"]
+                data["unit"] = data["display_unit"]
+            serializer = RoasteryProductVariantSerializer(
+                data=data,
+                context={**self.context, "roastery_product": product},
+            )
+            serializer.is_valid(raise_exception=True)
+            variant = serializer.save(roastery_product=product)
+            record_roastery_opening_stock(variant=variant, user=user)
+
+    def create(self, validated_data):
+        variants = validated_data.pop("variants", None)
+        with transaction.atomic():
+            product = RoasteryProduct.objects.create(**validated_data)
+            self._write_variants(product, variants or [])
+        return product
+
+    def update(self, instance, validated_data):
+        variants = validated_data.pop("variants", None)
+        with transaction.atomic():
+            instance = super().update(instance, validated_data)
+            if variants is not None:
+                self._write_variants(instance, variants)
+        return instance
 
     def validate_product_code(self, value):
         # The unique pair (roastery, product_code) allows many NULL codes but
