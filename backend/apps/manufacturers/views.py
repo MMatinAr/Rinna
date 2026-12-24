@@ -257,6 +257,50 @@ class ManufacturerDistributorViewSet(ManufacturerAccessMixin, viewsets.GenericVi
         )
         return self.get_paginated_response(serializer.data)
 
+    def create(self, request, *args, **kwargs):
+        self.require_owner()
+        try:
+            distributor_id = int(request.data.get("distributor_id"))
+        except (TypeError, ValueError):
+            raise ValidationError(
+                {"distributor_id": "شناسه پخش‌کننده باید عددی باشد."}
+            )
+        distributor = Distributor.objects.filter(pk=distributor_id).first()
+        if distributor is None:
+            raise ValidationError({"distributor_id": "پخش‌کننده پیدا نشد."})
+        if distributor.status != Distributor.Status.ACTIVE:
+            raise ValidationError(
+                {"distributor_id": "فقط پخش‌کننده فعال را می‌توان به شبکه افزود."}
+            )
+        duplicate_error = ValidationError(
+            {"distributor_id": "این پخش‌کننده قبلاً در شبکه این تولیدکننده است."}
+        )
+        if ManufacturerDistributor.objects.filter(
+            manufacturer=self.manufacturer, distributor=distributor
+        ).exists():
+            raise duplicate_error
+        try:
+            with transaction.atomic():
+                link = ManufacturerDistributor.objects.create(
+                    manufacturer=self.manufacturer, distributor=distributor
+                )
+        except IntegrityError:
+            raise duplicate_error
+        serializer = ManufacturerDistributorSerializer(
+            link, context=self.get_serializer_context()
+        )
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    def destroy(self, request, *args, **kwargs):
+        self.require_owner()
+        link = get_object_or_404(
+            ManufacturerDistributor,
+            pk=kwargs.get("pk"),
+            manufacturer=self.manufacturer,
+        )
+        link.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 class ManufacturerRegionViewSet(ManufacturerAccessMixin, viewsets.GenericViewSet):
     def list(self, request, *args, **kwargs):

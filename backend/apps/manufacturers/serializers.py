@@ -138,6 +138,7 @@ def active_network_distributor_ids(manufacturer):
 
 
 class ManufacturerDistributorSerializer(serializers.ModelSerializer):
+    distributor_id = serializers.IntegerField(read_only=True)
     name = serializers.CharField(source="distributor.name", read_only=True)
     covered_areas = serializers.SerializerMethodField()
     monthly_orders = serializers.SerializerMethodField()
@@ -148,6 +149,7 @@ class ManufacturerDistributorSerializer(serializers.ModelSerializer):
         model = ManufacturerDistributor
         fields = [
             "id",
+            "distributor_id",
             "name",
             "covered_areas",
             "monthly_orders",

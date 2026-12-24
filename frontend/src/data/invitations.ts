@@ -1,68 +1,110 @@
+import { cafeApiFetch, readApiError } from "../services/cafeApiClient";
+
 export type InvitationTargetType = "business-owner" | "distributor";
-export type InvitationDraft = {
-  id: string;
+export type InvitationStatus = "pending" | "used" | "revoked" | "expired";
+
+export type CreatedInvitation = {
+  id: number;
+  target_type: InvitationTargetType;
+  target_id: string;
+  target_name: string;
+  role: string;
+  status: InvitationStatus;
+  max_uses: number;
+  use_count: number;
+  expires_at: string;
+  url: string;
   token: string;
-  targetType: InvitationTargetType;
-  targetId: string;
-  targetName: string;
-  createdAt: string;
-  expiresAt: string;
-  usedAt: null;
-  status: "pending-backend" | "revoked" | "used";
-  mode: "frontend-preview";
 };
 
-const INVITATIONS_KEY = "rinna-invitation-drafts-v1";
+export type InvitationLookup = {
+  status: InvitationStatus;
+  target_type: InvitationTargetType;
+  target_name: string;
+  role: string;
+  expires_at: string;
+};
+
+export type InvitationAcceptance = {
+  detail: string;
+  target_type: InvitationTargetType;
+  target_id: string;
+  target_name: string;
+};
+
+export type CreateInvitationInput = {
+  targetType: InvitationTargetType;
+  targetId: string;
+  targetName?: string;
+  role?: string;
+};
+
+const ROLE_LABELS: Record<string, string> = {
+  owner: "مالک",
+  sales: "فروش",
+  warehouse: "انبار",
+  delivery: "ارسال",
+  manager: "مدیر",
+  business_owner: "صاحب کسب‌وکار",
+};
+
+const STATUS_LABELS: Record<InvitationStatus, string> = {
+  pending: "فعال",
+  used: "استفاده‌شده",
+  revoked: "لغوشده",
+  expired: "منقضی‌شده",
+};
 
 /**
- * Frontend preview only.
- * Proposed production contract (not yet implemented in the backend): POST /invitations
- * with targetType, targetId, role and maxUses=1; paths have no /api/v1 prefix.
- * The server must mint, hash, expire and atomically consume the token. Never
- * trust this browser-generated token for authentication.
+ * Manufacturer invitations live at the backend root (/invitations/...); tokens
+ * are minted, hashed, expired and consumed server-side. cafeApiFetch adds the
+ * backend JWT and refreshes it on 401.
  */
-export function createInvitationPreview(targetType: InvitationTargetType, targetId: string, targetName: string) {
-  if (!globalThis.crypto?.getRandomValues) {
-    throw new Error("مرورگر امکان تولید شناسه امن را فراهم نکرد.");
-  }
-  const bytes = new Uint8Array(24);
-  globalThis.crypto.getRandomValues(bytes);
-  const token = Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
-  const now = new Date();
-  const record: InvitationDraft = {
-    id: "INV-" + now.getTime() + "-" + token.slice(0, 8),
-    token,
-    targetType,
-    targetId,
-    targetName,
-    createdAt: now.toISOString(),
-    expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
-    usedAt: null,
-    status: "pending-backend",
-    mode: "frontend-preview"
-  };
-  let records: InvitationDraft[] = [];
-  try {
-    const parsed = JSON.parse(localStorage.getItem(INVITATIONS_KEY) || "[]");
-    if (Array.isArray(parsed)) records = parsed;
-  } catch { /* start with an empty local preview list */ }
-  localStorage.setItem(INVITATIONS_KEY, JSON.stringify([record, ...records].slice(0, 100)));
-  return { record, url: window.location.origin + "/invite/" + token };
+export async function createInvitation(input: CreateInvitationInput): Promise<CreatedInvitation> {
+  const response = await cafeApiFetch("/invitations/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      target_type: input.targetType,
+      target_id: input.targetId,
+      target_name: input.targetName || "",
+      role: input.role || "",
+      max_uses: 1,
+    }),
+  });
+  if (!response.ok) throw new Error(await readApiError(response, "ساخت دعوت‌نامه ناموفق بود."));
+  return (await response.json()) as CreatedInvitation;
 }
 
-export function readInvitationPreviews(): InvitationDraft[] {
-  try {
-    const value = JSON.parse(localStorage.getItem(INVITATIONS_KEY) || "[]");
-    return Array.isArray(value) ? value : [];
-  } catch { return []; }
+export async function revokeInvitation(id: number): Promise<void> {
+  const response = await cafeApiFetch(`/invitations/${id}/`, { method: "DELETE" });
+  if (!response.ok) throw new Error(await readApiError(response, "لغو دعوت‌نامه ناموفق بود."));
 }
 
-/** Local preview only. Proposed production endpoint: DELETE /invitations/:id (not yet implemented). */
-export function revokeInvitationPreview(id: string): InvitationDraft | null {
-  const records = readInvitationPreviews();
-  const target = records.find(item => item.id === id);
-  if (!target || target.status !== "pending-backend") return null;
-  const updated = records.map(item => item.id === id ? { ...item, status: "revoked" as const, revokedAt: new Date().toISOString() } : item);
-  localStorage.setItem(INVITATIONS_KEY, JSON.stringify(updated));
-  return updated.find(item => item.id === id) || null;
+/** Returns null when the token is not a manufacturer invitation (e.g. a café invite). */
+export async function lookupInvitation(token: string): Promise<InvitationLookup | null> {
+  const response = await cafeApiFetch(`/invitations/token/${encodeURIComponent(token)}/`);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(await readApiError(response, "بررسی دعوت‌نامه ناموفق بود."));
+  return (await response.json()) as InvitationLookup;
+}
+
+export async function acceptInvitation(token: string): Promise<InvitationAcceptance> {
+  const response = await cafeApiFetch(`/invitations/token/${encodeURIComponent(token)}/accept/`, {
+    method: "POST",
+  });
+  if (!response.ok) throw new Error(await readApiError(response, "پذیرش دعوت‌نامه ناموفق بود."));
+  return (await response.json()) as InvitationAcceptance;
+}
+
+export function invitationRoleLabel(role: string, targetType?: InvitationTargetType): string {
+  const key = (role || "").trim();
+  if (key && ROLE_LABELS[key]) return ROLE_LABELS[key];
+  if (targetType === "business-owner") return ROLE_LABELS.business_owner;
+  if (targetType === "distributor") return "عضو پخش";
+  return key || "عضو";
+}
+
+export function invitationStatusLabel(status: InvitationStatus): string {
+  return STATUS_LABELS[status] || status;
 }

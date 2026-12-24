@@ -11,7 +11,7 @@ import "../manufacturer.css";
 import RinnaSelect from "./RinnaSelect";
 import ManufacturerProductForm, { type ManufacturerProductDraft } from "./ManufacturerProductForm";
 import MoneyInput, { parseMoney, formatMoney } from "./MoneyInput";
-import { createInvitationPreview } from "../data/invitations";
+import { createInvitation, revokeInvitation } from "../data/invitations";
 import { confirmAction, notifyError, notifyMessage, notifySuccess } from "../utils/alerts";
 
 type Section = "overview" | "catalog" | "prices" | "distributors" | "regions";
@@ -31,6 +31,24 @@ const getDistributorAreas = (distributor: DemoDistributor) => {
     return Array.isArray(workspace?.zones) ? activeZones : distributor.areas;
   } catch { return distributor.areas; }
 };
+const apiErrorText = (error: unknown, fallback: string) => {
+  if (typeof error === "object" && error) {
+    const data = (error as { data?: unknown }).data;
+    if (typeof data === "string" && data.trim()) return data;
+    if (data && typeof data === "object") {
+      const record = data as Record<string, unknown>;
+      for (const key of ["detail", "distributor_id", "message"]) {
+        const value = record[key];
+        if (Array.isArray(value) && value.length) return String(value[0]);
+        if (typeof value === "string" && value.trim()) return value;
+      }
+    }
+  }
+  return fallback;
+};
+type ActiveInvitation = { id: number; url: string; targetName: string; status: "pending" | "revoked" };
+const priceListStatusLabel = (status: "scheduled" | "active" | "archived") =>
+  status === "active" ? "فعال" : status === "scheduled" ? "زمان‌بندی‌شده" : "بایگانی";
 
 export default function ManufacturerDashboard() {
   const [section, setSection] = useState<Section>("overview");
@@ -46,7 +64,8 @@ export default function ManufacturerDashboard() {
   const [profileDistributorId, setProfileDistributorId] = useState<string | null>(null);
   const [profileRevision, setProfileRevision] = useState(0);
   const [newDistributor, setNewDistributor] = useState({ name: "", city: "تهران", areas: "" });
-  const [distributorInviteLink, setDistributorInviteLink] = useState("");
+  const [addDistributorId, setAddDistributorId] = useState("");
+  const [activeInvite, setActiveInvite] = useState<ActiveInvitation | null>(null);
   const [priceEdit, setPriceEdit] = useState<{ sku: string; name: string; price: string } | null>(null);
   const [regionalDistributorId, setRegionalDistributorId] = useState("");
   const [regionalProductId, setRegionalProductId] = useState("");
@@ -111,17 +130,19 @@ export default function ManufacturerDashboard() {
       const workspace = JSON.parse(localStorage.getItem("rinna-distributor-v1:" + d.id) || (d.id === "SUP-3" ? localStorage.getItem("rinna-distributor-v1") : "null") || "null");
       orders = Array.isArray(workspace?.orders) ? workspace.orders.length : 0;
     } catch { /* keep the profile count at zero when local demo data is unavailable */ }
-    return { name: d.name, area: getDistributorAreas(d).join("، ") || d.city, orders, score: "—", status: d.active ? "فعال" : "غیرفعال" };
+    return { id: d.id, name: d.name, area: getDistributorAreas(d).join("، ") || d.city, orders, score: "—", status: d.active ? "فعال" : "غیرفعال" };
   });
 
+  const sourceProducts = data.isMock ? networkProducts : data.products;
+  const sourceDistributors = data.isMock ? networkDistributors : data.distributors;
   const filteredProducts = useMemo(
-    () => networkProducts.filter((p) => p.name.includes(query) || p.sku.includes(query)),
-    [networkProducts, query],
+    () => sourceProducts.filter((p) => p.name.includes(query) || p.sku.includes(query)),
+    [sourceProducts, query],
   );
 
   const filteredDistributors = useMemo(
-    () => networkDistributors.filter((d) => d.name.includes(query) || d.area.includes(query)),
-    [networkDistributors, query],
+    () => sourceDistributors.filter((d) => d.name.includes(query) || d.area.includes(query)),
+    [sourceDistributors, query],
   );
 
   const announce = (message: string) => { setNotice(""); void notifyMessage(message); };
@@ -166,16 +187,68 @@ export default function ManufacturerDashboard() {
     const id = "SUP-" + Date.now();
     const next = { ...network, distributors: [...network.distributors, { id, sellerId: "SELL-KAL", name: newDistributor.name.trim(), city: newDistributor.city, areas: newDistributor.areas.split(/[،,]/).map((v) => v.trim()).filter(Boolean), active: true }] };
     setNetwork(next); writeDemoNetwork(next); setNewDistributor({ name: "", city: "تهران", areas: "" }); setShowAddDistributor(false);
-    try { const invite = createInvitationPreview("distributor", id, newDistributor.name.trim()); setDistributorInviteLink(invite.url); announce("پخش‌کننده اضافه شد؛ لینک دعوت نمایشی آماده است."); }
-    catch { announce("پخش‌کننده اضافه شد؛ تولید لینک در این مرورگر در دسترس نیست."); }
+    announce("پخش‌کننده اضافه شد.");
   };
 
+  const addDistributorFromService = async () => {
+    const distributorId = Number(addDistributorId);
+    if (!Number.isFinite(distributorId) || distributorId <= 0) return announce("پخش‌کننده را انتخاب کن.");
+    try {
+      await data.addDistributor({ distributor_id: distributorId }).unwrap();
+      setShowAddDistributor(false);
+      setAddDistributorId("");
+      void notifySuccess("پخش‌کننده به شبکه اضافه شد", "از دکمهٔ «لینک دعوت» برای ساخت دعوت‌نامه استفاده کن.");
+    } catch (caught) {
+      void notifyError("افزودن پخش‌کننده انجام نشد", apiErrorText(caught, "درخواست ناموفق بود."));
+    }
+  };
 
-  const copyDistributorInvite=async()=>{try{await navigator.clipboard.writeText(distributorInviteLink);void notifySuccess("لینک کپی شد","می‌توانی دعوت را برای مدیر پخش‌کننده ارسال کنی.");}catch{void notifyError("کپی لینک انجام نشد","دسترسی مرورگر به کلیپ‌بورد ممکن نیست؛ لینک را دستی انتخاب و کپی کن.");}};
+  const removeDistributor = async (distributor: ManufacturerDistributorView) => {
+    const confirmed = await confirmAction({ title: "حذف پخش‌کننده از شبکه؟", text: "«" + distributor.name + "» از شبکه پخش این کارخانه حذف می‌شود. سوابق سفارش‌ها و داده‌های قبلی پاک نمی‌شوند. ادامه می‌دهی؟", confirmText: "بله، حذف از شبکه", danger: true });
+    if (!confirmed) return;
+    if (data.isMock) {
+      const next = { ...network, distributors: network.distributors.filter((d) => d.id !== distributor.id) };
+      setNetwork(next); writeDemoNetwork(next);
+      announce("پخش‌کننده از شبکه حذف شد.");
+      return;
+    }
+    if (typeof distributor.linkId !== "number") { void notifyError("حذف پخش‌کننده انجام نشد", "شناسه پخش‌کننده در دسترس نیست."); return; }
+    try {
+      await data.removeDistributor(distributor.linkId).unwrap();
+      void notifySuccess("پخش‌کننده از شبکه حذف شد", "دعوت‌نامه‌های استفاده‌نشدهٔ این پخش‌کننده دیگر قابل پذیرش نیست.");
+    } catch (caught) {
+      void notifyError("حذف پخش‌کننده انجام نشد", apiErrorText(caught, "درخواست ناموفق بود."));
+    }
+  };
 
-  const createDistributorInvite = (distributor: DemoDistributor) => {
-    try { const invite = createInvitationPreview("distributor", distributor.id, distributor.name); setDistributorInviteLink(invite.url); announce("لینک دعوت نمایشی ساخته شد."); }
-    catch { announce("تولید لینک در این مرورگر در دسترس نیست."); }
+  const copyDistributorInvite = async () => {
+    if (!activeInvite || activeInvite.status === "revoked") return;
+    try { await navigator.clipboard.writeText(activeInvite.url); void notifySuccess("لینک کپی شد", "می‌توانی دعوت را برای مدیر پخش‌کننده ارسال کنی."); }
+    catch { void notifyError("کپی لینک انجام نشد", "دسترسی مرورگر به کلیپ‌بورد ممکن نیست؛ لینک را دستی انتخاب و کپی کن."); }
+  };
+
+  const cancelDistributorInvite = async () => {
+    if (!activeInvite || activeInvite.status === "revoked") return;
+    const confirmed = await confirmAction({ title: "لغو دعوت‌نامه؟", text: "لینک دعوت این پخش‌کننده غیرفعال می‌شود و دیگر قابل استفاده نیست. ادامه می‌دهی؟", confirmText: "بله، لغو دعوت", danger: true });
+    if (!confirmed) return;
+    try {
+      await revokeInvitation(activeInvite.id);
+      setActiveInvite((current) => current ? { ...current, status: "revoked" } : current);
+      void notifySuccess("دعوت‌نامه لغو شد", "لینک این دعوت‌نامه دیگر فعال نیست.");
+    } catch (caught) {
+      void notifyError("لغو دعوت‌نامه انجام نشد", caught instanceof Error ? caught.message : "درخواست ناموفق بود.");
+    }
+  };
+
+  const createDistributorInvite = async (distributor: ManufacturerDistributorView) => {
+    if (data.isMock) { void notifyMessage("ساخت لینک واقعی فقط در حالت اتصال به سرویس ممکن است."); return; }
+    if (typeof distributor.distributorId !== "number") { void notifyError("ساخت لینک دعوت انجام نشد", "شناسه پخش‌کننده در دسترس نیست."); return; }
+    try {
+      const invite = await createInvitation({ targetType: "distributor", targetId: String(distributor.distributorId), targetName: distributor.name, role: "sales" });
+      setActiveInvite({ id: invite.id, url: invite.url, targetName: distributor.name, status: invite.status === "revoked" ? "revoked" : "pending" });
+    } catch (caught) {
+      void notifyError("ساخت لینک دعوت انجام نشد", caught instanceof Error ? caught.message : "درخواست ناموفق بود.");
+    }
   };
 
   const saveBasePrice = (sku: string, price: number) => {
@@ -240,7 +313,9 @@ export default function ManufacturerDashboard() {
   const profileProducts = (profileData?.products || []).filter((item: any) => item.stock > 0);
   const profileOrders = profileData?.orders || [];
   const profileOpenOrders = profileOrders.filter((item: any) => !["تحویل‌شده", "لغوشده"].includes(item.status));
-  const overview = { ...data.overview, active_products: network.products.filter((p) => p.active).length, active_distributors: network.distributors.filter((d) => d.active).length, approved_distributors: network.distributors.length };
+  const overview = data.isMock
+    ? { ...data.overview, active_products: network.products.filter((p) => p.active).length, active_distributors: network.distributors.filter((d) => d.active).length, approved_distributors: network.distributors.length }
+    : data.overview;
 
   return (
     <div className="manufacturer-shell" dir="rtl">
@@ -258,7 +333,7 @@ export default function ManufacturerDashboard() {
         <nav className="manufacturer-nav">
           {navItems.map(({ id, label, icon: Icon }) => (
             <button key={id} className={section === id ? "selected" : ""} onClick={() => { setSection(id); setMobileNav(false); }}>
-              <Icon size={17} /><span>{label}</span>{id === "distributors" && <i>{fa(network.distributors.length)}</i>}
+              <Icon size={17} /><span>{label}</span>{id === "distributors" && <i>{fa(data.isMock ? network.distributors.length : data.distributors.length)}</i>}
             </button>
           ))}
         </nav>
@@ -295,7 +370,7 @@ export default function ManufacturerDashboard() {
               <p>{section === "overview" ? "نمایی خلاصه از محصولات، سفارش‌ها و عملکرد پخش‌کنندگان شما." : "اطلاعات رسمی شبکه را از یک نقطه مدیریت و به‌روزرسانی کنید."}</p>
             </div>
             <div className="heading-buttons">
-              {section === "catalog" && <button className="manufacturer-button primary" onClick={() => setShowAdd(true)}><Plus size={16} /> محصول جدید</button>}
+              {section === "catalog" && data.isMock && <button className="manufacturer-button primary" onClick={() => setShowAdd(true)}><Plus size={16} /> محصول جدید</button>}
               {section === "distributors" && <button className="manufacturer-button primary" onClick={() => setShowAddDistributor(true)}><Plus size={16} /> افزودن پخش‌کننده</button>}
               {section === "overview" && <button className="manufacturer-button secondary" onClick={() => setSection("distributors")}>مدیریت شبکه <ArrowDownLeft size={15} /></button>}
             </div>
@@ -331,17 +406,18 @@ export default function ManufacturerDashboard() {
 
             <section className="manufacturer-panel">
               <div className="panel-heading"><div><h2>پخش‌کنندگان اخیر</h2><p>خلاصه‌ای از عملکرد همکاران شبکه</p></div><button onClick={() => setSection("distributors")}>مشاهده همه <ArrowDownLeft size={14} /></button></div>
-              <DistributorTable rows={networkDistributors} compact />
+              <DistributorTable rows={sourceDistributors} compact />
             </section>
           </>}
 
           {section === "catalog" && <section className="manufacturer-panel">
             <div className="panel-heading catalog-toolbar"><div><h2>کاتالوگ رسمی محصولات</h2><p>مشخصات و شناسه مرجع محصولات برند را مدیریت کنید.</p></div><label className="manufacturer-search"><Search size={16} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="نام محصول یا بارکد..." /></label></div>
-            <ProductTable products={filteredProducts} onEditPrice={(product) => setPriceEdit({ sku: product.sku, name: product.name, price: String(product.price) })} onEditProduct={(product) => { const item=network.products.find(p=>p.sku===product.sku); if(!item)return; setEditingProductId(item.id); setShowAdd(true); }} />
+            {!data.isMock && <div className="manufacturer-data-note">فهرست محصولات از سرویس خوانده می‌شود؛ ایجاد و ویرایش محصول و تغییر قیمت پایه فعلاً فقط در حالت نمایشی فعال است.</div>}
+            <ProductTable products={filteredProducts} onEditPrice={(product) => { if (!data.isMock) { void notifyMessage("تغییر قیمت پایه در حالت اتصال به سرویس هنوز به بک‌اند متصل نشده است."); return; } setPriceEdit({ sku: product.sku, name: product.name, price: String(product.price) }); }} onEditProduct={(product) => { if (!data.isMock) { void notifyMessage("ویرایش محصول در حالت اتصال به سرویس هنوز به بک‌اند متصل نشده است."); return; } const item=network.products.find(p=>p.sku===product.sku); if(!item)return; setEditingProductId(item.id); setShowAdd(true); }} />
           </section>}
 
 
-          {section === "prices" && <div className="manufacturer-price-layout">
+          {section === "prices" && (data.isMock ? <div className="manufacturer-price-layout">
             <section className="manufacturer-panel price-release">
               <span className="price-icon"><Wallet size={20} /></span>
               <h2>قیمت‌گذاری منطقه‌ای</h2>
@@ -370,12 +446,27 @@ export default function ManufacturerDashboard() {
                 {Object.keys(product.regionalPrices || {}).length === 0 && <small>هنوز قیمت منطقه‌ای ثبت نشده است.</small>}
               </div>)}
             </section>
-          </div>}
+          </div> : <section className="manufacturer-panel">
+            <div className="panel-heading"><div><h2>نسخه‌های فهرست قیمت</h2><p>تاریخچهٔ فهرست‌های قیمت منتشرشده از سرویس</p></div></div>
+            <div className="manufacturer-data-note">قیمت‌گذاری منطقه‌ای و تغییر قیمت پایه فعلاً فقط در حالت نمایشی فعال است؛ در حالت اتصال به سرویس نسخه‌های منتشرشده نمایش داده می‌شوند.</div>
+            {data.priceLists.length === 0
+              ? <div className="table-empty">هنوز فهرست قیمتی منتشر نشده است.</div>
+              : <div className="manufacturer-table-wrap"><table className="manufacturer-table"><thead><tr><th>نسخه</th><th>وضعیت</th><th>شروع اعتبار</th><th>پایان اعتبار</th><th>تعداد محصول</th><th>زمان انتشار</th></tr></thead><tbody>
+                {data.priceLists.map((list) => <tr key={list.id}>
+                  <td data-label="نسخه">{fa(list.version)}</td>
+                  <td data-label="وضعیت"><span className={list.status === "active" ? "table-status good" : "table-status"}>{priceListStatusLabel(list.status)}</span></td>
+                  <td data-label="شروع اعتبار">{list.effective_from}</td>
+                  <td data-label="پایان اعتبار">{list.effective_until || "—"}</td>
+                  <td data-label="تعداد محصول">{fa(list.product_count)}</td>
+                  <td data-label="زمان انتشار">{list.published_at || "—"}</td>
+                </tr>)}
+              </tbody></table></div>}
+          </section>)}
 
           {section === "distributors" && <section className="manufacturer-panel">
             <div className="panel-heading"><div><h2>اعضای شبکه توزیع</h2><p>هر پخش‌کننده می‌تواند در چند منطقه و چند شبکه مجاز فعالیت کند.</p></div><label className="manufacturer-search"><Search size={16} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="جست‌وجوی پخش‌کننده..." /></label></div>
 
-            <DistributorTable rows={filteredDistributors} onSelect={(name) => setProfileDistributorId(network.distributors.find((d) => d.name === name)?.id || null)} onInvite={(name) => { const distributor = network.distributors.find((d) => d.name === name); if (distributor) createDistributorInvite(distributor); }} onRemove={async(name) => { const confirmed=await confirmAction({title:"حذف پخش‌کننده از شبکه؟",text:"«"+name+"» از شبکه پخش این کارخانه حذف می‌شود. سوابق سفارش‌ها و داده‌های قبلی پاک نمی‌شوند. ادامه می‌دهی؟",confirmText:"بله، حذف از شبکه",danger:true}); if(!confirmed)return; const next = { ...network, distributors: network.distributors.filter((d) => d.name !== name) }; setNetwork(next); writeDemoNetwork(next); announce("پخش‌کننده از شبکه حذف شد."); }} />
+            <DistributorTable rows={filteredDistributors} onSelect={data.isMock ? (row) => setProfileDistributorId(row.id) : undefined} onInvite={(row) => void createDistributorInvite(row)} onRemove={(row) => void removeDistributor(row)} />
           </section>}
 
           {section === "regions" && <section className="manufacturer-panel">
@@ -406,8 +497,36 @@ export default function ManufacturerDashboard() {
         </section>
       </div>}
       {priceEdit && <div className="manufacturer-modal-backdrop" onClick={() => setPriceEdit(null)}><div className="manufacturer-modal" onClick={(e) => e.stopPropagation()}><button className="modal-close" onClick={() => setPriceEdit(null)}><X size={18}/></button><h2>تغییر قیمت پایه رسمی</h2><p>{priceEdit.name} · این قیمت پس از ذخیره برای تمام پخش‌کننده‌های متصل به‌روزرسانی می‌شود.</p><label>قیمت جدید (تومان)<MoneyInput value={priceEdit.price} onChange={(price) => setPriceEdit((v) => v ? { ...v, price } : v)} /></label><button className="manufacturer-button primary full" onClick={() => { const value = parseMoney(priceEdit.price); if (!Number.isFinite(value) || value <= 0) return announce("قیمت معتبر وارد کن."); saveBasePrice(priceEdit.sku, value); setPriceEdit(null); }}>ذخیره و انتشار قیمت</button></div></div>}
-      {distributorInviteLink && <div className="manufacturer-modal-backdrop" onClick={() => setDistributorInviteLink("")}><section className="manufacturer-modal" onClick={(e) => e.stopPropagation()}><button className="modal-close" onClick={() => setDistributorInviteLink("")}><X size={18}/></button><h2>لینک دعوت پخش‌کننده</h2><p>این لینک در نسخه فعلی پیش‌نمایش فرانت‌اند است. اعتبارسنجی، انقضا و مصرف یک‌باره باید در بک‌اند انجام شود.</p><div className="manufacturer-invite-link"><code>{distributorInviteLink}</code></div><button className="manufacturer-button primary full" onClick={() => void copyDistributorInvite()}>کپی لینک</button></section></div>}
-      {showAddDistributor && <div className="manufacturer-modal-backdrop" onClick={() => setShowAddDistributor(false)}><div className="manufacturer-modal" onClick={(e) => e.stopPropagation()}><button className="modal-close" onClick={() => setShowAddDistributor(false)}><X size={18} /></button><h2>افزودن پخش‌کننده به شبکه</h2><p>در نسخه نمایشی، نام شرکت و محدوده فعالیت را ثبت کن تا در فضای پخش‌کننده هم قابل مشاهده شود.</p><label>نام شرکت پخش<input value={newDistributor.name} onChange={(e) => setNewDistributor((v) => ({ ...v, name: e.target.value }))} placeholder="مثلاً پخش مرکزی" /></label><label>شهر اصلی فعالیت<input value={newDistributor.city} onChange={(e) => setNewDistributor((v) => ({ ...v, city: e.target.value }))} /></label><label>محدوده‌ها (با ویرگول فارسی جدا کن)<input value={newDistributor.areas} onChange={(e) => setNewDistributor((v) => ({ ...v, areas: e.target.value }))} placeholder="شمال تهران، مرکز تهران" /></label><button className="manufacturer-button primary full" onClick={saveDistributor}>افزودن به شبکه</button></div></div>}
+      {activeInvite && <div className="manufacturer-modal-backdrop" onClick={() => setActiveInvite(null)}>
+        <section className="manufacturer-modal" onClick={(e) => e.stopPropagation()}>
+          <button className="modal-close" onClick={() => setActiveInvite(null)}><X size={18}/></button>
+          <h2>لینک دعوت پخش‌کننده</h2>
+          <p>دعوت‌نامه برای «{activeInvite.targetName}» ساخته شد. این لینک یک‌بارمصرف است و پس از ۲۴ ساعت منقضی می‌شود.</p>
+          <div className="manufacturer-invite-link"><code>{activeInvite.status === "revoked" ? "این دعوت‌نامه لغو شد و لینک آن غیرفعال است." : activeInvite.url}</code></div>
+          {activeInvite.status !== "revoked" && <button className="manufacturer-button primary full" onClick={() => void copyDistributorInvite()}>کپی لینک</button>}
+          {activeInvite.status !== "revoked" && <button className="manufacturer-button secondary full" onClick={() => void cancelDistributorInvite()}>لغو دعوت‌نامه</button>}
+        </section>
+      </div>}
+      {showAddDistributor && <div className="manufacturer-modal-backdrop" onClick={() => setShowAddDistributor(false)}>
+        <div className="manufacturer-modal" onClick={(e) => e.stopPropagation()}>
+          <button className="modal-close" onClick={() => setShowAddDistributor(false)}><X size={18} /></button>
+          <h2>افزودن پخش‌کننده به شبکه</h2>
+          {data.isMock ? <>
+            <p>در نسخه نمایشی، نام شرکت و محدوده فعالیت را ثبت کن تا در فضای پخش‌کننده هم قابل مشاهده شود.</p>
+            <label>نام شرکت پخش<input value={newDistributor.name} onChange={(e) => setNewDistributor((v) => ({ ...v, name: e.target.value }))} placeholder="مثلاً پخش مرکزی" /></label>
+            <label>شهر اصلی فعالیت<input value={newDistributor.city} onChange={(e) => setNewDistributor((v) => ({ ...v, city: e.target.value }))} /></label>
+            <label>محدوده‌ها (با ویرگول فارسی جدا کن)<input value={newDistributor.areas} onChange={(e) => setNewDistributor((v) => ({ ...v, areas: e.target.value }))} placeholder="شمال تهران، مرکز تهران" /></label>
+            <button className="manufacturer-button primary full" onClick={saveDistributor}>افزودن به شبکه</button>
+          </> : <>
+            <p>پخش‌کنندهٔ فعال را از فهرست سرویس انتخاب کن تا به شبکهٔ این کارخانه اضافه شود.</p>
+            <label>پخش‌کننده
+              <RinnaSelect className="rinna-select-blue" ariaLabel="انتخاب پخش‌کننده" value={addDistributorId} placeholder={data.isLoadingAvailableDistributors ? "در حال دریافت…" : "انتخاب پخش‌کننده"} onChange={setAddDistributorId} options={data.availableDistributors.map((item) => ({ value: String(item.id), label: item.name + (item.city ? " · " + item.city : "") }))} />
+            </label>
+            {!data.isLoadingAvailableDistributors && data.availableDistributors.length === 0 && <small>پخش‌کنندهٔ فعال دیگری برای افزودن وجود ندارد.</small>}
+            <button className="manufacturer-button primary full" disabled={data.isAddingDistributor || !addDistributorId} onClick={() => void addDistributorFromService()}>{data.isAddingDistributor ? "در حال افزودن…" : "افزودن به شبکه"}</button>
+          </>}
+        </div>
+      </div>}
       {notice && <div className="manufacturer-toast"><Check size={17} />{notice}<button onClick={() => setNotice("")} aria-label="بستن"><X size={14} /></button></div>}
       {showAdd && <ManufacturerProductForm initialDraft={editingProductId ? (()=>{const p=network.products.find(x=>x.id===editingProductId);return p?{name:p.name,barcode:p.sku,category:p.category,packaging:p.pack,basePrice:p.basePrice,description:p.description||"",images:p.images||[],primaryImageId:p.primaryImageId||p.images?.[0]?.id||"",active:p.active,slug:p.slug||"",priceTiersEnabled:!!p.priceTiers?.length,priceTiers:p.priceTiers||[],priceValidFrom:p.priceValidFrom||"",priceValidUntil:p.priceValidUntil||"",productionDate:p.productionDate||"",expiryDate:p.expiryDate||""}:undefined;})() : undefined} onClose={() => {setShowAdd(false);setEditingProductId(null);}} onSubmit={submitProduct} />}
     </div>
@@ -423,7 +542,7 @@ function Attention({ icon, title, desc, onClick }: { icon: ReactNode; title: str
 function ProductTable({ products, onEditPrice, onEditProduct }: { products: ManufacturerProductView[]; onEditPrice: (product: ManufacturerProductView) => void; onEditProduct: (product: ManufacturerProductView) => void }) {
   return <div className="manufacturer-table-wrap"><table className="manufacturer-table"><thead><tr><th>محصول</th><th>شناسه کالا</th><th>بسته‌بندی</th><th>قیمت پایه</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>{products.map((p) => <tr key={p.id}><td data-label="محصول"><b>{p.name}</b><small>{p.category}</small></td><td data-label="شناسه کالا">{p.sku}</td><td data-label="بسته‌بندی">{p.pack}</td><td data-label="قیمت پایه">{money(p.price)}</td><td data-label="وضعیت"><span className={p.status === "فعال" ? "table-status good" : "table-status warn"}>{p.status}</span></td><td data-label="عملیات"><div className="product-table-actions"><button className="manufacturer-button secondary" onClick={() => onEditPrice(p)}>تغییر قیمت</button><button className="manufacturer-button secondary" onClick={() => onEditProduct(p)}>ویرایش محصول</button></div></td></tr>)}</tbody></table>{products.length === 0 && <div className="table-empty">محصولی پیدا نشد.</div>}</div>;
 }
-function DistributorTable({ rows, compact = false, onRemove, onSelect, onInvite }: { rows: ManufacturerDistributorView[]; compact?: boolean; onRemove?: (name: string) => void; onSelect?: (name: string) => void; onInvite?: (name: string) => void }) {
+function DistributorTable({ rows, compact = false, onRemove, onSelect, onInvite }: { rows: ManufacturerDistributorView[]; compact?: boolean; onRemove?: (row: ManufacturerDistributorView) => void; onSelect?: (row: ManufacturerDistributorView) => void; onInvite?: (row: ManufacturerDistributorView) => void }) {
   const visibleRows = compact ? rows.slice(0, 3) : rows;
-  return <div className="manufacturer-table-wrap"><table className="manufacturer-table"><thead><tr><th>پخش‌کننده</th><th>محدوده فعالیت</th><th>سفارش‌های ماه</th><th>تحویل به‌موقع</th><th>وضعیت</th>{(onRemove || onSelect || onInvite) && <th>عملیات</th>}</tr></thead><tbody>{visibleRows.map((d) => <tr key={d.name}><td data-label="پخش‌کننده"><b>{d.name}</b><small>شبکه رسمی کاله</small></td><td data-label="محدوده فعالیت">{d.area}</td><td data-label="سفارش‌های ماه">{fa(d.orders)}</td><td data-label="تحویل به‌موقع">{d.score}</td><td data-label="وضعیت"><span className={d.status === "فعال" ? "table-status good" : d.status === "غیرفعال" ? "table-status" : "table-status warn"}>{d.status}</span></td>{(onRemove || onSelect || onInvite) && <td data-label="عملیات">{onSelect && <button className="manufacturer-button secondary" onClick={() => onSelect(d.name)}>پروفایل</button>} {onInvite && <button className="manufacturer-button secondary" onClick={() => onInvite(d.name)}>لینک دعوت</button>} {onRemove && <button className="manufacturer-button secondary" onClick={() => onRemove(d.name)}>حذف از شبکه</button>}</td>}</tr>)}</tbody></table>{visibleRows.length === 0 && <div className="table-empty">پخش‌کننده‌ای پیدا نشد.</div>}</div>;
+  return <div className="manufacturer-table-wrap"><table className="manufacturer-table"><thead><tr><th>پخش‌کننده</th><th>محدوده فعالیت</th><th>سفارش‌های ماه</th><th>تحویل به‌موقع</th><th>وضعیت</th>{(onRemove || onSelect || onInvite) && <th>عملیات</th>}</tr></thead><tbody>{visibleRows.map((d) => <tr key={d.id}><td data-label="پخش‌کننده"><b>{d.name}</b><small>شبکه رسمی کاله</small></td><td data-label="محدوده فعالیت">{d.area}</td><td data-label="سفارش‌های ماه">{fa(d.orders)}</td><td data-label="تحویل به‌موقع">{d.score}</td><td data-label="وضعیت"><span className={d.status === "فعال" ? "table-status good" : d.status === "غیرفعال" ? "table-status" : "table-status warn"}>{d.status}</span></td>{(onRemove || onSelect || onInvite) && <td data-label="عملیات">{onSelect && <button className="manufacturer-button secondary" onClick={() => onSelect(d)}>پروفایل</button>} {onInvite && <button className="manufacturer-button secondary" onClick={() => onInvite(d)}>لینک دعوت</button>} {onRemove && <button className="manufacturer-button secondary" onClick={() => onRemove(d)}>حذف از شبکه</button>}</td>}</tr>)}</tbody></table>{visibleRows.length === 0 && <div className="table-empty">پخش‌کننده‌ای پیدا نشد.</div>}</div>;
 }

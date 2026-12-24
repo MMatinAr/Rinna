@@ -1,11 +1,14 @@
 import {
+  useAddDistributorMutation,
   useCreateCatalogProductMutation,
+  useGetAvailableDistributorsQuery,
   useGetCatalogProductsQuery,
   useGetDeliveryRegionsQuery,
   useGetDistributorsQuery,
   useGetManufacturerOverviewQuery,
   useGetPriceListsQuery,
   usePublishPriceListMutation,
+  useRemoveDistributorMutation,
   type CatalogProduct,
   type DeliveryRegion,
   type Distributor,
@@ -24,6 +27,9 @@ export type ManufacturerProductView = {
 };
 
 export type ManufacturerDistributorView = {
+  id: string;
+  linkId?: number;
+  distributorId?: number;
   name: string;
   area: string;
   orders: number;
@@ -70,9 +76,9 @@ const mockProducts: CatalogProduct[] = [
 ];
 
 const mockDistributors: Distributor[] = [
-  { id: 1, name: "پخش آریا", covered_areas: ["شمال و مرکز تهران"], monthly_orders: 128, on_time_delivery_rate: 96, status: "active" },
-  { id: 2, name: "توزیع سپهر", covered_areas: ["غرب تهران"], monthly_orders: 94, on_time_delivery_rate: 92, status: "active" },
-  { id: 3, name: "پخش پارس", covered_areas: ["شرق و جنوب تهران"], monthly_orders: 76, on_time_delivery_rate: 88, status: "needs_review" },
+  { id: 1, distributor_id: 1, name: "پخش آریا", covered_areas: ["شمال و مرکز تهران"], monthly_orders: 128, on_time_delivery_rate: 96, status: "active" },
+  { id: 2, distributor_id: 2, name: "توزیع سپهر", covered_areas: ["غرب تهران"], monthly_orders: 94, on_time_delivery_rate: 92, status: "active" },
+  { id: 3, distributor_id: 3, name: "پخش پارس", covered_areas: ["شرق و جنوب تهران"], monthly_orders: 76, on_time_delivery_rate: 88, status: "needs_review" },
 ];
 
 const mockPriceLists: PriceList[] = [
@@ -106,6 +112,9 @@ const toProductView = (product: CatalogProduct): ManufacturerProductView => ({
   status: productStatus(product.status),
 });
 const toDistributorView = (distributor: Distributor): ManufacturerDistributorView => ({
+  id: String(distributor.id),
+  linkId: distributor.id,
+  distributorId: distributor.distributor_id,
   name: distributor.name,
   area: distributor.covered_areas.join("، ") || "محدوده ثبت نشده",
   orders: distributor.monthly_orders,
@@ -117,15 +126,27 @@ export function useManufacturerData(search: string) {
   const isMock = import.meta.env.VITE_MANUFACTURER_DATA_MODE !== "api";
   const overviewQuery = useGetManufacturerOverviewQuery(undefined, { skip: isMock });
   const productsQuery = useGetCatalogProductsQuery({ search }, { skip: isMock });
-  const distributorsQuery = useGetDistributorsQuery({ search }, { skip: isMock });
+  // The dashboard filters distributors client-side; keeping this list unfiltered
+  // keeps counts and the "available distributors" exclusion accurate while typing.
+  const distributorsQuery = useGetDistributorsQuery(undefined, { skip: isMock });
+  const availableDistributorsQuery = useGetAvailableDistributorsQuery(undefined, { skip: isMock });
   const regionsQuery = useGetDeliveryRegionsQuery(undefined, { skip: isMock });
   const pricesQuery = useGetPriceListsQuery(undefined, { skip: isMock });
   const [createProduct, createProductState] = useCreateCatalogProductMutation();
   const [publishPrices, publishPricesState] = usePublishPriceListMutation();
+  const [addDistributor, addDistributorState] = useAddDistributorMutation();
+  const [removeDistributor, removeDistributorState] = useRemoveDistributorMutation();
 
   const overview = isMock ? mockOverview : overviewQuery.data ?? emptyOverview;
   const products = (isMock ? mockProducts : productsQuery.data?.results ?? []).map(toProductView);
-  const distributors = (isMock ? mockDistributors : distributorsQuery.data?.results ?? []).map(toDistributorView);
+  const distributorRows = isMock ? mockDistributors : distributorsQuery.data?.results ?? [];
+  const distributors = distributorRows.map(toDistributorView);
+  const networkDistributorIds = new Set(distributorRows.map((item) => item.distributor_id));
+  const availableDistributors = isMock
+    ? []
+    : (availableDistributorsQuery.data?.results ?? []).filter(
+        (item) => !networkDistributorIds.has(item.id),
+      );
   const regions = (isMock ? mockRegions : regionsQuery.data?.results ?? []).map((region) => ({
     id: region.id,
     name: region.name,
@@ -157,11 +178,17 @@ export function useManufacturerData(search: string) {
     distributors,
     regions,
     priceLists,
+    availableDistributors,
     isLoading,
+    isLoadingAvailableDistributors: !isMock && availableDistributorsQuery.isLoading,
     hasError,
     isCreatingProduct: createProductState.isLoading,
     isPublishingPrices: publishPricesState.isLoading,
+    isAddingDistributor: addDistributorState.isLoading,
+    isRemovingDistributor: removeDistributorState.isLoading,
     createProduct,
     publishPrices,
+    addDistributor,
+    removeDistributor,
   };
 }

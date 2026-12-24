@@ -2,8 +2,9 @@ import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
 import { cafeApiBase, getBackendAuthSession } from "./cafeApiClient";
 
 /**
- * Manufacturer API contract.
- * The backend should implement the routes documented in docs/manufacturer-api.md.
+ * Manufacturer API client.
+ * Routes follow the contract documented in docs/manufacturer-api.md and are
+ * implemented by backend/apps/manufacturers.
  * Keep UI components dependent on these types, not raw response shapes.
  */
 
@@ -58,12 +59,28 @@ export interface PublishPriceListRequest {
 }
 
 export interface Distributor {
+  /** ManufacturerDistributor link id; used by DELETE /manufacturer/distributors/<id>/. */
   id: number;
+  /** commerce.Distributor id; used as target_id when creating invitations. */
+  distributor_id: number;
   name: string;
   covered_areas: string[];
   monthly_orders: number;
   on_time_delivery_rate: number;
   status: ApiStatus;
+}
+
+export interface MarketplaceDistributor {
+  id: number;
+  name: string;
+  city: string;
+  province: string;
+  phone: string;
+  status: string;
+}
+
+export interface AddDistributorRequest {
+  distributor_id: number;
 }
 
 export interface DeliveryRegion {
@@ -135,6 +152,18 @@ export const manufacturerApi = createApi({
       query: (params) => ({ url: "/manufacturer/distributors/", params: params || undefined }),
       providesTags: ["Distributor"],
     }),
+    addDistributor: builder.mutation<Distributor, AddDistributorRequest>({
+      query: (body) => ({ url: "/manufacturer/distributors/", method: "POST", body }),
+      invalidatesTags: ["Distributor", "DeliveryRegion", "ManufacturerOverview"],
+    }),
+    removeDistributor: builder.mutation<void, number>({
+      query: (id) => ({ url: `/manufacturer/distributors/${id}/`, method: "DELETE" }),
+      invalidatesTags: ["Distributor", "DeliveryRegion", "ManufacturerOverview"],
+    }),
+    getAvailableDistributors: builder.query<ListResponse<MarketplaceDistributor>, void>({
+      query: () => ({ url: "/marketplace/distributors/", params: { page_size: 100 } }),
+      providesTags: ["Distributor"],
+    }),
     getDeliveryRegions: builder.query<ListResponse<DeliveryRegion>, ListQuery | void>({
       query: (params) => ({ url: "/manufacturer/regions/", params: params || undefined }),
       providesTags: ["DeliveryRegion", "Distributor"],
@@ -149,5 +178,8 @@ export const {
   useGetPriceListsQuery,
   usePublishPriceListMutation,
   useGetDistributorsQuery,
+  useAddDistributorMutation,
+  useRemoveDistributorMutation,
+  useGetAvailableDistributorsQuery,
   useGetDeliveryRegionsQuery,
 } = manufacturerApi;

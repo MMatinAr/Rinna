@@ -16,7 +16,7 @@ All endpoints are authenticated and scoped to the signed-in manufacturer's permi
 - List endpoints support `search`, `page`, and `page_size`; apply `status` where relevant.
 - Prices are integer Toman (`IRT`), matching `BusinessProduct.base_price`; responses include `currency: "IRT"`.
 - Errors use a consistent JSON shape (`{ "detail": "..." }` and field validation errors).
-- Mutations enforce permissions server-side: any active member can read, only the manufacturer owner can create products, publish prices, or create/revoke invitations.
+- Mutations enforce permissions server-side: any active member can read, only the manufacturer owner can create products, publish prices, add/remove network distributors, or create/revoke invitations.
 - Manufacturer staff and owners are resolved from the signed-in user's active membership (or direct ownership); another manufacturer's data is never visible.
 
 ## Endpoints
@@ -29,11 +29,23 @@ All endpoints are authenticated and scoped to the signed-in manufacturer's permi
 | GET | `/manufacturer/prices/` | Price-list versions and history |
 | POST | `/manufacturer/prices/publish/` | Publish a central price list |
 | GET | `/manufacturer/distributors/` | Authorized distributors in this network |
+| POST | `/manufacturer/distributors/` | Add an active distributor (`{ "distributor_id": number }`) to this network |
+| DELETE | `/manufacturer/distributors/<id>/` | Remove a distributor link from this network |
 | GET | `/manufacturer/regions/` | Delivery regions and their distributor coverage |
 | POST | `/invitations/` | Create a single-use invitation (`distributor` or `business-owner`) |
 | DELETE | `/invitations/<id>/` | Revoke a pending invitation of this manufacturer |
 | GET | `/invitations/token/<token>/` | Public lookup of an invitation status |
 | POST | `/invitations/token/<token>/accept/` | Authenticated acceptance; consumes the token atomically |
+
+Each row of `/manufacturer/distributors/` includes `id` (the manufacturer–distributor link id used by `DELETE /manufacturer/distributors/<id>/`) and `distributor_id` (the `commerce.Distributor` id used as `target_id` when creating a distributor invitation). `POST /manufacturer/distributors/` accepts an active distributor that is not already in the network and returns the new link (`201`); duplicate, missing, or non-active distributors return `400`.
+
+### Add distributor request example
+
+```json
+{
+  "distributor_id": 12
+}
+```
 
 ### Invitation request example
 
@@ -87,4 +99,4 @@ The create response includes the invitation record plus `token` and `url` (`<FRO
 
 ## Integration note
 
-The backend app `apps.manufacturers` implements the manufacturer routes and the invitation routes above. The frontend service layer sends the backend JWT (`Authorization: Bearer`) from the saved auth session. Invitation UI integration is intentionally left for a later step; components should continue depending on the service layer rather than raw endpoint details.
+The backend app `apps.manufacturers` implements the manufacturer routes and the invitation routes above. The frontend service layer sends the backend JWT (`Authorization: Bearer`) from the saved auth session. The manufacturer dashboard reads its tables from the service when `VITE_MANUFACTURER_DATA_MODE=api`, creates and revokes distributor invitations through `/invitations/`, and the `/invite/<token>` landing page resolves manufacturer invitations through `/invitations/token/<token>/` before falling back to the café invitation flow. Components should continue depending on the service layer rather than raw endpoint details.

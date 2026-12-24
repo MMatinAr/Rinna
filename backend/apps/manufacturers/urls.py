@@ -32,8 +32,13 @@ urlpatterns = [
     ),
     path(
         "distributors/",
-        ManufacturerDistributorViewSet.as_view({"get": "list"}),
+        ManufacturerDistributorViewSet.as_view({"get": "list", "post": "create"}),
         name="manufacturer-distributors",
+    ),
+    path(
+        "distributors/<int:pk>/",
+        ManufacturerDistributorViewSet.as_view({"delete": "destroy"}),
+        name="manufacturer-distributor-detail",
     ),
     path(
         "regions/",

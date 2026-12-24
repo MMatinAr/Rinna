@@ -560,6 +560,91 @@ class ManufacturerNetworkTests(ManufacturerTestBase):
         response = self.client.get(reverse("manufacturer-regions"), {"search": "کرج"})
         self.assertEqual(len(response.json()["results"]), 1)
 
+    def test_distributor_list_includes_distributor_id(self):
+        self.login(self.owner)
+        response = self.client.get(reverse("manufacturer-distributors"))
+        by_name = {row["name"]: row for row in response.json()["results"]}
+        self.assertEqual(
+            by_name["پخش البرز"]["distributor_id"], self.distributor.id
+        )
+
+    def test_owner_can_add_and_remove_active_distributor(self):
+        candidate = Distributor.objects.create(
+            owner=self.outsider,
+            name="پخش تازه",
+            slug="new-dist",
+            status=Distributor.Status.ACTIVE,
+        )
+        self.login(self.owner)
+        response = self.client.post(
+            reverse("manufacturer-distributors"),
+            {"distributor_id": candidate.id},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.json()["distributor_id"], candidate.id)
+        self.assertEqual(response.json()["name"], "پخش تازه")
+        link_id = response.json()["id"]
+        self.assertTrue(
+            ManufacturerDistributor.objects.filter(
+                manufacturer=self.manufacturer, distributor=candidate
+            ).exists()
+        )
+        response = self.client.delete(
+            reverse("manufacturer-distributor-detail", args=[link_id])
+        )
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(
+            ManufacturerDistributor.objects.filter(pk=link_id).exists()
+        )
+
+    def test_adding_duplicate_or_invalid_distributor_is_rejected(self):
+        self.login(self.owner)
+        url = reverse("manufacturer-distributors")
+        response = self.client.post(
+            url, {"distributor_id": self.distributor.id}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        response = self.client.post(
+            url, {"distributor_id": self.pending_distributor.id}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        for payload in ({"distributor_id": "abc"}, {}, {"distributor_id": 999999}):
+            response = self.client.post(url, payload, format="json")
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_staff_cannot_add_or_remove_distributors(self):
+        candidate = Distributor.objects.create(
+            owner=self.outsider,
+            name="پخش تازه",
+            slug="new-dist",
+            status=Distributor.Status.ACTIVE,
+        )
+        self.login(self.staff)
+        response = self.client.post(
+            reverse("manufacturer-distributors"),
+            {"distributor_id": candidate.id},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        response = self.client.delete(
+            reverse("manufacturer-distributor-detail", args=[self.link.id])
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_cannot_remove_another_manufacturers_link(self):
+        foreign_link = ManufacturerDistributor.objects.create(
+            manufacturer=self.other_manufacturer, distributor=self.distributor
+        )
+        self.login(self.owner)
+        response = self.client.delete(
+            reverse("manufacturer-distributor-detail", args=[foreign_link.id])
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertTrue(
+            ManufacturerDistributor.objects.filter(pk=foreign_link.id).exists()
+        )
+
 
 class InvitationTests(ManufacturerTestBase):
     def setUp(self):
