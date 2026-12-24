@@ -4,7 +4,9 @@ import {
   backendRegister,
   backendUserName,
   clearBackendAuthSession,
+  fetchMyCafeWorkspaces,
   getBackendAuthSession,
+  type BackendCafeWorkspace,
   type BackendUser
 } from "./cafeApiClient";
 import { syncProfileFromSession, clearAccountProfile } from "./accountSync";
@@ -109,9 +111,67 @@ export function buildCoffeeAuthSession(role: CoffeeAccountRole, user: BackendUse
   return sessionFromUser(role, user, input);
 }
 
+function pickCafeWorkspace(workspaces: BackendCafeWorkspace[]): BackendCafeWorkspace | null {
+  return workspaces.find(item => item.role === "manager") || workspaces[0] || null;
+}
+
 export async function loginCoffeeAccount(input: { role: CoffeeAccountRole; username: string; password: string }): Promise<CoffeeAuthSession> {
   const username = input.username.trim().toLowerCase();
   if (!username || !input.password) throw new Error("نام کاربری و رمز عبور را وارد کن.");
   const result = await backendLogin(username, input.password);
-  return sessionFromUser(input.role, result.user, { username, fullName: "" });
+  const session = sessionFromUser(input.role, result.user, { username, fullName: "" });
+  if (input.role === "cafe-owner") {
+    const cafe = pickCafeWorkspace(await fetchMyCafeWorkspaces().catch(() => []));
+    if (!cafe) {
+      clearBackendAuthSession();
+      throw new Error("این حساب عضو فعال هیچ کافه‌ای نیست.");
+    }
+    return { ...session, role: "cafe-owner", cafeSlug: cafe.slug, cafeName: cafe.name };
+  }
+  return session;
+}
+
+/** Main-site login: a cafe manager is linked to their cafe so coffee purchases reach the cafe panel. */
+export async function promoteManagerCoffeeSession(session: CoffeeAuthSession): Promise<CoffeeAuthSession> {
+  try {
+    const cafe = pickCafeWorkspace(await fetchMyCafeWorkspaces());
+    if (cafe && cafe.role === "manager") {
+      return { ...session, role: "cafe-owner", cafeSlug: cafe.slug, cafeName: cafe.name };
+    }
+  } catch {
+    /* keep the buyer session when the lookup fails */
+  }
+  return session;
+}
+
+export function needsCafeWorkspaceRepair(): boolean {
+  const session = getCoffeeAuthSession();
+  return Boolean(session && session.role === "cafe-owner" && !session.cafeSlug);
+}
+
+/** Older cafe-owner sessions had no cafe slug; fill it from the server before cart/order calls. */
+export async function repairCoffeeCafeSession(): Promise<CoffeeAuthSession | null> {
+  const session = getCoffeeAuthSession();
+  if (!session) return null;
+  if (session.role === "cafe-owner" && !session.cafeSlug) {
+    let cafe: BackendCafeWorkspace | null = null;
+    try {
+      cafe = pickCafeWorkspace(await fetchMyCafeWorkspaces());
+    } catch {
+      // خطای شبکه/سرور: نشست فعلی دست‌نخورده می‌ماند تا بعداً دوباره تلاش شود.
+      return session;
+    }
+    if (cafe) {
+      const next = { ...session, cafeSlug: cafe.slug, cafeName: cafe.name };
+      saveCoffeeAuthSession(next);
+      return next;
+    }
+    // سرور هیچ کافه‌ای برنگرداند: این حساب عضو کافه نیست؛ به خریدار عادی برمی‌گردد تا نشست بدون نشانی نماند.
+    const next: CoffeeAuthSession = { ...session, role: "buyer" };
+    delete next.cafeSlug;
+    delete next.cafeName;
+    saveCoffeeAuthSession(next);
+    return next;
+  }
+  return session;
 }

@@ -350,6 +350,34 @@ class CafeAccessMixin:
         return response
 
 
+class CafeWorkspaceListView(APIView):
+    """Active cafe workspaces of the signed-in user, manager memberships first."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        memberships = list(
+            CafeEmployee.objects.filter(
+                user=request.user,
+                is_active=True,
+                cafe__status=Cafe.Status.ACTIVE,
+            )
+            .select_related("cafe")
+            .order_by("id")
+        )
+        memberships.sort(key=lambda row: 0 if row.role == CafeEmployee.Role.MANAGER else 1)
+        return Response(
+            [
+                {
+                    "slug": membership.cafe.slug,
+                    "name": membership.cafe.name,
+                    "role": membership.role,
+                }
+                for membership in memberships
+            ]
+        )
+
+
 class CafeViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     serializer_class = CafeSerializer
 

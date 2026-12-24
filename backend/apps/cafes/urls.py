@@ -28,6 +28,7 @@ from .views import (
     CafeRoasteryOrderViewSet,
     CafeRoasteryWishlistViewSet,
     CafeSupplyOrderViewSet,
+    CafeWorkspaceListView,
     CafeDistributorReturnViewSet,
     CafeShiftViewSet,
     CafeTableViewSet,
@@ -101,6 +102,11 @@ urlpatterns = [
         "partnership-requests/me/",
         PublicCafePartnershipRequestViewSet.as_view({"get": "me"}),
         name="cafe-partnership-request-me",
+    ),
+    path(
+        "workspaces/",
+        CafeWorkspaceListView.as_view(),
+        name="cafe-workspaces",
     ),
     path(
         "<str:cafe_slug>/me/",

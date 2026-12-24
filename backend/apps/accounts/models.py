@@ -141,6 +141,7 @@ class RegistrationChallenge(models.Model):
         max_length=20, choices=Status.choices, default=Status.PENDING
     )
     attempts = models.PositiveSmallIntegerField(default=0)
+    resend_count = models.PositiveSmallIntegerField(default=0)
     expires_at = models.DateTimeField()
     last_sent_at = models.DateTimeField()
     verified_at = models.DateTimeField(null=True, blank=True)

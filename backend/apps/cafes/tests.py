@@ -7591,15 +7591,21 @@ class SupplyOrdersAndPriceProposalTests(CafeApiTestCase):
             )
         )
         self.assertEqual(not_ready.status_code, status.HTTP_400_BAD_REQUEST)
-        mapping_error = self.client.post(
+        self.assertFalse(PurchaseReceipt.objects.exists())
+        auto_created = self.client.post(
             self.url(
                 "cafe-supply-order-confirm-delivery",
                 order_id=f"roastery-{unmapped.pk}",
             )
         )
-        self.assertEqual(mapping_error.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("mapping", mapping_error.data)
-        self.assertFalse(PurchaseReceipt.objects.exists())
+        self.assertEqual(auto_created.status_code, status.HTTP_200_OK, auto_created.data)
+        self.assertIsNotNone(auto_created.data["purchase_receipt_id"])
+        receipt = PurchaseReceipt.objects.get(pk=auto_created.data["purchase_receipt_id"])
+        item = receipt.items.select_related("ingredient").get()
+        self.assertEqual(item.ingredient.name, "قهوه رستری")
+        self.assertEqual(item.ingredient.unit, Ingredient.Unit.GRAM)
+        self.assertIsNone(item.ingredient.catalog_item_id)
+        self.assertEqual(item.ingredient.current_stock, Decimal("1000.000"))
         self.assertIsNotNone(delivered.pk)
 
     def test_roastery_receipt_creates_menu_price_proposals_and_review(self):

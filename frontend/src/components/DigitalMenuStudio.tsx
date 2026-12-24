@@ -25,7 +25,16 @@ const qrColorLuminance = (hex:string) => {
   const channels=[1,3,5].map(index=>parseInt(hex.slice(index,index+2),16)/255).map(value=>value<=0.04045?value/12.92:Math.pow((value+0.055)/1.055,2));
   return 0.2126*channels[0]+0.7152*channels[1]+0.0722*channels[2];
 };
-const qrColorReadable = (hex:string) => qrColorLuminance(hex) <= 0.48;
+const qrContrast = (a:string, b:string) => {
+  const la = qrColorLuminance(a), lb = qrColorLuminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+};
+const qrEffectiveBackground = (next: SettingsState, brandColor: string) =>
+  next.qrBackground === "black" ? "#171717"
+    : next.qrBackground === "brand" ? (brandColor || "#ffffff")
+    : next.qrBackground === "custom" ? next.customQrBackground
+    : "#ffffff";
+const qrColorReadable = (hex:string, background: string) => /^#[0-9a-fA-F]{6}$/.test(hex) && qrContrast(hex, background) >= 3;
 
 function StudioSelect({ value, options, onChange }: { value: string; options: Option[]; onChange: (value: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -151,7 +160,7 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
   const persistSettings = async (next: SettingsState) => {
     if(!/^#[0-9a-fA-F]{6}$/.test(next.complementaryColor)){toast("کد رنگ مکمل معتبر نیست.");return;}
     if(next.qrBackground==="custom"&&!/^#[0-9a-fA-F]{6}$/.test(next.customQrBackground)){toast("کد رنگ پس‌زمینه QR معتبر نیست.");return;}
-    if(next.qrColor==="custom"&&(!/^#[0-9a-fA-F]{6}$/.test(next.customQrColor)||!qrColorReadable(next.customQrColor))){toast("رنگ QR برای اسکن مناسب نیست؛ رنگ تیره‌تری انتخاب کنید.");return;}
+    if(next.qrColor==="custom"&&!qrColorReadable(next.customQrColor, qrEffectiveBackground(next, brandColor))){toast("رنگ QR با پس‌زمینه انتخاب‌شده کنتراست کافی ندارد؛ رنگ دیگری انتخاب کنید.");return;}
     setSaving(true);
     try {
       const response = await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/digital-menu/settings/`, {
@@ -179,8 +188,9 @@ export default function DigitalMenuStudio({ brandColor, cafeName, cafeSlug, stor
   };
   const saveQrColor = () => {
     if (settings.qrColor === "custom" && !/^#[0-9a-fA-F]{6}$/.test(qrColorDraft)) { toast("کد رنگ معتبر نیست."); return; }
-    if (settings.qrColor === "custom" && !qrColorReadable(qrColorDraft)) { toast("این رنگ برای اسکن QR بیش از حد روشن است؛ رنگ تیره‌تری انتخاب کنید."); return; }
-    if(settings.qrBackground==="custom"&&!/^#[0-9a-fA-F]{6}$/.test(settings.customQrBackground)){toast("کد رنگ پس‌زمینه معتبر نیست.");return;}
+    // اعتبارسنجی قالب پس‌زمینه پیش از کنتراست؛ وگرنه پس‌زمینه نامعتبر پیام کنتراست می‌دهد.
+    if (settings.qrBackground === "custom" && !/^#[0-9a-fA-F]{6}$/.test(settings.customQrBackground)) { toast("کد رنگ پس‌زمینه معتبر نیست."); return; }
+    if (settings.qrColor === "custom" && !qrColorReadable(qrColorDraft, qrEffectiveBackground(settings, brandColor))) { toast("رنگ QR با پس‌زمینه انتخاب‌شده کنتراست کافی ندارد؛ رنگ دیگری انتخاب کنید."); return; }
     const next = { ...settings, customQrColor: qrColorDraft };
     setSettings(next);
     setServerSynced(false);

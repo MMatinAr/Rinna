@@ -27,7 +27,6 @@ export type RegistrationVerification = {
 
 const REGISTRATION_KEY = "rinna-registration-challenge-v1";
 const CAFE_ACCESS_KEY = "rinna-cafe-portal-access-v1";
-const ROASTERY_ACCESS_KEY = "rinna-roastery-demo-access-v1";
 
 const safeReturnTo = (value: string) =>
   value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") ? value : "/";
@@ -101,24 +100,4 @@ export function clearCafePortalAccess(slug: string, username: string) {
   } catch {
     localStorage.removeItem(CAFE_ACCESS_KEY);
   }
-}
-
-export function grantRoasteryAccess(username: string) {
-  localStorage.setItem(ROASTERY_ACCESS_KEY, JSON.stringify({
-    username,
-    verifiedAt: new Date().toISOString()
-  }));
-}
-
-export function hasRoasteryAccess() {
-  try {
-    const access = JSON.parse(localStorage.getItem(ROASTERY_ACCESS_KEY) || "null") as { username?: string } | null;
-    return Boolean(access?.username);
-  } catch {
-    return false;
-  }
-}
-
-export function clearRoasteryAccess() {
-  localStorage.removeItem(ROASTERY_ACCESS_KEY);
 }
