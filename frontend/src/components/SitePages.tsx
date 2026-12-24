@@ -3,9 +3,9 @@ import { ArrowLeft, ArrowRight, Building2, ShieldCheck, Store, ShoppingBag, Truc
 import Navbar from "./Navbar";
 import Footer from "./Footer";
 import ContactCTA from "./ContactCTA";
-import { beginRegistrationVerification, grantRoasteryAccess } from "../services/authVerification";
+import { beginRegistrationVerification } from "../services/authVerification";
 import { backendLogin, cafeApiFetch, clearBackendAuthSession, readApiError } from "../services/cafeApiClient";
-import { loginCoffeeAccount, saveCoffeeAuthSession, startCoffeeBuyerRegistration } from "../services/coffeeMarketIdentity";
+import { loginCoffeeAccount, promoteManagerCoffeeSession, saveCoffeeAuthSession, startCoffeeBuyerRegistration } from "../services/coffeeMarketIdentity";
 import { isSignedIn } from "../services/accountSync";
 
 export function ContactPage() {
@@ -55,10 +55,11 @@ export function AccountPage({ mode = "login" }: { mode?: "login" | "register" })
           return;
         } catch (registerError) {
           const message = registerError instanceof Error ? registerError.message : "";
-          if (!message.includes("قبلاً ثبت شده")) throw registerError;
+          // پیام‌های سرور با «قبلا» یا «قبلاً» و با/بدون «است» می‌آیند.
+          if (!/(قبلا|قبلاً)\s+ثبت\s+شده/.test(message)) throw registerError;
           // نام کاربری موجود است: اگر رمز درست بود همان حساب را ادامه می‌دهیم
           try {
-            const session = await loginCoffeeAccount({ role: "buyer", username, password });
+            const session = await promoteManagerCoffeeSession(await loginCoffeeAccount({ role: "buyer", username, password }));
             saveCoffeeAuthSession(email.trim() ? { ...session, email: email.trim() } : session);
             window.location.replace(safeNext);
             return;
@@ -73,16 +74,16 @@ export function AccountPage({ mode = "login" }: { mode?: "login" | "register" })
           clearBackendAuthSession();
           throw new Error(message);
         }
-        grantRoasteryAccess(username.trim());
         window.location.replace("/roastery");
         return;
       }
       let session;
       try {
-        session = await loginCoffeeAccount({ role: "buyer", username, password });
+        session = await promoteManagerCoffeeSession(await loginCoffeeAccount({ role: "buyer", username, password }));
       } catch (loginError) {
         const message = loginError instanceof Error ? loginError.message : "";
-        if (!message.includes("اشتباه است")) throw loginError;
+        // پیام سرور «نام کاربری یا گذرواژه نادرست است» است؛ حالت قدیمی «اشتباه است» هم پوشش داده می‌شود.
+        if (!/(نادرست|اشتباه)/.test(message)) throw loginError;
         throw new Error("حسابی با این نام کاربری و رمز عبور پیدا نشد؛ اگر حساب نداری، ابتدا حساب بساز.");
       }
       saveCoffeeAuthSession(email.trim() ? { ...session, email: email.trim() } : session);

@@ -18,7 +18,7 @@ from rest_framework.exceptions import ValidationError as APIValidationError
 
 from apps.accounts.serializers import normalize_email, normalize_iran_mobile
 from apps.accounts.services import blacklist_user_sessions as _blacklist_user_sessions
-from apps.commerce.units import convert_quantity
+from apps.commerce.units import convert_quantity, units_compatible
 from apps.notifications.models import SmsMessage
 from apps.notifications.services import queue_sms
 
@@ -868,6 +868,7 @@ def table_qr_url(table: CafeTable) -> str:
 
 
 QR_CUSTOM_COLOR_MAX_LUMINANCE = 0.48
+QR_MIN_CONTRAST_RATIO = 3.0
 
 
 def hex_color_luminance(color: str) -> float:
@@ -881,6 +882,14 @@ def hex_color_luminance(color: str) -> float:
         return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
     except (TypeError, ValueError, IndexError):
         return 0.0
+
+
+def qr_contrast_ratio(color_a: str, color_b: str) -> float:
+    """WCAG contrast ratio between two #RRGGBB colors."""
+    luminance_a = hex_color_luminance(color_a)
+    luminance_b = hex_color_luminance(color_b)
+    light, dark = max(luminance_a, luminance_b), min(luminance_a, luminance_b)
+    return (light + 0.05) / (dark + 0.05)
 
 
 def _digital_menu_qr_png(cafe: Cafe, data: str) -> bytes:
@@ -906,11 +915,9 @@ def _digital_menu_qr_png(cafe: Cafe, data: str) -> bytes:
         if hex_color_luminance(foreground) > QR_CUSTOM_COLOR_MAX_LUMINANCE:
             foreground = "#171717"
     else:
-        background_luminance = hex_color_luminance(background) if str(background).startswith("#") else 1.0
-        # Always preserve a strong foreground/background contrast for reliable scanning.
-        foreground = "#ffffff" if background_luminance < 0.35 else (
-            foreground if hex_color_luminance(foreground) <= QR_CUSTOM_COLOR_MAX_LUMINANCE else "#171717"
-        )
+        # The chosen foreground stays as long as it has enough contrast with the background.
+        if qr_contrast_ratio(foreground, background) < QR_MIN_CONTRAST_RATIO:
+            foreground = "#ffffff" if qr_contrast_ratio("#ffffff", background) >= qr_contrast_ratio("#171717", background) else "#171717"
     qr = qrcode.QRCode(
         error_correction=qrcode.constants.ERROR_CORRECT_H,
         box_size=10,
@@ -1977,49 +1984,73 @@ def confirm_roastery_order_delivery(*, order, user):
         )
 
     lines = list(
-        order.items.select_related("roastery_product_variant__catalog_item").order_by(
-            "id"
-        )
+        order.items.select_related(
+            "roastery_product_variant__catalog_item",
+            "roastery_product_variant__roastery_product",
+        ).order_by("id")
     )
     if not lines:
         raise ValidationError("این سفارش قلمی ندارد.")
-    unmapped = [
-        line.product_name
-        for line in lines
-        if line.roastery_product_variant.catalog_item_id is None
-    ]
-    if unmapped:
-        raise ValidationError(
-            {
-                "mapping": "ابتدا بسته‌های این سفارش را به کالای کاتالوگ مشترک وصل کنید: "
-                + "، ".join(unmapped)
-            }
-        )
-    catalog_ids = {
-        line.roastery_product_variant.catalog_item_id for line in lines
-    }
-    ingredients = {
+
+    existing_ingredients = list(
+        Ingredient.objects.select_for_update()
+        .filter(cafe_id=order.cafe_id)
+        .order_by("id")
+    )
+    by_catalog = {
         row.catalog_item_id: row
-        for row in Ingredient.objects.filter(
-            cafe_id=order.cafe_id,
-            catalog_item_id__in=catalog_ids,
-            is_active=True,
-        )
+        for row in existing_ingredients
+        if row.catalog_item_id is not None
     }
-    missing = [
-        line.product_name
-        for line in lines
-        if line.roastery_product_variant.catalog_item_id not in ingredients
-    ]
-    if missing:
-        raise ValidationError(
-            {"mapping": "ابتدا مواد اولیه متناظر را به کاتالوگ مشترک وصل کنید: " + "، ".join(missing)}
+    by_name = {row.name.strip().lower(): row for row in existing_ingredients}
+
+    def resolve_ingredient(line):
+        """Find the matching cafe ingredient, or create/link it automatically."""
+        variant = line.roastery_product_variant
+        name = (
+            line.product_name
+            or variant.roastery_product.name
+            or "ماده اولیه"
+        ).strip()[:150]
+        ingredient = (
+            by_catalog.get(variant.catalog_item_id)
+            if variant.catalog_item_id is not None
+            else None
         )
+        if ingredient is None:
+            ingredient = by_name.get(name.lower())
+        if ingredient is None:
+            ingredient = Ingredient.objects.create(
+                cafe_id=order.cafe_id,
+                name=name,
+                unit=variant.unit,
+                catalog_item_id=variant.catalog_item_id,
+            )
+        else:
+            changed = []
+            if not ingredient.is_active:
+                ingredient.is_active = True
+                changed.append("is_active")
+            if (
+                ingredient.catalog_item_id is None
+                and variant.catalog_item_id is not None
+                and units_compatible(
+                    variant.catalog_item.base_unit, ingredient.unit
+                )
+            ):
+                ingredient.catalog_item_id = variant.catalog_item_id
+                changed.append("catalog_item")
+            if changed:
+                ingredient.save(update_fields=[*changed, "updated_at"])
+        if ingredient.catalog_item_id is not None:
+            by_catalog[ingredient.catalog_item_id] = ingredient
+        by_name[ingredient.name.strip().lower()] = ingredient
+        return ingredient
 
     grouped = {}
     for line in lines:
         variant = line.roastery_product_variant
-        ingredient = ingredients[variant.catalog_item_id]
+        ingredient = resolve_ingredient(line)
         try:
             quantity = convert_quantity(
                 Decimal(line.quantity * variant.quantity),

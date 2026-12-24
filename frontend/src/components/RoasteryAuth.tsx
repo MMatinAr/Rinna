@@ -2,7 +2,6 @@ import { useState, type FormEvent } from "react";
 import { ArrowLeft, Bean, KeyRound, ShieldCheck } from "lucide-react";
 import Navbar from "./Navbar";
 import Footer from "./Footer";
-import { grantRoasteryAccess } from "../services/authVerification";
 import { backendLogin, cafeApiFetch, clearBackendAuthSession, readApiError } from "../services/cafeApiClient";
 import "./RoasteryAuth.css";
 
@@ -22,7 +21,6 @@ export default function RoasteryAuthPage() {
         setMessage(errorText);
         return;
       }
-      grantRoasteryAccess(username.trim());
       window.location.href = "/roastery";
     } catch (error) {
       clearBackendAuthSession();

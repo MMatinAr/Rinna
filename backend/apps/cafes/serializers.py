@@ -51,10 +51,12 @@ from .models import (
 )
 
 from .services import (
+    QR_MIN_CONTRAST_RATIO,
     QR_CUSTOM_COLOR_MAX_LUMINANCE,
     add_existing_cafe_employee,
     build_employee_invitation_link,
     hex_color_luminance,
+    qr_contrast_ratio,
     invite_cafe_employee_by_phone,
     shift_payment_summary,
     table_qr_url,
@@ -79,14 +81,28 @@ class DigitalMenuSettingsSerializer(serializers.ModelSerializer):
         if mode == DigitalMenuSettings.QrColorMode.CUSTOM:
             if not color:
                 raise serializers.ValidationError({"qr_custom_color": "برای رنگ دلخواه، کد HEX لازم است."})
-            if hex_color_luminance(color) > QR_CUSTOM_COLOR_MAX_LUMINANCE:
-                raise serializers.ValidationError({
-                    "qr_custom_color": "این رنگ برای اسکن QR بیش از حد روشن است؛ رنگ تیره‌تری انتخاب کنید."
-                })
         background_mode = attrs.get("qr_background_mode", getattr(self.instance, "qr_background_mode", "white"))
         background = attrs.get("qr_custom_background", getattr(self.instance, "qr_custom_background", "#ffffff"))
         if background_mode == DigitalMenuSettings.QrBackgroundMode.CUSTOM and not background:
             raise serializers.ValidationError({"qr_custom_background": "برای پس‌زمینه دلخواه، کد HEX لازم است."})
+        if mode == DigitalMenuSettings.QrColorMode.CUSTOM:
+            if background_mode == DigitalMenuSettings.QrBackgroundMode.TRANSPARENT:
+                readable = hex_color_luminance(color) <= QR_CUSTOM_COLOR_MAX_LUMINANCE
+            else:
+                brand_color = getattr(getattr(self.instance, "cafe", None), "brand_color", "") or "#ffffff"
+                if background_mode == DigitalMenuSettings.QrBackgroundMode.BLACK:
+                    effective_background = "#171717"
+                elif background_mode == DigitalMenuSettings.QrBackgroundMode.BRAND:
+                    effective_background = brand_color
+                elif background_mode == DigitalMenuSettings.QrBackgroundMode.CUSTOM:
+                    effective_background = background
+                else:
+                    effective_background = "#ffffff"
+                readable = qr_contrast_ratio(color, effective_background) >= QR_MIN_CONTRAST_RATIO
+            if not readable:
+                raise serializers.ValidationError({
+                    "qr_custom_color": "این رنگ با پس‌زمینه انتخاب‌شده کنتراست کافی برای اسکن QR ندارد."
+                })
         return attrs
 
 

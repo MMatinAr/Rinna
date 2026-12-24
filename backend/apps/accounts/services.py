@@ -22,7 +22,14 @@ from .models import RegistrationChallenge
 
 REGISTRATION_OTP_TTL = timedelta(minutes=5)
 REGISTRATION_OTP_MAX_ATTEMPTS = 5
-REGISTRATION_OTP_RESEND_COOLDOWN = timedelta(seconds=60)
+REGISTRATION_OTP_RESEND_COOLDOWN = timedelta(seconds=30)
+REGISTRATION_OTP_MAX_RESEND_COOLDOWN = timedelta(minutes=30)
+
+
+def registration_resend_cooldown(resend_count: int) -> timedelta:
+    """Step the resend wait up per request: 30s, 60s, 120s, 240s, ..."""
+    cooldown = REGISTRATION_OTP_RESEND_COOLDOWN * (2 ** min(resend_count, 10))
+    return min(cooldown, REGISTRATION_OTP_MAX_RESEND_COOLDOWN)
 
 
 def mask_phone(phone: str) -> str:
@@ -134,11 +141,10 @@ def resend_registration_challenge_code(*, challenge_id) -> RegistrationChallenge
         raise ValidationError(
             {"challenge_id": "این درخواست ثبت‌نام دیگر فعال نیست؛ لطفاً دوباره ثبت‌نام کنید."}
         )
+    cooldown = registration_resend_cooldown(challenge.resend_count)
     elapsed = now - challenge.last_sent_at
-    if elapsed < REGISTRATION_OTP_RESEND_COOLDOWN:
-        remaining = int(
-            (REGISTRATION_OTP_RESEND_COOLDOWN - elapsed).total_seconds()
-        ) + 1
+    if elapsed < cooldown:
+        remaining = int((cooldown - elapsed).total_seconds()) + 1
         raise ValidationError(
             {"detail": f"لطفاً {remaining} ثانیه دیگر برای دریافت کد جدید صبر کنید."}
         )
@@ -151,12 +157,14 @@ def resend_registration_challenge_code(*, challenge_id) -> RegistrationChallenge
     code = _generate_code()
     challenge.code_hash = make_password(code)
     challenge.attempts = 0
+    challenge.resend_count += 1
     challenge.expires_at = now + REGISTRATION_OTP_TTL
     challenge.last_sent_at = now
     challenge.save(
         update_fields=[
             "code_hash",
             "attempts",
+            "resend_count",
             "expires_at",
             "last_sent_at",
             "updated_at",

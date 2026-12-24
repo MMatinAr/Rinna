@@ -7,7 +7,7 @@ import { syncCoffeeWishlistFromServer } from "../services/coffeeMarketServerWish
 import { notifyError } from "../utils/alerts";
 import { cafeApiFetch } from "../services/cafeApiClient";
 import { CoffeeLoginRedirect, CoffeeCartPage, CoffeeCheckoutPage, CoffeeOrderPage, CoffeeOrdersPage, CoffeeProfilePage } from "./CoffeeMarketCommerce";
-import { getCoffeeAuthSession } from "../services/coffeeMarketIdentity";
+import { getCoffeeAuthSession, needsCafeWorkspaceRepair, repairCoffeeCafeSession } from "../services/coffeeMarketIdentity";
 import { useCoffeeCatalog, type CoffeeProduct, type CoffeeRoastery } from "../services/coffeeMarketCatalog";
 import Navbar from "./Navbar";
 import Footer from "./Footer";
@@ -261,7 +261,15 @@ function ArticleDetail({slug}:{slug:string}){
 }
 function NotFound(){return <><Header/><main className="cm-not-found" dir="rtl"><Coffee size={42}/><h1>این صفحه پیدا نشد.</h1><p>ممکن است نشانی تغییر کرده باشد.</p><a className="cm-primary" href="/coffeeMarket">بازگشت به بازار قهوه <ArrowLeft size={16}/></a></main><Footer/></>;}
 export default function CoffeeMarket(){
+ const [sessionReady,setSessionReady]=useState(()=>!needsCafeWorkspaceRepair());
+ useEffect(()=>{
+   if(sessionReady)return;
+   let active=true;
+   void repairCoffeeCafeSession().finally(()=>{if(active)setSessionReady(true);});
+   return ()=>{active=false;};
+ },[sessionReady]);
  const { products }=useCoffeeCatalog(demoProducts,demoRoasteries);
+ if(!sessionReady)return <div className="cm-commerce-empty" dir="rtl"><ShoppingBag size={42}/><h2>در حال آماده‌سازی حساب کافه…</h2></div>;
  const path=decodeURIComponent(window.location.pathname.replace(/\/+$/,"")||"/coffeeMarket");
  if(path==="/coffeeMarket/for-you")return <><Header/><main className="cm-main" dir="rtl"><CoffeePersonalizedShelf products={products} money={money}/></main><Footer/></>;
  if(["/coffeeMarket/finder","/coffeeMarket/compare","/coffeeMarket/wholesale","/coffeeMarket/subscriptions","/coffeeMarket/studio","/coffeeMarket/club"].includes(path))return <><Header/><CoffeeMarketGrowth path={path} products={products} money={money}/><Footer/></>;

@@ -304,6 +304,13 @@ export async function getBackendMe(): Promise<BackendUser> {
   return cafeApiJson<BackendUser>("/auth/me/", {}, "دریافت اطلاعات حساب کاربری ناموفق بود.");
 }
 
+export type BackendCafeWorkspace = { slug: string; name: string; role: string };
+
+/** Lists the active cafes the signed-in user belongs to (managers first). */
+export async function fetchMyCafeWorkspaces(): Promise<BackendCafeWorkspace[]> {
+  return cafeApiGetAll<BackendCafeWorkspace>("/cafe/workspaces/");
+}
+
 export type BackendMembership = { cafeSlug: string; cafeName: string; role: "manager" | "accountant" | "cashier" | "employee"; username: string; userId: number; phone: string };
 
 type EmployeeRow = { id: number; username: string; phone?: string; role: string; is_active?: boolean };
