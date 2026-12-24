@@ -565,3 +565,30 @@ class AdminDistributorViewSet(viewsets.ModelViewSet):
         if status_value:
             queryset = queryset.filter(status=status_value)
         return queryset
+
+
+from .models import CoffeeMarketArticle
+from .serializers import CoffeeMarketArticleSerializer, PublicCoffeeMarketArticleSerializer
+
+
+class AdminCoffeeMarketArticleViewSet(viewsets.ModelViewSet):
+    serializer_class = CoffeeMarketArticleSerializer
+    permission_classes = [permissions.IsAdminUser]
+    queryset = CoffeeMarketArticle.objects.all()
+
+
+class PublicCoffeeMarketArticleViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = PublicCoffeeMarketArticleSerializer
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    pagination_class = None
+    lookup_field = "slug"
+
+    def get_queryset(self):
+        queryset = CoffeeMarketArticle.objects.filter(
+            status=CoffeeMarketArticle.Status.PUBLISHED
+        ).order_by("-published_at", "-id")
+        category = self.request.query_params.get("category", "").strip()
+        if category:
+            queryset = queryset.filter(category=category)
+        return queryset

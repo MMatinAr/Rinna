@@ -500,3 +500,85 @@ class AdminDistributorSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["slug", "created_at", "updated_at"]
+
+
+from django.utils import timezone
+from .models import CoffeeMarketArticle
+from .article_sanitizer import sanitize_article_html
+
+
+class CoffeeMarketArticleSerializer(serializers.ModelSerializer):
+    cover_image_url = serializers.SerializerMethodField()
+    clear_cover_image = serializers.BooleanField(write_only=True, required=False, default=False)
+    read_time = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = CoffeeMarketArticle
+        fields = [
+            "id", "title", "slug", "category", "excerpt", "content_html",
+            "cover_image", "cover_image_url", "clear_cover_image", "seo_title", "seo_description",
+            "focus_keyword", "status", "published_at", "created_at", "updated_at",
+            "read_time",
+        ]
+        read_only_fields = ["id", "cover_image_url", "published_at", "created_at", "updated_at", "read_time"]
+
+    def get_cover_image_url(self, obj):
+        request = self.context.get("request")
+        if not obj.cover_image:
+            return ""
+        return request.build_absolute_uri(obj.cover_image.url) if request else obj.cover_image.url
+
+    def validate_title(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("عنوان مقاله الزامی است.")
+        return value
+
+    def validate_excerpt(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("خلاصه مقاله برای معرفی و SEO الزامی است.")
+        return value
+
+    def validate_content_html(self, value):
+        cleaned = sanitize_article_html(value)
+        if not cleaned.strip():
+            raise serializers.ValidationError("متن مقاله خالی است.")
+        return cleaned
+
+    def validate_slug(self, value):
+        value = value.strip().lower()
+        if not value:
+            raise serializers.ValidationError("نشانی مقاله (slug) الزامی است.")
+        return value
+
+    def create(self, validated_data):
+        validated_data.pop("clear_cover_image", False)
+        if validated_data.get("status") == CoffeeMarketArticle.Status.PUBLISHED:
+            validated_data["published_at"] = timezone.now()
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        clear_cover = validated_data.pop("clear_cover_image", False)
+        if clear_cover and instance.cover_image:
+            instance.cover_image.delete(save=False)
+            instance.cover_image = ""
+        next_status = validated_data.get("status", instance.status)
+        if next_status == CoffeeMarketArticle.Status.PUBLISHED and instance.published_at is None:
+            validated_data["published_at"] = timezone.now()
+        return super().update(instance, validated_data)
+
+
+class PublicCoffeeMarketArticleSerializer(serializers.ModelSerializer):
+    cover_image_url = serializers.SerializerMethodField()
+    read_time = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = CoffeeMarketArticle
+        fields = ["title", "slug", "category", "excerpt", "content_html", "cover_image_url", "seo_title", "seo_description", "focus_keyword", "published_at", "read_time"]
+
+    def get_cover_image_url(self, obj):
+        request = self.context.get("request")
+        if not obj.cover_image:
+            return ""
+        return request.build_absolute_uri(obj.cover_image.url) if request else obj.cover_image.url

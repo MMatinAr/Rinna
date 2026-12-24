@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, CheckCircle2, Coffee, Heart, KeyRound, Minus, Plus, ShoppingBag, Trash2, Truck, UserRound } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, Coffee, KeyRound, Minus, Plus, ShoppingBag, Trash2, Truck, UserRound } from "lucide-react";
 import Footer from "./Footer";
+import Navbar from "./Navbar";
 import { clearCoffeeCart, getCoffeeCart, getCoffeeOrders, removeCoffeeCartItem, updateCoffeeCartQuantity, type CoffeeCartItem, type CoffeeOrder } from "../services/coffeeMarketCart";
 import { cancelBackendOrder, createOrder, currentCoffeeCartScope, fetchOrder, fetchOrders, fetchShippingMethods, mapBackendOrder, removeCartItem, updateCartItem, useServerCart, type BackendOrder, type BackendShippingMethod } from "../services/coffeeMarketServerCart";
-import { clearCoffeeAuthSession, getCoffeeAuthSession, loginCoffeeAccount, saveCoffeeAuthSession, startCoffeeBuyerRegistration, type CoffeeAccountRole, type CoffeeAuthSession } from "../services/coffeeMarketIdentity";
+import { getCoffeeAuthSession, loginCoffeeAccount, saveCoffeeAuthSession, startCoffeeBuyerRegistration, type CoffeeAccountRole, type CoffeeAuthSession } from "../services/coffeeMarketIdentity";
 import { fetchAccountProfile, fetchCustomerProfile, updateAccountProfile, updateCustomerProfile, type CustomerProfile } from "../services/customerProfileApi";
 import { beginRegistrationVerification } from "../services/authVerification";
 import "./CoffeeMarket.css";
@@ -14,13 +15,18 @@ const normalizeDigits = (value: string) => value
   .replace(/[۰-۹]/g, digit => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
   .replace(/[٠-٩]/g, digit => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)));
 
-function MarketHeader() {
-  const session = getCoffeeAuthSession();
-  return <header className="cm-header"><a className="cm-brand" href="/coffeeMarket"><span className="cm-brand-mark"><Coffee size={22}/></span><span><b>RINNA</b><small>COFFEE MARKET</small></span></a><nav><a href="/coffeeMarket">خرید قهوه</a><a href="/coffeeMarket/roasteries">رُستری‌ها</a><a href="/coffeeMarket/articles">مجله قهوه</a></nav><div className="cm-header-actions"><a className="cm-orders-header-link" href="/coffeeMarket/orders">سفارش‌ها</a><a className="cm-wishlist-header-link" href="/coffeeMarket/wishlist"><Heart size={16}/> علاقه‌مندی‌ها</a><a className="cm-account-header-link" href={session ? "/coffeeMarket/profile" : "/coffeeMarket/account"}>{session ? <><UserRound size={15}/>{session.fullName}</> : <><KeyRound size={15}/> ورود / ثبت‌نام</>}</a>{session && <button className="cm-logout-header" type="button" onClick={() => { clearCoffeeAuthSession(); window.location.href = "/coffeeMarket"; }}>خروج</button>}</div></header>;
-}
+function MarketHeader() { return <Navbar variant="coffee"/>; }
 function CommerceShell({ children }: { children: ReactNode }) {
   return <><MarketHeader /><main className="cm-commerce" dir="rtl">{children}</main><Footer /></>;
 }
+export function CoffeeLoginRedirect({ next = "/" }: { next?: string }) {
+  useEffect(() => {
+    const safeNext = next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") ? next : "/";
+    window.location.replace(safeNext === "/" ? "/login" : "/login?next=" + encodeURIComponent(safeNext));
+  }, [next]);
+  return null;
+}
+
 function EmptyCart() {
   return <div className="cm-commerce-empty"><ShoppingBag size={42} /><h2>سبد خریدت هنوز خالیه.</h2><p>از بین قهوه‌های رُستری‌های تخصصی انتخاب کن و به سبدت اضافه کن.</p><a className="cm-primary" href="/coffeeMarket">رفتن به بازار قهوه <ArrowLeft size={16} /></a></div>;
 }
@@ -359,7 +365,7 @@ export function CoffeeProfilePage() {
     }
   };
 
-  if (!session) return <CoffeeAccountPage next="/coffeeMarket/profile" />;
+  if (!session) return <CoffeeLoginRedirect next="/coffeeMarket/profile" />;
   if (loading) return <CommerceShell><div className="cm-commerce-empty"><UserRound size={42} /><h2>در حال دریافت پروفایل…</h2></div></CommerceShell>;
   return <CommerceShell>
     <a className="cm-back" href="/coffeeMarket"><ArrowRight size={16} /> بازگشت به بازار قهوه</a>
@@ -531,7 +537,7 @@ export function CoffeeCheckoutPage() {
     }
   };
 
-  if (!session) return <CoffeeAccountPage next="/coffeeMarket/checkout" />;
+  if (!session) return <CoffeeLoginRedirect next="/coffeeMarket/checkout" />;
   const items = server.items;
   if (server.loading && !items.length) return <CommerceShell><div className="cm-commerce-empty"><ShoppingBag size={42} /><h2>در حال دریافت سبد خرید…</h2></div></CommerceShell>;
   if (!items.length) return <CommerceShell><EmptyCart /></CommerceShell>;
@@ -653,7 +659,7 @@ export function CoffeeOrderPage({ id }: { id: string }) {
     }
   };
 
-  if (!session) return <CoffeeAccountPage next={"/coffeeMarket/orders/" + id} />;
+  if (!session) return <CoffeeLoginRedirect next={"/coffeeMarket/orders/" + id} />;
   if (loading) return <CommerceShell><div className="cm-commerce-empty"><ShoppingBag size={42} /><h2>در حال دریافت سفارش…</h2></div></CommerceShell>;
   if (error) return <CommerceShell><div className="cm-commerce-empty"><h2>دریافت سفارش ممکن نشد.</h2><p>{error}</p><a className="cm-primary" href="/coffeeMarket/orders">بازگشت به سفارش‌ها</a></div></CommerceShell>;
   if (!order) return <CommerceShell><div className="cm-commerce-empty"><h2>سفارشی با این شناسه پیدا نشد.</h2><a className="cm-primary" href="/coffeeMarket/orders">مشاهده سفارش‌ها <ArrowLeft size={16} /></a></div></CommerceShell>;
@@ -720,7 +726,7 @@ export function CoffeeOrdersPage() {
 
   useEffect(() => { void load(); }, [load]);
 
-  if (!session) return <CoffeeAccountPage next="/coffeeMarket/orders" />;
+  if (!session) return <CoffeeLoginRedirect next="/coffeeMarket/orders" />;
   const cafeConnected = session.role === "cafe-owner" && Boolean(session.cafeSlug);
   return <CommerceShell>
     <div className="cm-commerce-title"><span className="cm-kicker">ORDER HISTORY</span><h1>سفارش‌های من</h1><p>{cafeConnected ? "خریدهای ثبت‌شده برای " + (session.cafeName || "کافه") + " و سفارش‌های این حساب." : "سفارش‌های ثبت‌شده در حساب کاربری تو در سرور RINNA."}</p></div>

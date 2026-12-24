@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    AdminCoffeeMarketArticleViewSet,
     AdminBusinessProductViewSet,
     AdminBusinessViewSet,
     AdminDistributorViewSet,
@@ -9,6 +10,8 @@ from .views import (
 )
 
 urlpatterns = [
+    path("coffee-market/articles/", AdminCoffeeMarketArticleViewSet.as_view({"get": "list", "post": "create"}), name="admin-coffee-market-article-list"),
+    path("coffee-market/articles/<int:pk>/", AdminCoffeeMarketArticleViewSet.as_view({"get": "retrieve", "patch": "partial_update", "put": "update", "delete": "destroy"}), name="admin-coffee-market-article-detail"),
     path(
         "marketplace/businesses/",
         AdminBusinessViewSet.as_view({"get": "list", "post": "create"}),

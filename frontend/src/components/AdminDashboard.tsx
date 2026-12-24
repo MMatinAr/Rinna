@@ -16,10 +16,9 @@ import {
   type ApiProduct, type ApiProductInput, type ApiReview
 } from "../services/wholesaleApi";
 import { confirmAction, notifyError, notifyMessage, notifySuccess } from "../utils/alerts";
-import CafeAdminRequests from "./CafeAdminRequests";
-import RoasteryAdminRequests from "./RoasteryAdminRequests";
 import UsersAdmin from "./UsersAdmin";
 import BusinessApplicationsAdmin from "./BusinessApplicationsAdmin";
+import CoffeeArticlesAdmin from "./CoffeeArticlesAdmin";
 import { ONBOARDING_EVENT } from "../data/cafeOnboarding";
 
 type ModuleItem = { id: string; label: string; group: string; icon: typeof LayoutDashboard; description: string };
@@ -27,12 +26,8 @@ const modules: ModuleItem[] = [
   {id:"overview",label:"نمای کلی",group:"مرکز فرماندهی",icon:LayoutDashboard,description:"سلامت کلی پلتفرم، شاخص‌ها و اتفاقات مهم"},
   {id:"users",label:"مدیریت کاربران",group:"مدیریت کاربران",icon:Users,description:"مشاهده، جست‌وجو و مدیریت حساب‌های کاربری"},
   {id:"business-applications",label:"درخواست‌های ثبت کسب‌وکار",group:"مدیریت کاربران",icon:ClipboardList,description:"درخواست‌های تکمیل هویت مدیر کافه یا رستری؛ فقط تأیید یا رد"},
-  {id:"roles",label:"نقش‌ها و دسترسی‌ها",group:"مدیریت کاربران",icon:LockKeyhole,description:"مدیریت نقش‌ها، مجوزها و دسترسی کارکنان"},
-  {id:"sessions",label:"نشست‌ها و ورودها",group:"مدیریت کاربران",icon:ShieldCheck,description:"نشست‌های فعال و رویدادهای ورود"},
   {id:"buyers",label:"خریداران سازمانی",group:"مدیریت کاربران",icon:Building2,description:"کافه‌ها، رستوران‌ها و حساب‌های تجاری"},
   {id:"sellers",label:"فروشندگان",group:"تجارت و تأمین",icon:Store,description:"مدیریت فروشندگان شرکتی و محلی"},
-  {id:"cafe-requests",label:"درخواست همکاری کافه",group:"تجارت و تأمین",icon:Bell,description:"بررسی درخواست‌های کافه‌دارها و ساخت دستی حساب صاحب کافه"},
-  {id:"roastery-requests",label:"درخواست همکاری رستری",group:"تجارت و تأمین",icon:Store,description:"بررسی درخواست‌های همکاری رستری‌ها"},
   {id:"business-onboarding",label:"ثبت کسب‌وکار و دعوت",group:"تجارت و تأمین",icon:Building2,description:"ثبت دستی مشخصات کسب‌وکار و اتصال آن به حساب مدیر"},
   {id:"seller-verify",label:"احراز هویت فروشندگان",group:"تجارت و تأمین",icon:ShieldCheck,description:"بررسی مدارک و تأیید حساب فروشنده"},
   {id:"seller-rating",label:"اعتبار و امتیاز فروشنده",group:"تجارت و تأمین",icon:Activity,description:"کیفیت، امتیازها، شکایت‌ها و عملکرد فروشندگان"},
@@ -47,46 +42,16 @@ const modules: ModuleItem[] = [
   {id:"coverage",label:"محدوده‌های پوشش",group:"سفارش و لجستیک",icon:MapPin,description:"شهرها، مناطق و محدوده ارسال"},
   {id:"delivery",label:"عملیات تحویل",group:"سفارش و لجستیک",icon:CalendarDays,description:"تخصیص پخش‌کننده، زمان تخمینی و رهگیری"},
   {id:"shipping-fees",label:"هزینه‌های ارسال",group:"سفارش و لجستیک",icon:Wallet,description:"تعرفه‌ها، حداقل سفارش و ارسال رایگان"},
-  {id:"payments",label:"پرداخت‌ها",group:"مالی",icon:Wallet,description:"تراکنش‌ها، پرداخت‌های موفق و ناموفق"},
-  {id:"settlements",label:"تسویه با فروشندگان",group:"مالی",icon:CircleDollarSign,description:"مانده حساب و چرخه تسویه"},
-  {id:"commissions",label:"کمیسیون پلتفرم",group:"مالی",icon:BarChart3,description:"قواعد کارمزد و سهم پلتفرم"},
   {id:"invoices",label:"فاکتورها",group:"مالی",icon:FileText,description:"فاکتور خرید و اسناد مالی"},
   {id:"refunds",label:"بازپرداخت‌ها",group:"مالی",icon:ArrowDownToLine,description:"مدیریت بازپرداخت و مغایرت مالی"},
   {id:"reviews",label:"نظرات و امتیازها",group:"اعتماد و محتوا",icon:Activity,description:"نظرات خریداران و گزارش محتوای نامناسب"},
+  {id:"journal",label:"مجله CoffeeMarket",group:"اعتماد و محتوا",icon:FileText,description:"ساخت، ویرایش، انتشار و بهینه‌سازی SEO مقاله‌های مجله قهوه"},
   {id:"reports",label:"گزارش تخلف",group:"اعتماد و محتوا",icon:AlertTriangle,description:"گزارش کاربران، کالاها و فروشندگان"},
-  {id:"support",label:"مرکز پشتیبانی",group:"اعتماد و محتوا",icon:Headphones,description:"تیکت‌ها، درخواست‌ها و پاسخ‌گویی"},
-  {id:"tickets",label:"اختلافات سفارش",group:"اعتماد و محتوا",icon:ClipboardList,description:"رسیدگی به اختلاف خریدار و فروشنده"},
-  {id:"notifications",label:"اعلان‌ها",group:"ارتباطات",icon:Bell,description:"اعلان‌های درون‌برنامه‌ای و پیام‌های سیستمی"},
-  {id:"email-sms",label:"پیامک و ایمیل",group:"ارتباطات",icon:Megaphone,description:"قالب پیام‌ها و وضعیت ارسال"},
-  {id:"broadcast",label:"ارسال همگانی",group:"ارتباطات",icon:Globe2,description:"اطلاع‌رسانی هدفمند به گروه‌های کاربری"},
-  {id:"banners",label:"بنرها و ویترین",group:"رشد و بازاریابی",icon:Megaphone,description:"مدیریت بنرها، اسلایدرها و جایگاه‌های تبلیغاتی"},
-  {id:"seo",label:"سئو و صفحات",group:"رشد و بازاریابی",icon:Globe2,description:"عنوان‌ها، توضیحات و صفحات قابل ایندکس"},
-  {id:"analytics",label:"تحلیل رفتار",group:"رشد و بازاریابی",icon:BarChart3,description:"بازدید، جست‌وجو، قیف خرید و نرخ تبدیل"},
-  {id:"search-analytics",label:"گزارش جست‌وجو",group:"رشد و بازاریابی",icon:Search,description:"عبارت‌های پرجست‌وجو و جست‌وجوهای بی‌نتیجه"},
-  {id:"favorites",label:"علاقه‌مندی‌ها",group:"رشد و بازاریابی",icon:Activity,description:"فروشندگان و کالاهای ذخیره‌شده کاربران"},
-  {id:"cities",label:"مدیریت شهرها",group:"مکان و منطقه",icon:MapPin,description:"فهرست شهرها و فعال‌سازی مناطق"},
-  {id:"geolocation",label:"تنظیمات موقعیت مکانی",group:"مکان و منطقه",icon:MapPin,description:"دقت تشخیص موقعیت و پیشنهاد انتخاب شهر"},
-  {id:"regions",label:"استان‌ها و مناطق",group:"مکان و منطقه",icon:Globe2,description:"ساختار جغرافیایی و محدوده‌های سرویس‌دهی"},
-  {id:"integrations",label:"اتصال‌ها و API",group:"سیستم",icon:Zap,description:"وضعیت اتصال سرویس‌ها و وب‌هوک‌ها"},
-  {id:"database",label:"داده و پشتیبان‌گیری",group:"سیستم",icon:Database,description:"خروجی داده، نسخه پشتیبان و سلامت ذخیره‌سازی"},
-  {id:"audit",label:"گزارش فعالیت مدیران",group:"امنیت و نظارت",icon:ClipboardList,description:"ردیابی تغییرات و عملیات مدیریتی"},
-  {id:"security",label:"امنیت",group:"امنیت و نظارت",icon:ShieldCheck,description:"سیاست‌های امنیتی و رخدادهای مشکوک"},
-  {id:"fraud",label:"ضدتقلب",group:"امنیت و نظارت",icon:AlertTriangle,description:"الگوهای سفارش و رفتار غیرعادی"},
-  {id:"system-health",label:"سلامت سیستم",group:"سیستم",icon:Activity,description:"خطاها، کارایی و وضعیت سرویس‌ها"},
-  {id:"feature-flags",label:"قابلیت‌های آزمایشی",group:"سیستم",icon:Zap,description:"فعال‌سازی مرحله‌ای امکانات جدید"},
-  {id:"maintenance",label:"حالت تعمیر و نگهداری",group:"سیستم",icon:Settings,description:"کنترل دسترسی عمومی هنگام انتشار نسخه"},
-  {id:"config",label:"تنظیمات عمومی",group:"سیستم",icon:Settings,description:"تنظیمات پایه و اطلاعات پلتفرم"},
-  {id:"tax",label:"مالیات و عوارض",group:"مالی",icon:FileText,description:"قواعد مالیاتی و نحوه نمایش در فاکتور"},
   {id:"exports",label:"خروجی و گزارش‌ساز",group:"گزارش‌ها",icon:Download,description:"خروجی CSV و JSON از داده‌های در دسترس"},
   {id:"sales-report",label:"گزارش فروش",group:"گزارش‌ها",icon:BarChart3,description:"فروش بر اساس شهر، فروشنده و دسته"},
   {id:"seller-report",label:"گزارش فروشندگان",group:"گزارش‌ها",icon:Store,description:"عملکرد و رشد فروشندگان"},
   {id:"customer-report",label:"گزارش مشتریان",group:"گزارش‌ها",icon:Users,description:"فعالیت و ارزش طول عمر مشتری"},
   {id:"activity",label:"رویدادهای پلتفرم",group:"گزارش‌ها",icon:Clock3,description:"تاریخچه رویدادهای ذخیره‌شده در مرورگر"},
-  {id:"workflow",label:"اتوماسیون‌ها",group:"ابزارهای پیشرفته",icon:Zap,description:"قواعد خودکارسازی و گردش کار"},
-  {id:"imports",label:"ورود گروهی اطلاعات",group:"ابزارهای پیشرفته",icon:ArrowDownToLine,description:"ورود گروهی کالاها و داده‌ها"},
-  {id:"experiments",label:"آزمایش A/B",group:"ابزارهای پیشرفته",icon:Activity,description:"مقایسه نسخه‌های تجربه کاربری"},
-  {id:"admin-team",label:"تیم مدیریت",group:"امنیت و نظارت",icon:Users,description:"مدیران، اپراتورها و مسئولیت‌ها"},
-  {id:"help-center",label:"محتوای راهنما",group:"اعتماد و محتوا",icon:FileText,description:"مقالات راهنما و پرسش‌های متداول"}
 ];
 
 const fa = (n:number) => new Intl.NumberFormat("fa-IR").format(n);
@@ -213,6 +178,9 @@ export default function AdminDashboard(){
     }catch(error){void notifyError("دریافت اطلاعات مدیریت ناموفق بود",error instanceof Error?error.message:"");return null;}
     finally{setDataBusy(false);}
   },[]);
+  useEffect(()=>{
+    if(adminState==="login") window.location.replace("/admin/auth");
+  },[adminState]);
   useEffect(()=>{
     let active=true;
     (async()=>{
@@ -858,7 +826,7 @@ export default function AdminDashboard(){
           <section className="admin-panel admin-module-directory"><div className="admin-panel-head"><div><h3>کتابخانه قابلیت‌ها</h3><p>{fa(modules.length)} ابزار و بخش مدیریتی در {fa(Object.keys(grouped).length)} گروه</p></div><span className="admin-count-pill">{fa(modules.length)} MODULES</span></div><div className="admin-module-grid">{modules.filter(x=>x.id!=="overview").map(item=><button key={item.id} onClick={()=>setSection(item.id)}><item.icon size={17}/><span>{item.label}</span><ChevronLeft size={14}/></button>)}</div></section>
         </>:<>
           <div className="admin-module-banner"><div className="admin-module-icon"><selected.icon size={24}/></div><div><h2>{selected.label}</h2><p>{selected.description}</p></div><span>{dataBusy?"در حال دریافت داده…":fa(modules.length)+" ابزار فعال در پنل"}</span></div>
-          {section==="users"||section==="sessions"?<UsersAdmin/>:section==="business-applications"?<BusinessApplicationsAdmin/>:section==="cafe-requests"?<CafeAdminRequests/>:section==="roastery-requests"?<RoasteryAdminRequests/>:section==="business-onboarding"?<div className="admin-onboarding-layout">
+          {section==="users"?<UsersAdmin/>:section==="business-applications"?<BusinessApplicationsAdmin/>:section==="journal"?<CoffeeArticlesAdmin/>:section==="business-onboarding"?<div className="admin-onboarding-layout">
             <section className="admin-panel admin-data-panel">
               <div className="admin-panel-head"><div><h3>کسب‌وکارهای ثبت‌شده</h3><p>{fa(businesses.length)} کسب‌وکار در سامانه</p></div><button className="admin-export-btn" disabled={dataBusy} onClick={()=>setShowBusinessForm(v=>!v)}><Building2 size={14}/>{showBusinessForm?"بستن فرم":"ثبت کسب‌وکار جدید"}</button></div>
               <div className="admin-table-wrap"><table><thead><tr><th>نام کسب‌وکار</th><th>نوع</th><th>شهر</th><th>مدیر</th><th>شماره تماس</th><th>وضعیت</th><th>عملیات</th><th>فضای کاری</th></tr></thead><tbody>{businesses.map(business=><tr key={business.id}>
@@ -899,7 +867,7 @@ export default function AdminDashboard(){
               <div className="admin-business-actions"><button className="admin-export-btn" disabled={dataBusy} onClick={()=>void saveBusiness()}>ثبت کسب‌وکار</button><small>نام کاربری مدیر باید قبلاً در سامانه حساب داشته باشد. کسب‌وکار جدید در وضعیت «در انتظار بررسی» ثبت می‌شود.</small></div>
             </section>}
             <section className="admin-panel admin-data-panel"><div className="admin-panel-head"><div><h3>راهنمای اتصال حساب مدیر</h3><p>مدیریت کاربران از بخش «مدیریت کاربران» انجام می‌شود</p></div></div><p style={{fontSize:12,lineHeight:1.9}}>برای اینکه یک کسب‌وکار بتواند وارد پنل خود شود، ابتدا حساب کاربری مدیر آن را ایجاد کن و سپس در فرم «ثبت کسب‌وکار جدید» نام کاربری همان حساب را وارد کن. پس از تأیید کسب‌وکار، مدیر با ورود به همان حساب از نشانی <code dir="ltr">/business/&lt;شناسه&gt;</code> به پنل دسترسی دارد.</p></section>
-          </div>:section==="exports"||section==="database"?<div className="admin-onboarding-layout">
+          </div>:section==="exports"?<div className="admin-onboarding-layout">
             <section className="admin-panel admin-data-panel">
               <div className="admin-panel-head"><div><h3>خروجی داده‌های سرور</h3><p>دریافت فایل خروجی از داده‌های بارگذاری‌شده</p></div><div className="admin-row-actions"><button className="admin-export-btn" onClick={()=>exportData("json")}><Download size={14}/> خروجی کامل JSON</button><button className="admin-row-action" onClick={()=>exportData("csv")}><Download size={14}/> خروجی کامل CSV</button></div></div>
               <div className="admin-export-grid">
@@ -909,7 +877,7 @@ export default function AdminDashboard(){
                 <article><span>نظرات</span><b>{fa(reviews.length)}</b><button className="admin-row-action" onClick={()=>exportData("csv","reviews")}>خروجی CSV</button></article>
                 <article><span>پخش‌کننده‌ها</span><b>{fa(distributors.length)}</b><button className="admin-row-action" onClick={()=>exportData("csv","distributors")}>خروجی CSV</button></article>
               </div>
-              <p className="admin-section-note">{section==="database"?"خروجی‌ها از داده‌های زنده بازار عمده ساخته می‌شوند؛ سرویس نسخه پشتیبان‌گیری و بازیابی در سرور پیاده‌سازی نشده است و این بخش فقط امکان دریافت فایل خروجی را می‌دهد.":"خروجی CSV شامل همه کسب‌وکارها، محصولات، سفارش‌ها، نظرات و پخش‌کننده‌هاست و خروجی JSON همه فیلدهای همین فهرست‌ها را نگه می‌دارد."}</p>
+              <p className="admin-section-note">{"خروجی CSV شامل همه کسب‌وکارها، محصولات، سفارش‌ها، نظرات و پخش‌کننده‌هاست و خروجی JSON همه فیلدهای همین فهرست‌ها را نگه می‌دارد."}</p>
             </section>
           </div>:sectionView?<section className="admin-panel admin-data-panel">
             <div className="admin-panel-head"><div><h3>{selected.label}</h3><p>{fa(rows.length)} نتیجه از داده‌های سرور</p></div><button className="admin-export-btn" onClick={()=>exportData("csv")}><Download size={14}/> خروجی CSV</button></div>

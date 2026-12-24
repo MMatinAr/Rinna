@@ -2,15 +2,11 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Building2, ShieldCheck, Store, ShoppingBag, Truck } from "lucide-react";
 import Navbar from "./Navbar";
 import Footer from "./Footer";
-import Marketplace from "./Marketplace";
 import ContactCTA from "./ContactCTA";
 import { beginRegistrationVerification } from "../services/authVerification";
+import { backendLogin, cafeApiFetch, clearBackendAuthSession, readApiError } from "../services/cafeApiClient";
 import { loginCoffeeAccount, promoteManagerCoffeeSession, saveCoffeeAuthSession, startCoffeeBuyerRegistration } from "../services/coffeeMarketIdentity";
 import { isSignedIn } from "../services/accountSync";
-
-export function MarketplacePage() {
-  return <><Navbar /><main className="rinna-route rinna-marketplace-route"><Marketplace /></main><Footer /></>;
-}
 
 export function ContactPage() {
   return <div className="premium-shell contact-shell"><Navbar /><main className="rinna-route rinna-contact-route" dir="rtl">
@@ -38,7 +34,7 @@ export function AccountPage({ mode = "login" }: { mode?: "login" | "register" })
   const [busy, setBusy] = useState(false);
 
   // سینک احراز هویت: کاربر واردشده نباید دوباره فرم ورود/ثبت‌نام ببیند
-  useEffect(() => { if (signedIn) window.location.replace(safeNext); }, [signedIn]);
+  useEffect(() => { if (signedIn && safeNext !== "/roastery") window.location.replace(safeNext); }, [signedIn, safeNext]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -69,6 +65,17 @@ export function AccountPage({ mode = "login" }: { mode?: "login" | "register" })
             return;
           } catch { throw registerError; }
         }
+      }
+      if (safeNext === "/roastery") {
+        await backendLogin(username, password);
+        const response = await cafeApiFetch("/roastery/me/");
+        if (!response.ok) {
+          const message = await readApiError(response, "این حساب دسترسی به پنل رستری ندارد.");
+          clearBackendAuthSession();
+          throw new Error(message);
+        }
+        window.location.replace("/roastery");
+        return;
       }
       let session;
       try {

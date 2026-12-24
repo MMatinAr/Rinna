@@ -106,7 +106,7 @@ export default function RoasteryDashboard() {
   useEffect(() => {
     let active = true;
     (async () => {
-      if (!getBackendAuthSession()) { window.location.replace("/roastery/login"); return; }
+      if (!getBackendAuthSession()) { window.location.replace("/login?next=%2Froastery"); return; }
       try {
         const me = await cafeApiJson<Profile>("/roastery/me/");
         const [productRows, orderRows, reviewRows, shippingRows, movementRows] = await Promise.all([
@@ -384,9 +384,9 @@ export default function RoasteryDashboard() {
     }
   };
 
-  const logout = async () => { await backendLogout(); window.location.href = "/roastery/login"; };
+  const logout = async () => { await backendLogout(); window.location.href = "/login?next=%2Froastery"; };
 
-  if (accessError) return <div className="rd-app" dir="rtl"><main className="rd-main"><div className="rd-content"><div className="rd-empty"><ShoppingBag size={30} /><b>دسترسی به پنل رستری ممکن نشد.</b><p>{accessError}</p><button className="rd-primary" onClick={() => { clearBackendAuthSession(); window.location.href = "/roastery/login"; }}>بازگشت به ورود</button></div></div></main></div>;
+  if (accessError) return <div className="rd-app" dir="rtl"><main className="rd-main"><div className="rd-content"><div className="rd-empty"><ShoppingBag size={30} /><b>دسترسی به پنل رستری ممکن نشد.</b><p>{accessError}</p><button className="rd-primary" onClick={() => { clearBackendAuthSession(); window.location.href = "/login?next=%2Froastery"; }}>بازگشت به ورود</button></div></div></main></div>;
   if (!accessReady) return null;
 
   const pendingVariantCount = (product: Product) => product.variants.length;
