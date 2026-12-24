@@ -11,7 +11,16 @@ import { cafeApiBase, getBackendAuthSession } from "./cafeApiClient";
 export type ApiStatus = "active" | "inactive" | "needs_review";
 export type PriceListStatus = "scheduled" | "active" | "archived";
 
+export interface ManufacturerIdentity {
+  id: number;
+  name: string;
+  city: string;
+  province: string;
+}
+
 export interface ManufacturerOverview {
+  manufacturer: ManufacturerIdentity | null;
+  is_owner: boolean;
   active_distributors: number;
   approved_distributors: number;
   orders_today: number;
@@ -40,6 +49,15 @@ export interface CreateCatalogProductRequest {
   barcode: string;
   category_id: number;
   packaging: string;
+  base_price?: number;
+  status?: ApiStatus;
+}
+
+export type UpdateCatalogProductRequest = Partial<CreateCatalogProductRequest>;
+
+export interface ManufacturerCategory {
+  id: number;
+  name: string;
 }
 
 export interface PriceList {
@@ -110,7 +128,8 @@ export interface ListQuery {
 }
 
 // بک‌اند هر اپ را در ریشه سوار می‌کند؛ اگر نشانی قدیمی /api/v1 داشته باشد حذف می‌شود.
-const baseUrl = import.meta.env.VITE_API_BASE_URL ? cafeApiBase : "http://localhost:8000";
+// همان قاعدهٔ cafeApiBase: اگر VITE_API_BASE_URL خالی باشد، درخواست هم‌مبدأ است و پروکسی Vite آن را به بک‌اند می‌رساند.
+const baseUrl = cafeApiBase;
 
 export const manufacturerApi = createApi({
   reducerPath: "manufacturerApi",
@@ -140,6 +159,21 @@ export const manufacturerApi = createApi({
       query: (body) => ({ url: "/manufacturer/catalog/products/", method: "POST", body }),
       invalidatesTags: ["CatalogProduct", "ManufacturerOverview"],
     }),
+    updateCatalogProduct: builder.mutation<
+      CatalogProduct,
+      { id: number; body: UpdateCatalogProductRequest }
+    >({
+      query: ({ id, body }) => ({
+        url: `/manufacturer/catalog/products/${id}/`,
+        method: "PATCH",
+        body,
+      }),
+      invalidatesTags: ["CatalogProduct", "ManufacturerOverview"],
+    }),
+    getCategories: builder.query<ManufacturerCategory[], void>({
+      query: () => "/manufacturer/catalog/categories/",
+      providesTags: ["CatalogProduct"],
+    }),
     getPriceLists: builder.query<ListResponse<PriceList>, ListQuery | void>({
       query: (params) => ({ url: "/manufacturer/prices/", params: params || undefined }),
       providesTags: ["PriceList"],
@@ -160,8 +194,9 @@ export const manufacturerApi = createApi({
       query: (id) => ({ url: `/manufacturer/distributors/${id}/`, method: "DELETE" }),
       invalidatesTags: ["Distributor", "DeliveryRegion", "ManufacturerOverview"],
     }),
-    getAvailableDistributors: builder.query<ListResponse<MarketplaceDistributor>, void>({
-      query: () => ({ url: "/marketplace/distributors/", params: { page_size: 100 } }),
+    // /marketplace/distributors/ is a public catalog endpoint and returns a raw array (not paginated).
+    getAvailableDistributors: builder.query<MarketplaceDistributor[], void>({
+      query: () => "/marketplace/distributors/",
       providesTags: ["Distributor"],
     }),
     getDeliveryRegions: builder.query<ListResponse<DeliveryRegion>, ListQuery | void>({
@@ -175,6 +210,8 @@ export const {
   useGetManufacturerOverviewQuery,
   useGetCatalogProductsQuery,
   useCreateCatalogProductMutation,
+  useUpdateCatalogProductMutation,
+  useGetCategoriesQuery,
   useGetPriceListsQuery,
   usePublishPriceListMutation,
   useGetDistributorsQuery,

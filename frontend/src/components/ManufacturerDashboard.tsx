@@ -11,7 +11,7 @@ import "../manufacturer.css";
 import RinnaSelect from "./RinnaSelect";
 import ManufacturerProductForm, { type ManufacturerProductDraft } from "./ManufacturerProductForm";
 import MoneyInput, { parseMoney, formatMoney } from "./MoneyInput";
-import { createInvitation, revokeInvitation } from "../data/invitations";
+import { createInvitation, listInvitations, revokeInvitation } from "../data/invitations";
 import { confirmAction, notifyError, notifyMessage, notifySuccess } from "../utils/alerts";
 
 type Section = "overview" | "catalog" | "prices" | "distributors" | "regions";
@@ -46,7 +46,7 @@ const apiErrorText = (error: unknown, fallback: string) => {
   }
   return fallback;
 };
-type ActiveInvitation = { id: number; url: string; targetName: string; status: "pending" | "revoked" };
+type ActiveInvitation = { id: number; url: string; targetName: string; status: "pending" | "revoked"; expiresAt?: string };
 const priceListStatusLabel = (status: "scheduled" | "active" | "archived") =>
   status === "active" ? "فعال" : status === "scheduled" ? "زمان‌بندی‌شده" : "بایگانی";
 
@@ -66,7 +66,8 @@ export default function ManufacturerDashboard() {
   const [newDistributor, setNewDistributor] = useState({ name: "", city: "تهران", areas: "" });
   const [addDistributorId, setAddDistributorId] = useState("");
   const [activeInvite, setActiveInvite] = useState<ActiveInvitation | null>(null);
-  const [priceEdit, setPriceEdit] = useState<{ sku: string; name: string; price: string } | null>(null);
+  const [publishDate, setPublishDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [priceEdit, setPriceEdit] = useState<{ id: number; sku: string; name: string; price: string } | null>(null);
   const [regionalDistributorId, setRegionalDistributorId] = useState("");
   const [regionalProductId, setRegionalProductId] = useState("");
   const [regionalArea, setRegionalArea] = useState("");
@@ -149,6 +150,37 @@ export default function ManufacturerDashboard() {
 
 
   const submitProduct = (draft: ManufacturerProductDraft) => {
+    if (!data.isMock) {
+      const category = data.categories.find((item) => item.name === draft.category.trim());
+      if (!category) {
+        void notifyError("ثبت محصول انجام نشد", "دسته‌بندی انتخاب‌شده در سرور وجود ندارد؛ یک دسته‌بندی از فهرست انتخاب کن.");
+        return;
+      }
+      const payload = {
+        name: draft.name.trim(),
+        barcode: draft.barcode.trim(),
+        category_id: category.id,
+        packaging: draft.packaging.trim(),
+        base_price: draft.basePrice,
+        status: (draft.active ? "active" : "inactive") as "active" | "inactive",
+      };
+      void (async () => {
+        try {
+          if (editingProductId) {
+            await data.updateProduct({ id: Number(editingProductId), body: payload }).unwrap();
+            void notifySuccess("محصول ویرایش شد", "تغییرات کاتالوگ رسمی ذخیره شد.");
+          } else {
+            await data.createProduct(payload).unwrap();
+            void notifySuccess("محصول ثبت شد", "محصول جدید به کاتالوگ رسمی اضافه شد.");
+          }
+          setShowAdd(false);
+          setEditingProductId(null);
+        } catch (caught) {
+          void notifyError("ثبت محصول انجام نشد", apiErrorText(caught, "درخواست ناموفق بود."));
+        }
+      })();
+      return;
+    }
     const id = editingProductId || ("CAT-" + Date.now());
     const slug = draft.slug || ("product-" + id.toLowerCase());
     const previous = readDemoNetwork().products.find((p) => p.id === id);
@@ -222,7 +254,7 @@ export default function ManufacturerDashboard() {
   };
 
   const copyDistributorInvite = async () => {
-    if (!activeInvite || activeInvite.status === "revoked") return;
+    if (!activeInvite || activeInvite.status === "revoked" || !activeInvite.url) return;
     try { await navigator.clipboard.writeText(activeInvite.url); void notifySuccess("لینک کپی شد", "می‌توانی دعوت را برای مدیر پخش‌کننده ارسال کنی."); }
     catch { void notifyError("کپی لینک انجام نشد", "دسترسی مرورگر به کلیپ‌بورد ممکن نیست؛ لینک را دستی انتخاب و کپی کن."); }
   };
@@ -244,8 +276,15 @@ export default function ManufacturerDashboard() {
     if (data.isMock) { void notifyMessage("ساخت لینک واقعی فقط در حالت اتصال به سرویس ممکن است."); return; }
     if (typeof distributor.distributorId !== "number") { void notifyError("ساخت لینک دعوت انجام نشد", "شناسه پخش‌کننده در دسترس نیست."); return; }
     try {
+      const existing = (await listInvitations({ targetType: "distributor", targetId: String(distributor.distributorId) }))
+        .find((invitation) => invitation.status === "pending");
+      if (existing) {
+        // Tokens are hashed server-side, so an existing link cannot be shown again.
+        setActiveInvite({ id: existing.id, url: "", targetName: distributor.name, status: "pending", expiresAt: existing.expires_at });
+        return;
+      }
       const invite = await createInvitation({ targetType: "distributor", targetId: String(distributor.distributorId), targetName: distributor.name, role: "sales" });
-      setActiveInvite({ id: invite.id, url: invite.url, targetName: distributor.name, status: invite.status === "revoked" ? "revoked" : "pending" });
+      setActiveInvite({ id: invite.id, url: invite.url, targetName: distributor.name, status: invite.status === "revoked" ? "revoked" : "pending", expiresAt: invite.expires_at });
     } catch (caught) {
       void notifyError("ساخت لینک دعوت انجام نشد", caught instanceof Error ? caught.message : "درخواست ناموفق بود.");
     }
@@ -279,6 +318,32 @@ export default function ManufacturerDashboard() {
     writeDemoNetwork(next);
     setNetwork(next);
     announce("قیمت پایه کارخانه تغییر کرد و برای " + fa(next.distributors.filter((d) => d.active).length) + " پخش‌کننده اعلان ارسال شد.");
+  };
+
+  const saveProductPrice = async (target: { id: number; sku: string; name: string; price: string }) => {
+    const value = parseMoney(target.price);
+    if (!Number.isFinite(value) || value <= 0) return announce("قیمت معتبر وارد کن.");
+    if (data.isMock) {
+      saveBasePrice(target.sku, value);
+      setPriceEdit(null);
+      return;
+    }
+    try {
+      await data.updateProduct({ id: target.id, body: { base_price: value } }).unwrap();
+      void notifySuccess("قیمت پایه به‌روزرسانی شد", "قیمت جدید در کاتالوگ رسمی ذخیره شد.");
+      setPriceEdit(null);
+    } catch (caught) {
+      void notifyError("ذخیره قیمت انجام نشد", apiErrorText(caught, "درخواست ناموفق بود."));
+    }
+  };
+
+  const publishPriceList = async () => {
+    try {
+      const result = await data.publishPrices({ effective_from: publishDate }).unwrap();
+      void notifySuccess("فهرست قیمت منتشر شد", `نسخهٔ ${fa(result.version)} با ${fa(result.product_count)} محصول ثبت شد.`);
+    } catch (caught) {
+      void notifyError("انتشار فهرست قیمت انجام نشد", apiErrorText(caught, "درخواست ناموفق بود."));
+    }
   };
 
   const saveRegionalPrice = () => {
@@ -316,6 +381,18 @@ export default function ManufacturerDashboard() {
   const overview = data.isMock
     ? { ...data.overview, active_products: network.products.filter((p) => p.active).length, active_distributors: network.distributors.filter((d) => d.active).length, approved_distributors: network.distributors.length }
     : data.overview;
+  const manufacturerName = overview.manufacturer?.name || "تولیدکننده";
+  const canManage = data.isMock || overview.is_owner;
+  const activeInviteExpired = Boolean(activeInvite && activeInvite.status === "pending" && activeInvite.expiresAt && new Date(activeInvite.expiresAt).getTime() <= Date.now());
+  const productInitialDraft = (() => {
+    if (!editingProductId) return undefined;
+    if (data.isMock) {
+      const p = network.products.find((x) => x.id === editingProductId);
+      return p ? { name: p.name, barcode: p.sku, category: p.category, packaging: p.pack, basePrice: p.basePrice, description: p.description || "", images: p.images || [], primaryImageId: p.primaryImageId || p.images?.[0]?.id || "", active: p.active, slug: p.slug || "", priceTiersEnabled: !!p.priceTiers?.length, priceTiers: p.priceTiers || [], priceValidFrom: p.priceValidFrom || "", priceValidUntil: p.priceValidUntil || "", productionDate: p.productionDate || "", expiryDate: p.expiryDate || "" } : undefined;
+    }
+    const p = data.products.find((x) => String(x.id) === editingProductId);
+    return p ? { name: p.name, barcode: p.sku, category: p.category, packaging: p.pack, basePrice: p.price, active: p.status === "فعال" } : undefined;
+  })();
 
   return (
     <div className="manufacturer-shell" dir="rtl">
@@ -326,8 +403,8 @@ export default function ManufacturerDashboard() {
         </a>
         <button className="manufacturer-mobile-close" onClick={() => setMobileNav(false)} aria-label="بستن منو"><X size={19} /></button>
         <div className="manufacturer-company">
-          <span className="company-avatar">ک</span>
-          <span><b>گروه تولیدی کاله</b><small>حساب تولیدکننده</small></span>
+          <span className="company-avatar">{manufacturerName.trim().charAt(0) || "ت"}</span>
+          <span><b>{manufacturerName}</b><small>{canManage ? "حساب تولیدکننده" : "کارمند تولیدکننده"}</small></span>
         </div>
         <div className="manufacturer-nav-label">مدیریت شبکه</div>
         <nav className="manufacturer-nav">
@@ -370,8 +447,8 @@ export default function ManufacturerDashboard() {
               <p>{section === "overview" ? "نمایی خلاصه از محصولات، سفارش‌ها و عملکرد پخش‌کنندگان شما." : "اطلاعات رسمی شبکه را از یک نقطه مدیریت و به‌روزرسانی کنید."}</p>
             </div>
             <div className="heading-buttons">
-              {section === "catalog" && data.isMock && <button className="manufacturer-button primary" onClick={() => setShowAdd(true)}><Plus size={16} /> محصول جدید</button>}
-              {section === "distributors" && <button className="manufacturer-button primary" onClick={() => setShowAddDistributor(true)}><Plus size={16} /> افزودن پخش‌کننده</button>}
+              {section === "catalog" && canManage && <button className="manufacturer-button primary" onClick={() => setShowAdd(true)}><Plus size={16} /> محصول جدید</button>}
+              {section === "distributors" && canManage && <button className="manufacturer-button primary" onClick={() => setShowAddDistributor(true)}><Plus size={16} /> افزودن پخش‌کننده</button>}
               {section === "overview" && <button className="manufacturer-button secondary" onClick={() => setSection("distributors")}>مدیریت شبکه <ArrowDownLeft size={15} /></button>}
             </div>
           </div>
@@ -379,6 +456,7 @@ export default function ManufacturerDashboard() {
           {data.isMock && <div className="manufacturer-data-note">حالت ارائه MVP فعال است؛ تغییرات کاتالوگ و شبکه در همین مرورگر بین دو پنل همگام می‌شوند. برای اتصال به بک‌اند، مقدار <code>VITE_MANUFACTURER_DATA_MODE</code> را روی <code>api</code> قرار دهید.</div>}
           {data.isLoading && <div className="manufacturer-data-note">در حال دریافت اطلاعات از سرویس...</div>}
           {data.hasError && <div className="manufacturer-data-error">دریافت بخشی از اطلاعات با خطا روبه‌رو شد. آدرس API، احراز هویت و قرارداد پاسخ سرور را بررسی کنید.</div>}
+          {!data.isMock && !canManage && <div className="manufacturer-data-note">دسترسی شما فقط خواندن است؛ ساخت محصول، تغییر قیمت و مدیریت دعوت‌نامه‌ها فقط با مالک تولیدکننده است.</div>}
 
           {section === "overview" && <>
             <div className="manufacturer-metrics">
@@ -406,14 +484,14 @@ export default function ManufacturerDashboard() {
 
             <section className="manufacturer-panel">
               <div className="panel-heading"><div><h2>پخش‌کنندگان اخیر</h2><p>خلاصه‌ای از عملکرد همکاران شبکه</p></div><button onClick={() => setSection("distributors")}>مشاهده همه <ArrowDownLeft size={14} /></button></div>
-              <DistributorTable rows={sourceDistributors} compact />
+              <DistributorTable rows={sourceDistributors} companyLabel={manufacturerName} compact />
             </section>
           </>}
 
           {section === "catalog" && <section className="manufacturer-panel">
             <div className="panel-heading catalog-toolbar"><div><h2>کاتالوگ رسمی محصولات</h2><p>مشخصات و شناسه مرجع محصولات برند را مدیریت کنید.</p></div><label className="manufacturer-search"><Search size={16} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="نام محصول یا بارکد..." /></label></div>
-            {!data.isMock && <div className="manufacturer-data-note">فهرست محصولات از سرویس خوانده می‌شود؛ ایجاد و ویرایش محصول و تغییر قیمت پایه فعلاً فقط در حالت نمایشی فعال است.</div>}
-            <ProductTable products={filteredProducts} onEditPrice={(product) => { if (!data.isMock) { void notifyMessage("تغییر قیمت پایه در حالت اتصال به سرویس هنوز به بک‌اند متصل نشده است."); return; } setPriceEdit({ sku: product.sku, name: product.name, price: String(product.price) }); }} onEditProduct={(product) => { if (!data.isMock) { void notifyMessage("ویرایش محصول در حالت اتصال به سرویس هنوز به بک‌اند متصل نشده است."); return; } const item=network.products.find(p=>p.sku===product.sku); if(!item)return; setEditingProductId(item.id); setShowAdd(true); }} />
+            {!data.isMock && <div className="manufacturer-data-note">فهرست محصولات از سرویس خوانده می‌شود؛ ایجاد و ویرایش محصول و تغییر قیمت پایه برای مالک تولیدکننده فعال است.</div>}
+            <ProductTable products={filteredProducts} onEditPrice={(product) => setPriceEdit({ id: product.id, sku: product.sku, name: product.name, price: String(product.price) })} onEditProduct={(product) => { if (data.isMock) { const item=network.products.find(p=>p.sku===product.sku); if(!item)return; setEditingProductId(item.id); setShowAdd(true); return; } setEditingProductId(String(product.id)); setShowAdd(true); }} />
           </section>}
 
 
@@ -448,7 +526,11 @@ export default function ManufacturerDashboard() {
             </section>
           </div> : <section className="manufacturer-panel">
             <div className="panel-heading"><div><h2>نسخه‌های فهرست قیمت</h2><p>تاریخچهٔ فهرست‌های قیمت منتشرشده از سرویس</p></div></div>
-            <div className="manufacturer-data-note">قیمت‌گذاری منطقه‌ای و تغییر قیمت پایه فعلاً فقط در حالت نمایشی فعال است؛ در حالت اتصال به سرویس نسخه‌های منتشرشده نمایش داده می‌شوند.</div>
+            <div className="manufacturer-data-note">قیمت‌گذاری منطقه‌ای فعلاً فقط در حالت نمایشی فعال است؛ در حالت اتصال به سرویس می‌توانی فهرست قیمت جدید از قیمت پایهٔ فعلی محصولات فعال منتشر کنی.</div>
+            {canManage && <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 12 }}>
+              <label>شروع اعتبار<input type="date" dir="ltr" value={publishDate} onChange={(e) => setPublishDate(e.target.value)} /></label>
+              <button className="manufacturer-button primary" disabled={data.isPublishingPrices || !publishDate} onClick={() => void publishPriceList()}>{data.isPublishingPrices ? "در حال انتشار…" : "انتشار فهرست قیمت"}</button>
+            </div>}
             {data.priceLists.length === 0
               ? <div className="table-empty">هنوز فهرست قیمتی منتشر نشده است.</div>
               : <div className="manufacturer-table-wrap"><table className="manufacturer-table"><thead><tr><th>نسخه</th><th>وضعیت</th><th>شروع اعتبار</th><th>پایان اعتبار</th><th>تعداد محصول</th><th>زمان انتشار</th></tr></thead><tbody>
@@ -466,7 +548,7 @@ export default function ManufacturerDashboard() {
           {section === "distributors" && <section className="manufacturer-panel">
             <div className="panel-heading"><div><h2>اعضای شبکه توزیع</h2><p>هر پخش‌کننده می‌تواند در چند منطقه و چند شبکه مجاز فعالیت کند.</p></div><label className="manufacturer-search"><Search size={16} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="جست‌وجوی پخش‌کننده..." /></label></div>
 
-            <DistributorTable rows={filteredDistributors} onSelect={data.isMock ? (row) => setProfileDistributorId(row.id) : undefined} onInvite={(row) => void createDistributorInvite(row)} onRemove={(row) => void removeDistributor(row)} />
+            <DistributorTable rows={filteredDistributors} companyLabel={manufacturerName} onSelect={data.isMock ? (row) => setProfileDistributorId(row.id) : undefined} onInvite={canManage ? (row) => void createDistributorInvite(row) : undefined} onRemove={canManage ? (row) => void removeDistributor(row) : undefined} />
           </section>}
 
           {section === "regions" && <section className="manufacturer-panel">
@@ -496,14 +578,14 @@ export default function ManufacturerDashboard() {
           <div className="profile-modal-footer"><button className="manufacturer-button secondary" onClick={() => setProfileDistributorId(null)}>بستن پنجره</button></div>
         </section>
       </div>}
-      {priceEdit && <div className="manufacturer-modal-backdrop" onClick={() => setPriceEdit(null)}><div className="manufacturer-modal" onClick={(e) => e.stopPropagation()}><button className="modal-close" onClick={() => setPriceEdit(null)}><X size={18}/></button><h2>تغییر قیمت پایه رسمی</h2><p>{priceEdit.name} · این قیمت پس از ذخیره برای تمام پخش‌کننده‌های متصل به‌روزرسانی می‌شود.</p><label>قیمت جدید (تومان)<MoneyInput value={priceEdit.price} onChange={(price) => setPriceEdit((v) => v ? { ...v, price } : v)} /></label><button className="manufacturer-button primary full" onClick={() => { const value = parseMoney(priceEdit.price); if (!Number.isFinite(value) || value <= 0) return announce("قیمت معتبر وارد کن."); saveBasePrice(priceEdit.sku, value); setPriceEdit(null); }}>ذخیره و انتشار قیمت</button></div></div>}
+      {priceEdit && <div className="manufacturer-modal-backdrop" onClick={() => setPriceEdit(null)}><div className="manufacturer-modal" onClick={(e) => e.stopPropagation()}><button className="modal-close" onClick={() => setPriceEdit(null)}><X size={18}/></button><h2>تغییر قیمت پایه رسمی</h2><p>{priceEdit.name} · این قیمت پس از ذخیره برای تمام پخش‌کننده‌های متصل به‌روزرسانی می‌شود.</p><label>قیمت جدید (تومان)<MoneyInput value={priceEdit.price} onChange={(price) => setPriceEdit((v) => v ? { ...v, price } : v)} /></label><button className="manufacturer-button primary full" disabled={data.isUpdatingProduct} onClick={() => void saveProductPrice(priceEdit)}>{data.isUpdatingProduct ? "در حال ذخیره…" : "ذخیره و انتشار قیمت"}</button></div></div>}
       {activeInvite && <div className="manufacturer-modal-backdrop" onClick={() => setActiveInvite(null)}>
         <section className="manufacturer-modal" onClick={(e) => e.stopPropagation()}>
           <button className="modal-close" onClick={() => setActiveInvite(null)}><X size={18}/></button>
           <h2>لینک دعوت پخش‌کننده</h2>
           <p>دعوت‌نامه برای «{activeInvite.targetName}» ساخته شد. این لینک یک‌بارمصرف است و پس از ۲۴ ساعت منقضی می‌شود.</p>
-          <div className="manufacturer-invite-link"><code>{activeInvite.status === "revoked" ? "این دعوت‌نامه لغو شد و لینک آن غیرفعال است." : activeInvite.url}</code></div>
-          {activeInvite.status !== "revoked" && <button className="manufacturer-button primary full" onClick={() => void copyDistributorInvite()}>کپی لینک</button>}
+          <div className="manufacturer-invite-link"><code>{activeInvite.status === "revoked" ? "این دعوت‌نامه لغو شد و لینک آن غیرفعال است." : activeInviteExpired ? "مدت اعتبار این دعوت‌نامه (۲۴ ساعت) به پایان رسیده است؛ آن را لغو کن و لینک تازه بساز." : activeInvite.url ? activeInvite.url : "یک دعوت‌نامهٔ فعال برای این پخش‌کننده وجود دارد. لینک دعوت فقط هنگام ساخت نمایش داده می‌شود؛ برای ساخت لینک تازه، دعوت‌نامهٔ فعلی را لغو کن."}</code></div>
+          {activeInvite.status !== "revoked" && !activeInviteExpired && activeInvite.url && <button className="manufacturer-button primary full" onClick={() => void copyDistributorInvite()}>کپی لینک</button>}
           {activeInvite.status !== "revoked" && <button className="manufacturer-button secondary full" onClick={() => void cancelDistributorInvite()}>لغو دعوت‌نامه</button>}
         </section>
       </div>}
@@ -528,7 +610,7 @@ export default function ManufacturerDashboard() {
         </div>
       </div>}
       {notice && <div className="manufacturer-toast"><Check size={17} />{notice}<button onClick={() => setNotice("")} aria-label="بستن"><X size={14} /></button></div>}
-      {showAdd && <ManufacturerProductForm initialDraft={editingProductId ? (()=>{const p=network.products.find(x=>x.id===editingProductId);return p?{name:p.name,barcode:p.sku,category:p.category,packaging:p.pack,basePrice:p.basePrice,description:p.description||"",images:p.images||[],primaryImageId:p.primaryImageId||p.images?.[0]?.id||"",active:p.active,slug:p.slug||"",priceTiersEnabled:!!p.priceTiers?.length,priceTiers:p.priceTiers||[],priceValidFrom:p.priceValidFrom||"",priceValidUntil:p.priceValidUntil||"",productionDate:p.productionDate||"",expiryDate:p.expiryDate||""}:undefined;})() : undefined} onClose={() => {setShowAdd(false);setEditingProductId(null);}} onSubmit={submitProduct} />}
+      {showAdd && <ManufacturerProductForm initialDraft={productInitialDraft} categories={data.isMock ? undefined : data.categories.map((item) => ({ value: item.name, label: item.name }))} requireImages={data.isMock} onClose={() => {setShowAdd(false);setEditingProductId(null);}} onSubmit={submitProduct} />}
     </div>
   );
 }
@@ -542,7 +624,7 @@ function Attention({ icon, title, desc, onClick }: { icon: ReactNode; title: str
 function ProductTable({ products, onEditPrice, onEditProduct }: { products: ManufacturerProductView[]; onEditPrice: (product: ManufacturerProductView) => void; onEditProduct: (product: ManufacturerProductView) => void }) {
   return <div className="manufacturer-table-wrap"><table className="manufacturer-table"><thead><tr><th>محصول</th><th>شناسه کالا</th><th>بسته‌بندی</th><th>قیمت پایه</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>{products.map((p) => <tr key={p.id}><td data-label="محصول"><b>{p.name}</b><small>{p.category}</small></td><td data-label="شناسه کالا">{p.sku}</td><td data-label="بسته‌بندی">{p.pack}</td><td data-label="قیمت پایه">{money(p.price)}</td><td data-label="وضعیت"><span className={p.status === "فعال" ? "table-status good" : "table-status warn"}>{p.status}</span></td><td data-label="عملیات"><div className="product-table-actions"><button className="manufacturer-button secondary" onClick={() => onEditPrice(p)}>تغییر قیمت</button><button className="manufacturer-button secondary" onClick={() => onEditProduct(p)}>ویرایش محصول</button></div></td></tr>)}</tbody></table>{products.length === 0 && <div className="table-empty">محصولی پیدا نشد.</div>}</div>;
 }
-function DistributorTable({ rows, compact = false, onRemove, onSelect, onInvite }: { rows: ManufacturerDistributorView[]; compact?: boolean; onRemove?: (row: ManufacturerDistributorView) => void; onSelect?: (row: ManufacturerDistributorView) => void; onInvite?: (row: ManufacturerDistributorView) => void }) {
+function DistributorTable({ rows, companyLabel, compact = false, onRemove, onSelect, onInvite }: { rows: ManufacturerDistributorView[]; companyLabel?: string; compact?: boolean; onRemove?: (row: ManufacturerDistributorView) => void; onSelect?: (row: ManufacturerDistributorView) => void; onInvite?: (row: ManufacturerDistributorView) => void }) {
   const visibleRows = compact ? rows.slice(0, 3) : rows;
-  return <div className="manufacturer-table-wrap"><table className="manufacturer-table"><thead><tr><th>پخش‌کننده</th><th>محدوده فعالیت</th><th>سفارش‌های ماه</th><th>تحویل به‌موقع</th><th>وضعیت</th>{(onRemove || onSelect || onInvite) && <th>عملیات</th>}</tr></thead><tbody>{visibleRows.map((d) => <tr key={d.id}><td data-label="پخش‌کننده"><b>{d.name}</b><small>شبکه رسمی کاله</small></td><td data-label="محدوده فعالیت">{d.area}</td><td data-label="سفارش‌های ماه">{fa(d.orders)}</td><td data-label="تحویل به‌موقع">{d.score}</td><td data-label="وضعیت"><span className={d.status === "فعال" ? "table-status good" : d.status === "غیرفعال" ? "table-status" : "table-status warn"}>{d.status}</span></td>{(onRemove || onSelect || onInvite) && <td data-label="عملیات">{onSelect && <button className="manufacturer-button secondary" onClick={() => onSelect(d)}>پروفایل</button>} {onInvite && <button className="manufacturer-button secondary" onClick={() => onInvite(d)}>لینک دعوت</button>} {onRemove && <button className="manufacturer-button secondary" onClick={() => onRemove(d)}>حذف از شبکه</button>}</td>}</tr>)}</tbody></table>{visibleRows.length === 0 && <div className="table-empty">پخش‌کننده‌ای پیدا نشد.</div>}</div>;
+  return <div className="manufacturer-table-wrap"><table className="manufacturer-table"><thead><tr><th>پخش‌کننده</th><th>محدوده فعالیت</th><th>سفارش‌های ماه</th><th>تحویل به‌موقع</th><th>وضعیت</th>{(onRemove || onSelect || onInvite) && <th>عملیات</th>}</tr></thead><tbody>{visibleRows.map((d) => <tr key={d.id}><td data-label="پخش‌کننده"><b>{d.name}</b><small>{companyLabel ? "شبکه رسمی " + companyLabel : "شبکه رسمی"}</small></td><td data-label="محدوده فعالیت">{d.area}</td><td data-label="سفارش‌های ماه">{fa(d.orders)}</td><td data-label="تحویل به‌موقع">{d.score}</td><td data-label="وضعیت"><span className={d.status === "فعال" ? "table-status good" : d.status === "غیرفعال" ? "table-status" : "table-status warn"}>{d.status}</span></td>{(onRemove || onSelect || onInvite) && <td data-label="عملیات">{onSelect && <button className="manufacturer-button secondary" onClick={() => onSelect(d)}>پروفایل</button>} {onInvite && <button className="manufacturer-button secondary" onClick={() => onInvite(d)}>لینک دعوت</button>} {onRemove && <button className="manufacturer-button secondary" onClick={() => onRemove(d)}>حذف از شبکه</button>}</td>}</tr>)}</tbody></table>{visibleRows.length === 0 && <div className="table-empty">پخش‌کننده‌ای پیدا نشد.</div>}</div>;
 }

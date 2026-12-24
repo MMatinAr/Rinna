@@ -12,6 +12,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.response import Response
 
 from apps.commerce.models import Distributor, DistributorEmployee
+from apps.marketplace.models import Business, Category
 
 from .models import (
     Invitation,
@@ -100,6 +101,13 @@ class ManufacturerDashboardView(ManufacturerAccessMixin, generics.GenericAPIView
         )
         return Response(
             {
+                "manufacturer": {
+                    "id": self.manufacturer.id,
+                    "name": self.manufacturer.name,
+                    "city": self.manufacturer.city,
+                    "province": self.manufacturer.province,
+                },
+                "is_owner": self.is_owner,
                 "active_distributors": active_distributors,
                 "approved_distributors": approved_distributors,
                 "orders_today": 0,
@@ -153,6 +161,38 @@ class ManufacturerCatalogProductViewSet(ManufacturerAccessMixin, viewsets.Generi
                 {"barcode": "این بارکد قبلاً در کاتالوگ این تولیدکننده ثبت شده است."}
             )
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    def retrieve(self, request, *args, **kwargs):
+        product = get_object_or_404(self._queryset(), pk=kwargs.get("pk"))
+        serializer = ManufacturerCatalogProductSerializer(
+            product, context=self.get_serializer_context()
+        )
+        return Response(serializer.data)
+
+    def partial_update(self, request, *args, **kwargs):
+        self.require_owner()
+        product = get_object_or_404(self._queryset(), pk=kwargs.get("pk"))
+        serializer = ManufacturerCatalogProductSerializer(
+            product,
+            data=request.data,
+            partial=True,
+            context=self.get_serializer_context(),
+        )
+        serializer.is_valid(raise_exception=True)
+        try:
+            with transaction.atomic():
+                serializer.save()
+        except IntegrityError:
+            raise ValidationError(
+                {"barcode": "این بارکد قبلاً در کاتالوگ این تولیدکننده ثبت شده است."}
+            )
+        return Response(serializer.data)
+
+
+class ManufacturerCategoryListView(ManufacturerAccessMixin, generics.GenericAPIView):
+    def get(self, request, *args, **kwargs):
+        rows = Category.objects.order_by("name").values("id", "name")
+        return Response(list(rows))
 
 
 class ManufacturerPriceListViewSet(ManufacturerAccessMixin, viewsets.GenericViewSet):
@@ -328,6 +368,18 @@ def build_invitation_url(token: str) -> str:
 
 
 class InvitationCreateView(ManufacturerAccessMixin, generics.GenericAPIView):
+    def get(self, request, *args, **kwargs):
+        queryset = self.manufacturer.invitations.all()
+        target_type = (request.query_params.get("target_type") or "").strip()
+        if target_type:
+            queryset = queryset.filter(target_type=target_type)
+        target_id = (request.query_params.get("target_id") or "").strip()
+        if target_id:
+            queryset = queryset.filter(target_id=target_id)
+        page = self.paginate_queryset(queryset)
+        serializer = InvitationSerializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
+
     def post(self, request, *args, **kwargs):
         self.require_owner()
         serializer = InvitationCreateSerializer(
@@ -406,6 +458,10 @@ class InvitationAcceptView(generics.GenericAPIView):
                 raise ValidationError({"detail": "این دعوت‌نامه قبلاً استفاده شده است."})
             if invitation.expires_at <= timezone.now():
                 raise ValidationError({"detail": "مدت اعتبار این دعوت‌نامه به پایان رسیده است."})
+            if not invitation.manufacturer.is_active:
+                raise ValidationError(
+                    {"detail": "فعالیت این تولیدکننده متوقف شده است."}
+                )
 
             if invitation.target_type == Invitation.TargetType.DISTRIBUTOR:
                 link = (
@@ -425,11 +481,27 @@ class InvitationAcceptView(generics.GenericAPIView):
                 allowed_roles = {choice for choice, _label in DistributorEmployee.Role.choices}
                 if role_value not in allowed_roles:
                     role_value = DistributorEmployee.Role.SALES
-                DistributorEmployee.objects.get_or_create(
+                DistributorEmployee.objects.update_or_create(
                     distributor=distributor,
                     user=request.user,
                     defaults={"role": role_value, "is_active": True},
                 )
+            else:
+                business = (
+                    Business.objects.filter(pk=int(invitation.target_id)).first()
+                    if str(invitation.target_id).isdigit()
+                    else None
+                )
+                if business is None:
+                    raise ValidationError(
+                        {"detail": "کسب‌وکار هدف این دعوت‌نامه پیدا نشد."}
+                    )
+                if business.owner_id != request.user.id:
+                    raise ValidationError(
+                        {
+                            "detail": "این دعوت‌نامه برای کسب‌وکار حساب دیگری صادر شده است؛ با حساب مدیر آن کسب‌وکار وارد شوید."
+                        }
+                    )
             invitation.use_count += 1
             invitation.used_at = timezone.now()
             invitation.save(update_fields=["use_count", "used_at"])

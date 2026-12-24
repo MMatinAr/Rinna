@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     ManufacturerCatalogProductViewSet,
+    ManufacturerCategoryListView,
     ManufacturerDashboardView,
     ManufacturerDistributorViewSet,
     ManufacturerPriceListViewSet,
@@ -16,9 +17,21 @@ urlpatterns = [
         name="manufacturer-dashboard",
     ),
     path(
+        "catalog/categories/",
+        ManufacturerCategoryListView.as_view(),
+        name="manufacturer-catalog-categories",
+    ),
+    path(
         "catalog/products/",
         ManufacturerCatalogProductViewSet.as_view({"get": "list", "post": "create"}),
         name="manufacturer-catalog-products",
+    ),
+    path(
+        "catalog/products/<int:pk>/",
+        ManufacturerCatalogProductViewSet.as_view(
+            {"get": "retrieve", "patch": "partial_update"}
+        ),
+        name="manufacturer-catalog-product-detail",
     ),
     path(
         "prices/",

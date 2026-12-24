@@ -100,6 +100,17 @@ class ManufacturerAccessTests(ManufacturerTestBase):
 
 
 class ManufacturerDashboardTests(ManufacturerTestBase):
+    def test_dashboard_reports_manufacturer_info_and_role(self):
+        self.login(self.owner)
+        response = self.client.get(reverse("manufacturer-dashboard"))
+        data = response.json()
+        self.assertEqual(data["manufacturer"]["id"], self.manufacturer.id)
+        self.assertEqual(data["manufacturer"]["name"], "کارخانهٔ نمونه")
+        self.assertTrue(data["is_owner"])
+        self.login(self.staff)
+        response = self.client.get(reverse("manufacturer-dashboard"))
+        self.assertFalse(response.json()["is_owner"])
+
     def test_dashboard_shows_real_counts_and_zero_order_metrics(self):
         active_dist = Distributor.objects.create(
             owner=self.outsider,
@@ -230,6 +241,72 @@ class ManufacturerCatalogTests(ManufacturerTestBase):
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_categories_list_returns_raw_array(self):
+        self.login(self.staff)
+        response = self.client.get(reverse("manufacturer-catalog-categories"))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        payload = response.json()
+        self.assertIsInstance(payload, list)
+        names = {row["name"] for row in payload}
+        self.assertIn(self.category.name, names)
+
+    def test_owner_can_patch_product_but_staff_cannot(self):
+        product = ManufacturerCatalogProduct.objects.create(
+            manufacturer=self.manufacturer,
+            name="قهوهٔ کنیا",
+            barcode="KE-1",
+            category=self.category,
+            packaging="کیسه",
+            base_price=1000,
+        )
+        url = reverse("manufacturer-catalog-product-detail", args=[product.id])
+        self.login(self.owner)
+        response = self.client.patch(url, {"base_price": 2500}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.json()["base_price"], 2500)
+        product.refresh_from_db()
+        self.assertEqual(product.base_price, 2500)
+        self.login(self.staff)
+        response = self.client.patch(url, {"base_price": 3000}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        product.refresh_from_db()
+        self.assertEqual(product.base_price, 2500)
+
+    def test_patch_rejects_foreign_product_and_duplicate_barcode(self):
+        ManufacturerCatalogProduct.objects.create(
+            manufacturer=self.manufacturer,
+            name="موجود",
+            barcode="DUP-1",
+            category=self.category,
+            packaging="کیسه",
+        )
+        product = ManufacturerCatalogProduct.objects.create(
+            manufacturer=self.manufacturer,
+            name="دوم",
+            barcode="DUP-2",
+            category=self.category,
+            packaging="کیسه",
+        )
+        foreign = ManufacturerCatalogProduct.objects.create(
+            manufacturer=self.other_manufacturer,
+            name="بیگانه",
+            category=self.category,
+            packaging="کیسه",
+        )
+        self.login(self.owner)
+        response = self.client.patch(
+            reverse("manufacturer-catalog-product-detail", args=[product.id]),
+            {"barcode": "DUP-1"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        response = self.client.patch(
+            reverse("manufacturer-catalog-product-detail", args=[foreign.id]),
+            {"name": "تغییر"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_missing_required_fields_are_rejected(self):
         self.login(self.owner)
@@ -862,18 +939,83 @@ class InvitationTests(ManufacturerTestBase):
             {"target_type": "business-owner", "target_id": str(business.id)},
             format="json",
         ).json()["token"]
-        self.login(self.accepter)
         accept_url = reverse("invitation-token-accept", args=[token])
+
+        # Another account cannot consume an invitation issued for this business.
+        self.login(self.accepter)
+        response = self.client.post(accept_url)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        invitation = Invitation.objects.get()
+        self.assertIsNone(invitation.used_at)
+
+        self.login(self.outsider)
         response = self.client.post(accept_url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.json()["target_type"], "business-owner")
+        self.assertEqual(response.json()["target_id"], str(business.id))
         invitation = Invitation.objects.get()
         self.assertEqual(invitation.status, "used")
         self.assertFalse(
-            DistributorEmployee.objects.filter(user=self.accepter).exists()
+            DistributorEmployee.objects.filter(user=self.outsider).exists()
         )
         response = self.client.post(accept_url)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_invitation_accept_reactivates_existing_inactive_employee(self):
+        self.login(self.owner)
+        token = self.client.post(
+            reverse("invitation-create"),
+            {
+                "target_type": "distributor",
+                "target_id": str(self.distributor.id),
+                "role": "warehouse",
+            },
+            format="json",
+        ).json()["token"]
+        DistributorEmployee.objects.create(
+            distributor=self.distributor,
+            user=self.accepter,
+            role=DistributorEmployee.Role.SALES,
+            is_active=False,
+        )
+        self.login(self.accepter)
+        response = self.client.post(
+            reverse("invitation-token-accept", args=[token])
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        member = DistributorEmployee.objects.get(
+            distributor=self.distributor, user=self.accepter
+        )
+        self.assertTrue(member.is_active)
+        self.assertEqual(member.role, DistributorEmployee.Role.WAREHOUSE)
+
+    def test_list_invitations_is_scoped_and_filterable(self):
+        self.create_distributor_invitation()
+        Invitation.objects.create(
+            manufacturer=self.other_manufacturer,
+            target_type="distributor",
+            target_id="999",
+            token_hash="x" * 64,
+            expires_at=timezone.now() + timedelta(hours=1),
+            created_by=self.other_owner,
+        )
+        self.login(self.staff)
+        response = self.client.get(reverse("invitation-create"))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        payload = response.json()
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["results"][0]["target_id"], str(self.distributor.id))
+        self.assertNotIn("token", payload["results"][0])
+
+        response = self.client.get(
+            reverse("invitation-create"),
+            {"target_type": "distributor", "target_id": str(self.distributor.id)},
+        )
+        self.assertEqual(response.json()["count"], 1)
+        response = self.client.get(
+            reverse("invitation-create"), {"target_id": "999"}
+        )
+        self.assertEqual(response.json()["count"], 0)
 
     def test_expired_invitation_cannot_be_accepted(self):
         token = self.create_distributor_invitation().json()["token"]

@@ -18,13 +18,12 @@ type AcceptInviteResponse = {
   detail?: string;
 };
 
-type Phase = "checking" | "manufacturer" | "cafe" | "error";
+type Phase = "checking" | "manufacturer" | "cafe";
 
 export default function InvitationLanding() {
   const token = window.location.pathname.split("/").filter(Boolean)[1] || "";
   const [phase, setPhase] = useState<Phase>(token ? "checking" : "cafe");
   const [manufacturerInvite, setManufacturerInvite] = useState<InvitationLookup | null>(null);
-  const [loadError, setLoadError] = useState("");
   const [acceptBusy, setAcceptBusy] = useState(false);
   const [acceptError, setAcceptError] = useState("");
   const [password, setPassword] = useState("");
@@ -46,10 +45,10 @@ export default function InvitationLanding() {
           setPhase("cafe");
         }
       })
-      .catch((caught) => {
+      .catch(() => {
+        // If the manufacturer lookup is unavailable, keep the café invitation flow as before.
         if (cancelled) return;
-        setLoadError(caught instanceof Error ? caught.message : "بررسی دعوت‌نامه ناموفق بود.");
-        setPhase("error");
+        setPhase("cafe");
       });
     return () => { cancelled = true; };
   }, [token]);
@@ -65,7 +64,9 @@ export default function InvitationLanding() {
     setAcceptError("");
     try {
       const result = await acceptInvitation(token);
-      window.location.href = result.target_type === "distributor" ? "/distributor" : "/business/";
+      window.location.href = result.target_type === "distributor"
+        ? "/distributor"
+        : `/business/${encodeURIComponent(result.target_id)}`;
     } catch (caught) {
       setAcceptError(caught instanceof Error ? caught.message : "پذیرش دعوت‌نامه ناموفق بود.");
       setAcceptBusy(false);
@@ -113,11 +114,6 @@ export default function InvitationLanding() {
       {!token && <p>شناسه دعوت در نشانی وجود ندارد. از لینک کامل ارسالی مدیر کافه یا تولیدکننده استفاده کن.</p>}
 
       {token && phase === "checking" && <p>در حال بررسی دعوت‌نامه…</p>}
-
-      {token && phase === "error" && <>
-        <p>بررسی دعوت‌نامه با خطا روبه‌رو شد.</p>
-        <p className="rinna-invitation-error" role="alert">{loadError}</p>
-      </>}
 
       {token && phase === "manufacturer" && manufacturerInvite && <>
         <p>

@@ -32,6 +32,21 @@ export type InvitationAcceptance = {
   target_name: string;
 };
 
+export type InvitationRecord = {
+  id: number;
+  target_type: InvitationTargetType;
+  target_id: string;
+  target_name: string;
+  role: string;
+  status: InvitationStatus;
+  max_uses: number;
+  use_count: number;
+  expires_at: string;
+  used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+};
+
 export type CreateInvitationInput = {
   targetType: InvitationTargetType;
   targetId: string;
@@ -74,6 +89,20 @@ export async function createInvitation(input: CreateInvitationInput): Promise<Cr
   });
   if (!response.ok) throw new Error(await readApiError(response, "ساخت دعوت‌نامه ناموفق بود."));
   return (await response.json()) as CreatedInvitation;
+}
+
+/** Lists this manufacturer's invitations. Tokens are hashed server-side, so URLs are never returned here. */
+export async function listInvitations(
+  params: { targetType?: InvitationTargetType; targetId?: string } = {},
+): Promise<InvitationRecord[]> {
+  const query = new URLSearchParams();
+  if (params.targetType) query.set("target_type", params.targetType);
+  if (params.targetId) query.set("target_id", params.targetId);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  const response = await cafeApiFetch(`/invitations/${suffix}`);
+  if (!response.ok) throw new Error(await readApiError(response, "دریافت فهرست دعوت‌نامه‌ها ناموفق بود."));
+  const payload = (await response.json()) as { results?: InvitationRecord[] } | InvitationRecord[];
+  return Array.isArray(payload) ? payload : payload.results ?? [];
 }
 
 export async function revokeInvitation(id: number): Promise<void> {

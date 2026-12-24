@@ -1,14 +1,17 @@
+import { useEffect, useState } from "react";
 import {
   useAddDistributorMutation,
   useCreateCatalogProductMutation,
   useGetAvailableDistributorsQuery,
   useGetCatalogProductsQuery,
+  useGetCategoriesQuery,
   useGetDeliveryRegionsQuery,
   useGetDistributorsQuery,
   useGetManufacturerOverviewQuery,
   useGetPriceListsQuery,
   usePublishPriceListMutation,
   useRemoveDistributorMutation,
+  useUpdateCatalogProductMutation,
   type CatalogProduct,
   type DeliveryRegion,
   type Distributor,
@@ -45,6 +48,8 @@ export type ManufacturerRegionView = {
 };
 
 const emptyOverview: ManufacturerOverview = {
+  manufacturer: null,
+  is_owner: false,
   active_distributors: 0,
   approved_distributors: 0,
   orders_today: 0,
@@ -57,6 +62,8 @@ const emptyOverview: ManufacturerOverview = {
 };
 
 const mockOverview: ManufacturerOverview = {
+  manufacturer: { id: 1, name: "گروه تولیدی کاله", city: "تهران", province: "تهران" },
+  is_owner: true,
   active_distributors: 12,
   approved_distributors: 14,
   orders_today: 298,
@@ -122,17 +129,31 @@ const toDistributorView = (distributor: Distributor): ManufacturerDistributorVie
   status: distributorStatus(distributor.status),
 });
 
+const LIST_PAGE_SIZE = 100;
+
 export function useManufacturerData(search: string) {
   const isMock = import.meta.env.VITE_MANUFACTURER_DATA_MODE !== "api";
+  // Avoid one catalog request per keystroke while the user types a search term.
+  const [debouncedSearch, setDebouncedSearch] = useState(search);
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedSearch(search), 300);
+    return () => window.clearTimeout(id);
+  }, [search]);
+
   const overviewQuery = useGetManufacturerOverviewQuery(undefined, { skip: isMock });
-  const productsQuery = useGetCatalogProductsQuery({ search }, { skip: isMock });
+  const productsQuery = useGetCatalogProductsQuery(
+    { search: debouncedSearch.trim(), page_size: LIST_PAGE_SIZE },
+    { skip: isMock },
+  );
   // The dashboard filters distributors client-side; keeping this list unfiltered
   // keeps counts and the "available distributors" exclusion accurate while typing.
-  const distributorsQuery = useGetDistributorsQuery(undefined, { skip: isMock });
+  const distributorsQuery = useGetDistributorsQuery({ page_size: LIST_PAGE_SIZE }, { skip: isMock });
   const availableDistributorsQuery = useGetAvailableDistributorsQuery(undefined, { skip: isMock });
-  const regionsQuery = useGetDeliveryRegionsQuery(undefined, { skip: isMock });
-  const pricesQuery = useGetPriceListsQuery(undefined, { skip: isMock });
+  const regionsQuery = useGetDeliveryRegionsQuery({ page_size: LIST_PAGE_SIZE }, { skip: isMock });
+  const pricesQuery = useGetPriceListsQuery({ page_size: LIST_PAGE_SIZE }, { skip: isMock });
+  const categoriesQuery = useGetCategoriesQuery(undefined, { skip: isMock });
   const [createProduct, createProductState] = useCreateCatalogProductMutation();
+  const [updateProduct, updateProductState] = useUpdateCatalogProductMutation();
   const [publishPrices, publishPricesState] = usePublishPriceListMutation();
   const [addDistributor, addDistributorState] = useAddDistributorMutation();
   const [removeDistributor, removeDistributorState] = useRemoveDistributorMutation();
@@ -144,9 +165,10 @@ export function useManufacturerData(search: string) {
   const networkDistributorIds = new Set(distributorRows.map((item) => item.distributor_id));
   const availableDistributors = isMock
     ? []
-    : (availableDistributorsQuery.data?.results ?? []).filter(
+    : (availableDistributorsQuery.data ?? []).filter(
         (item) => !networkDistributorIds.has(item.id),
       );
+  const categories = isMock ? [] : categoriesQuery.data ?? [];
   const regions = (isMock ? mockRegions : regionsQuery.data?.results ?? []).map((region) => ({
     id: region.id,
     name: region.name,
@@ -179,14 +201,17 @@ export function useManufacturerData(search: string) {
     regions,
     priceLists,
     availableDistributors,
+    categories,
     isLoading,
     isLoadingAvailableDistributors: !isMock && availableDistributorsQuery.isLoading,
     hasError,
     isCreatingProduct: createProductState.isLoading,
+    isUpdatingProduct: updateProductState.isLoading,
     isPublishingPrices: publishPricesState.isLoading,
     isAddingDistributor: addDistributorState.isLoading,
     isRemovingDistributor: removeDistributorState.isLoading,
     createProduct,
+    updateProduct,
     publishPrices,
     addDistributor,
     removeDistributor,

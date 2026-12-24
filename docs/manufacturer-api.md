@@ -23,15 +23,19 @@ All endpoints are authenticated and scoped to the signed-in manufacturer's permi
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/manufacturer/dashboard/` | Network overview metrics |
+| GET | `/manufacturer/dashboard/` | Network overview metrics plus `manufacturer` (`id`, `name`, `city`, `province`) and `is_owner` |
+| GET | `/manufacturer/catalog/categories/` | Product categories as a raw array (`[{ "id", "name" }]`, not paginated) |
 | GET | `/manufacturer/catalog/products/` | Official catalog, searchable and paginated |
 | POST | `/manufacturer/catalog/products/` | Create an official catalog product |
+| GET | `/manufacturer/catalog/products/<id>/` | Read one catalog product of this manufacturer |
+| PATCH | `/manufacturer/catalog/products/<id>/` | Update a catalog product (owner only; e.g. `base_price`, `status`, `barcode`) |
 | GET | `/manufacturer/prices/` | Price-list versions and history |
 | POST | `/manufacturer/prices/publish/` | Publish a central price list |
 | GET | `/manufacturer/distributors/` | Authorized distributors in this network |
 | POST | `/manufacturer/distributors/` | Add an active distributor (`{ "distributor_id": number }`) to this network |
 | DELETE | `/manufacturer/distributors/<id>/` | Remove a distributor link from this network |
 | GET | `/manufacturer/regions/` | Delivery regions and their distributor coverage |
+| GET | `/invitations/` | Paginated list of this manufacturer's invitations (no token or URL); optional `target_type` and `target_id` filters |
 | POST | `/invitations/` | Create a single-use invitation (`distributor` or `business-owner`) |
 | DELETE | `/invitations/<id>/` | Revoke a pending invitation of this manufacturer |
 | GET | `/invitations/token/<token>/` | Public lookup of an invitation status |
@@ -59,7 +63,7 @@ Each row of `/manufacturer/distributors/` includes `id` (the manufacturer–dist
 }
 ```
 
-The create response includes the invitation record plus `token` and `url` (`<FRONTEND_BASE_URL>/invite/<token>`) once; only the SHA-256 hash is stored. Tokens expire after 24 hours and are single-use. For `distributor`, the target must be an active distributor in this manufacturer's network and acceptance creates (or keeps) a `DistributorEmployee` with the invitation role; for `business-owner`, acceptance records the token consumption without creating distributor membership.
+The create response includes the invitation record plus `token` and `url` (`<FRONTEND_BASE_URL>/invite/<token>`) once; only the SHA-256 hash is stored. Tokens expire after 24 hours and are single-use. For `distributor`, the target must be an active distributor in this manufacturer's network and acceptance creates or reactivates a `DistributorEmployee` with the invitation role; for `business-owner`, only the owner account of the target business can accept (other accounts get `400` without consuming the token), the token is consumed, and the response includes `target_id` so the frontend opens `/business/<target_id>`; no distributor membership is created. Invitations of an inactive manufacturer cannot be accepted.
 
 ## Important business rules
 
@@ -99,4 +103,4 @@ The create response includes the invitation record plus `token` and `url` (`<FRO
 
 ## Integration note
 
-The backend app `apps.manufacturers` implements the manufacturer routes and the invitation routes above. The frontend service layer sends the backend JWT (`Authorization: Bearer`) from the saved auth session. The manufacturer dashboard reads its tables from the service when `VITE_MANUFACTURER_DATA_MODE=api`, creates and revokes distributor invitations through `/invitations/`, and the `/invite/<token>` landing page resolves manufacturer invitations through `/invitations/token/<token>/` before falling back to the café invitation flow. Components should continue depending on the service layer rather than raw endpoint details.
+The backend app `apps.manufacturers` implements the manufacturer routes and the invitation routes above. The frontend service layer sends the backend JWT (`Authorization: Bearer`) from the saved auth session. The manufacturer dashboard reads its tables from the service when `VITE_MANUFACTURER_DATA_MODE=api`, lets the owner create/edit catalog products, change base prices and publish price lists, creates and revokes distributor invitations through `/invitations/`, and the `/invite/<token>` landing page resolves manufacturer invitations through `/invitations/token/<token>/` before falling back to the café invitation flow when the lookup fails. Components should continue depending on the service layer rather than raw endpoint details. When `VITE_API_BASE_URL` is empty the frontend sends same-origin requests and the Vite dev proxy forwards `/manufacturer` and `/invitations` to the backend.
