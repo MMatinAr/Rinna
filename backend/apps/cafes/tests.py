@@ -10441,3 +10441,64 @@ class RoasteryImageCleanupTests(APITestCase):
                 roastery.delete()
             self.assertFalse(os.path.exists(second_avatar))
 
+
+class WorkspaceListTests(CafeApiTestCase):
+    url = reverse("cafe-workspaces")
+
+    def test_anonymous_request_is_rejected(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_user_without_membership_gets_empty_list(self):
+        self.authenticate(self.outsider)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+    def test_returns_only_active_workspaces_with_managers_first(self):
+        user = User.objects.create_user(
+            username="multi_workspace", password="Multi-pass-2026"
+        )
+        CafeEmployee.objects.create(
+            cafe=self.cafe, user=user, role=CafeEmployee.Role.CASHIER
+        )
+        second_cafe = Cafe.objects.create(
+            name="کافه دوم", slug="second-cafe", city="تهران"
+        )
+        CafeEmployee.objects.create(
+            cafe=second_cafe, user=user, role=CafeEmployee.Role.MANAGER
+        )
+        suspended_cafe = Cafe.objects.create(
+            name="کافه تعلیق‌شده",
+            slug="suspended-cafe",
+            city="تهران",
+            status=Cafe.Status.SUSPENDED,
+        )
+        CafeEmployee.objects.create(
+            cafe=suspended_cafe, user=user, role=CafeEmployee.Role.MANAGER
+        )
+        inactive_membership_cafe = Cafe.objects.create(
+            name="کافه سوم", slug="third-cafe", city="تهران"
+        )
+        CafeEmployee.objects.create(
+            cafe=inactive_membership_cafe,
+            user=user,
+            role=CafeEmployee.Role.MANAGER,
+            is_active=False,
+        )
+        self.authenticate(user)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data,
+            [
+                {"slug": "second-cafe", "name": "کافه دوم", "role": "manager"},
+                {"slug": "sample-cafe", "name": "کافه نمونه", "role": "cashier"},
+            ],
+        )
+

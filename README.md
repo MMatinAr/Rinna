@@ -52,10 +52,10 @@ Open the local URL printed by Vite.
 Create a local `.env` file if you have a running API:
 
 ```env
-VITE_API_BASE_URL=http://localhost:8000/api/v1
+VITE_API_BASE_URL=http://localhost:8000
 ```
 
-If `VITE_API_BASE_URL` is not set, the frontend uses the default above. The repository does not currently include the backend implementation, so API-backed functionality requires a separately running service. Some screens may show sample/demo data when API data is unavailable.
+The backend mounts each app at its own root and does not use a shared `/api/v1` prefix. If `VITE_API_BASE_URL` is not set, the frontend falls back to same-origin requests that the Vite development proxy forwards to the backend. The Django backend lives in `backend/` and must be running separately. Some screens may show visibly disclosed sample/demo data when API data is unavailable.
 
 ## Available scripts
 
@@ -78,7 +78,7 @@ There is currently no test script defined in `package.json`.
 - `frontend/src/main.tsx` — React entry point and Redux provider.
 - `frontend/src/App.tsx` — top-level page selection.
 - `frontend/src/components/` — landing page and manufacturer UI components.
-- `frontend/src/services/cafeApi.ts` — marketplace, supplier and lead API definitions.
+- `frontend/src/services/cafeApiClient.ts` - authenticated backend API client.
 - `frontend/src/services/manufacturerApi.ts` — manufacturer API definitions and data types.
 - `frontend/src/store/` — Redux store, hooks and UI state.
 - `frontend/src/data/` — demo/reference data.
@@ -88,7 +88,7 @@ There is currently no test script defined in `package.json`.
 
 ## API and data boundaries
 
-The frontend API layer uses RTK Query and defaults to `http://localhost:8000/api/v1`. The manufacturer API documentation describes a proposed contract; it is not evidence that the corresponding backend endpoints are deployed.
+The backend serves each app from the root without a shared `/api/v1` prefix; configure `VITE_API_BASE_URL=http://localhost:8000` or rely on the Vite development proxy. The manufacturer API documentation describes a proposed contract; it is not evidence that the corresponding backend endpoints are deployed.
 
 Before production use, the project still needs a real backend and database, authentication, server-side role/tenant authorization, validated order and inventory workflows, secure handling of user data, and automated integration tests. Demo values must be visibly distinguished from live values.
 

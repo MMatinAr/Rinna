@@ -16,7 +16,7 @@ class ArticleHTMLSanitizer(HTMLParser):
             return
         if tag == "a":
             href = next((value for key, value in attrs if key == "href"), "") or ""
-            if href.startswith(("http://", "https://", "mailto:", "/", "#")):
+            if href.startswith(("http://", "https://", "mailto:", "#")) or (href.startswith("/") and not href.startswith("//")):
                 self.parts.append(f'<a href="{escape(href, quote=True)}" rel="nofollow noopener">')
             else:
                 self.parts.append("<a>")

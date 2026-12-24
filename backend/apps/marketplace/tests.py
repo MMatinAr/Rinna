@@ -1,7 +1,9 @@
+from django.test import SimpleTestCase
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from .article_sanitizer import sanitize_article_html
 from .models import Category, Product, Supplier
 
 
@@ -86,4 +88,22 @@ class MarketplaceApiTests(APITestCase):
         self.assertEqual(len(response.json()), 2)
         self.assertEqual(
             set(response.json()[0].keys()), {"id", "name", "description", "image_url"}
+        )
+
+
+class ArticleHtmlSanitizerTests(SimpleTestCase):
+    def test_protocol_relative_links_are_stripped(self):
+        self.assertEqual(
+            sanitize_article_html('<p><a href="//evil.example/x">link</a></p>'),
+            "<p><a>link</a></p>",
+        )
+
+    def test_safe_links_keep_href(self):
+        self.assertEqual(
+            sanitize_article_html('<a href="https://example.com/a">x</a>'),
+            '<a href="https://example.com/a" rel="nofollow noopener">x</a>',
+        )
+        self.assertEqual(
+            sanitize_article_html('<a href="/coffeeMarket">x</a>'),
+            '<a href="/coffeeMarket" rel="nofollow noopener">x</a>',
         )

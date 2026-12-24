@@ -1,4 +1,5 @@
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
+import { cafeApiBase, getBackendAuthSession } from "./cafeApiClient";
 
 /**
  * Manufacturer API contract.
@@ -91,8 +92,8 @@ export interface ListQuery {
   status?: ApiStatus;
 }
 
-// بک‌اند هر اپ را در ریشه سوار می‌کند و پیشوند /api/v1 ندارد.
-const baseUrl = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+// بک‌اند هر اپ را در ریشه سوار می‌کند؛ اگر نشانی قدیمی /api/v1 داشته باشد حذف می‌شود.
+const baseUrl = import.meta.env.VITE_API_BASE_URL ? cafeApiBase : "http://localhost:8000";
 
 export const manufacturerApi = createApi({
   reducerPath: "manufacturerApi",
@@ -100,6 +101,8 @@ export const manufacturerApi = createApi({
     baseUrl,
     prepareHeaders: (headers) => {
       headers.set("Accept", "application/json");
+      const session = getBackendAuthSession();
+      if (session?.access) headers.set("Authorization", `Bearer ${session.access}`);
       return headers;
     },
   }),

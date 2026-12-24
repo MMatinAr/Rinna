@@ -698,6 +698,80 @@ class RegistrationAndEmailTests(APITestCase):
             new_code = self.verify(challenge_id, "5678")
             self.assertEqual(new_code.status_code, status.HTTP_200_OK, new_code.data)
 
+    def test_resend_cooldown_steps_up_and_caps_at_thirty_minutes(self):
+        self.assertEqual(
+            account_services.registration_resend_cooldown(0), timedelta(seconds=30)
+        )
+        self.assertEqual(
+            account_services.registration_resend_cooldown(1), timedelta(seconds=60)
+        )
+        self.assertEqual(
+            account_services.registration_resend_cooldown(2), timedelta(seconds=120)
+        )
+        self.assertEqual(
+            account_services.registration_resend_cooldown(3), timedelta(seconds=240)
+        )
+        self.assertEqual(
+            account_services.registration_resend_cooldown(5), timedelta(seconds=960)
+        )
+        self.assertEqual(
+            account_services.registration_resend_cooldown(6), timedelta(minutes=30)
+        )
+        self.assertEqual(
+            account_services.registration_resend_cooldown(20), timedelta(minutes=30)
+        )
+
+    def test_each_resend_increases_the_required_wait(self):
+        with patch.object(
+            account_services, "_generate_code", side_effect=["1234", "5678", "9012"]
+        ):
+            start = self.register()
+            challenge_id = start.data["challenge_id"]
+            resend_url = reverse("auth-register-resend")
+
+            RegistrationChallenge.objects.filter(challenge_id=challenge_id).update(
+                last_sent_at=timezone.now() - timedelta(seconds=31)
+            )
+            first = self.client.post(
+                resend_url, {"challenge_id": challenge_id}, format="json"
+            )
+            self.assertEqual(first.status_code, status.HTTP_200_OK, first.data)
+            challenge = RegistrationChallenge.objects.get(challenge_id=challenge_id)
+            self.assertEqual(challenge.resend_count, 1)
+
+            blocked = self.client.post(
+                resend_url, {"challenge_id": challenge_id}, format="json"
+            )
+            self.assertEqual(blocked.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("detail", blocked.data)
+
+            # After the first resend the wait doubles to 60 seconds.
+            RegistrationChallenge.objects.filter(challenge_id=challenge_id).update(
+                last_sent_at=timezone.now() - timedelta(seconds=59)
+            )
+            still_blocked = self.client.post(
+                resend_url, {"challenge_id": challenge_id}, format="json"
+            )
+            self.assertEqual(still_blocked.status_code, status.HTTP_400_BAD_REQUEST)
+
+            RegistrationChallenge.objects.filter(challenge_id=challenge_id).update(
+                last_sent_at=timezone.now() - timedelta(seconds=61)
+            )
+            second = self.client.post(
+                resend_url, {"challenge_id": challenge_id}, format="json"
+            )
+            self.assertEqual(second.status_code, status.HTTP_200_OK, second.data)
+            challenge.refresh_from_db()
+            self.assertEqual(challenge.resend_count, 2)
+            self.assertEqual(
+                len(SmsMessage.objects.filter(phone="09121110000")), 3
+            )
+
+            third_blocked = self.client.post(
+                resend_url, {"challenge_id": challenge_id}, format="json"
+            )
+            self.assertEqual(third_blocked.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_resend_extends_an_expired_challenge(self):
         with patch.object(
             account_services, "_generate_code", side_effect=["1234", "5678"]

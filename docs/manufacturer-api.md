@@ -2,7 +2,9 @@
 
 This document is the frontend/backend integration contract for the RINNA manufacturer workspace.
 
-Base URL: `/api/v1` (configurable in the frontend with `VITE_API_BASE_URL`).\n\nThe manufacturer dashboard uses a switchable data adapter. By default it runs on local mock data. Set `VITE_MANUFACTURER_DATA_MODE=api` to enable the RTK Query endpoints; set it to `mock` (or omit it) to keep using mock data. See `.env.example`.
+Base URL: the backend origin configured in the frontend with `VITE_API_BASE_URL` (for example `http://localhost:8000`). There is no shared `/api/v1` prefix; Django mounts each app at its own root, and the frontend strips a trailing `/api/v1` if an older value is configured.
+
+The manufacturer dashboard uses a switchable data adapter. By default it runs on local mock data. Set `VITE_MANUFACTURER_DATA_MODE=api` to enable the RTK Query endpoints; set it to `mock` (or omit it) to keep using mock data. See `.env.example`.
 
 All endpoints are authenticated and scoped to the signed-in manufacturer's permitted brands and distribution network. The frontend does not send a manufacturer ID to select another tenant.
 
@@ -12,9 +14,10 @@ All endpoints are authenticated and scoped to the signed-in manufacturer's permi
 - Timestamps use ISO 8601 with timezone. Price-list effective dates use the calendar-date format `YYYY-MM-DD`.
 - List endpoints return: `{ "count": number, "next": string | null, "previous": string | null, "results": [] }`.
 - List endpoints support `search`, `page`, and `page_size`; apply `status` where relevant.
-- Prices are integer minor units and include an explicit currency (`IRR` or `IRT`). The backend and frontend must agree on the unit before production.
-- Errors should use a consistent JSON shape, preferably `{ "detail": "..." }` and field validation errors.
-- Mutations must enforce permissions and write audit history server-side.
+- Prices are integer Toman (`IRT`), matching `BusinessProduct.base_price`; responses include `currency: "IRT"`.
+- Errors use a consistent JSON shape (`{ "detail": "..." }` and field validation errors).
+- Mutations enforce permissions server-side: any active member can read, only the manufacturer owner can create products, publish prices, or create/revoke invitations.
+- Manufacturer staff and owners are resolved from the signed-in user's active membership (or direct ownership); another manufacturer's data is never visible.
 
 ## Endpoints
 
@@ -27,6 +30,24 @@ All endpoints are authenticated and scoped to the signed-in manufacturer's permi
 | POST | `/manufacturer/prices/publish/` | Publish a central price list |
 | GET | `/manufacturer/distributors/` | Authorized distributors in this network |
 | GET | `/manufacturer/regions/` | Delivery regions and their distributor coverage |
+| POST | `/invitations/` | Create a single-use invitation (`distributor` or `business-owner`) |
+| DELETE | `/invitations/<id>/` | Revoke a pending invitation of this manufacturer |
+| GET | `/invitations/token/<token>/` | Public lookup of an invitation status |
+| POST | `/invitations/token/<token>/accept/` | Authenticated acceptance; consumes the token atomically |
+
+### Invitation request example
+
+```json
+{
+  "target_type": "distributor",
+  "target_id": "12",
+  "target_name": "optional display name",
+  "role": "sales",
+  "max_uses": 1
+}
+```
+
+The create response includes the invitation record plus `token` and `url` (`<FRONTEND_BASE_URL>/invite/<token>`) once; only the SHA-256 hash is stored. Tokens expire after 24 hours and are single-use. For `distributor`, the target must be an active distributor in this manufacturer's network and acceptance creates (or keeps) a `DistributorEmployee` with the invitation role; for `business-owner`, acceptance records the token consumption without creating distributor membership.
 
 ## Important business rules
 
@@ -36,7 +57,10 @@ All endpoints are authenticated and scoped to the signed-in manufacturer's permi
 4. Publishing a price list must preserve previous versions and effective dates. Existing orders must retain their price snapshots.
 5. Product creation must validate duplicate barcodes and catalog permissions.
 6. The frontend contract does not imply that a distributor can accept or reject an already confirmed order.
-7. Inventory integration and order processing are intentionally outside this first manufacturer-panel API slice.
+7. Inventory integration and order processing are intentionally outside this first manufacturer-panel API slice; dashboard `orders_today`, `on_time_delivery_rate`, and `on_time_delivery_change` return `0` for now.
+8. Publishing a price list snapshots the current `base_price` of the selected products (or all active products when `product_ids` is empty), increments the version, and archives the previously active version without rewriting its items. A future `effective_from` creates a `scheduled` version.
+9. Regions and distributor coverage count only active distributor links whose distributor status is `active`; a pending distributor is reported as `needs_review` and excluded from coverage.
+10. `category_id` refers to `marketplace.Category`; the response includes the category name under `category`.
 
 ## Request examples
 
@@ -63,4 +87,4 @@ All endpoints are authenticated and scoped to the signed-in manufacturer's permi
 
 ## Integration note
 
-These routes and DTOs are a proposed contract for coordination, not a claim that backend endpoints already exist. If the backend developer uses different route names or response envelopes, update this service layer and this document; avoid scattering endpoint details through React components.
+The backend app `apps.manufacturers` implements the manufacturer routes and the invitation routes above. The frontend service layer sends the backend JWT (`Authorization: Bearer`) from the saved auth session. Invitation UI integration is intentionally left for a later step; components should continue depending on the service layer rather than raw endpoint details.

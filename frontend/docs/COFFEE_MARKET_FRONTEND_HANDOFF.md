@@ -1,9 +1,9 @@
 # RINNA Coffee Market — Frontend / Backend Handoff
 
-Status: frontend route and visual preview committed; API adapter and contract prepared; production API is not yet connected.
-Frontend branch: frontend
-Backend contract branch: backend
-Base API prefix: /api/v1
+Status: frontend routes connected to the Django backend; backend apps are mounted at their own roots and no shared `/api/v1` prefix is used.
+Frontend branch: backend
+Backend branch: backend
+API base URL: `http://localhost:8000` through `VITE_API_BASE_URL` (without any `/api/v1` prefix)
 
 ## 1. Product boundary
 
@@ -30,7 +30,7 @@ Coffee Market is a dedicated RINNA vertical, not a general wholesale marketplace
 | /coffeeMarket/articles/categories/:slug | Journal category |
 | /coffeeMarket/articles/:slug | Article detail |
 
-All routes currently use demo fixtures in CoffeeMarket.tsx. They are not live catalogue records and no order/payment is submitted. The typed HTTP adapter is in src/services/coffeeMarketApi.ts.
+The catalogue is loaded from `GET /market/roastery-products/` and `GET /market/roasteries/` through `src/services/coffeeMarketCatalog.ts`; articles are loaded from `GET /public/coffee-market/articles/` and `GET /public/coffee-market/articles/:slug/`. Buyer cart, orders and wishlist use the `/market/` buyer endpoints through their service modules. Demo products are used only as a visibly disclosed fallback when backend catalogue data is empty or unavailable. The old `src/services/coffeeMarketApi.ts` file no longer exists.
 
 ## 3. Domain data
 
@@ -72,30 +72,38 @@ The composition slider represents an Arabica target and the complementary Robust
 
 All active filters, search text, sorting and pagination cursor must be serializable in the URL. Refresh, back/forward navigation and shareable links must restore the same result set. Validate ranges server-side and reject impossible values.
 
-## 5. Proposed endpoints
+## 5. Implemented endpoints
+
+All paths below are mounted directly on the backend root; none use an `/api/v1` prefix.
 
 Public catalogue:
-- GET /api/v1/marketplace/coffee/products
-- GET /api/v1/marketplace/coffee/products/:slug
-- GET /api/v1/marketplace/coffee/roasteries
-- GET /api/v1/marketplace/coffee/roasteries/:slug
-- GET /api/v1/marketplace/coffee/roasteries/:slug/products
+- GET `/market/roasteries/`
+- GET `/market/roasteries/:slug/`
+- GET `/market/roastery-products/`
+- GET `/market/roastery-products/:id/`
+- GET `/market/roastery-products/:product_id/reviews/`
+- POST `/market/roastery-products/:product_id/reviews/`
+- GET `/market/roastery-shipping-methods/`
 
 Editorial:
-- GET /api/v1/content/coffee/articles
-- GET /api/v1/content/coffee/articles/:slug
-- GET /api/v1/content/coffee/article-categories
+- GET `/public/coffee-market/articles/`
+- GET `/public/coffee-market/articles/:slug/`
 
-Future transactional scope (not enabled in this frontend preview):
-- POST /api/v1/marketplace/coffee/enquiries
-- POST /api/v1/marketplace/coffee/orders
-- GET /api/v1/marketplace/coffee/orders/:orderId
+Editorial administration (authenticated staff):
+- GET and POST `/admin/coffee-market/articles/`
+- GET, PATCH, PUT and DELETE `/admin/coffee-market/articles/:id/`
 
-List response envelope:
-{ "data": [], "page": { "nextCursor": null, "hasMore": false, "total": 0 } }
+Buyer transactional (authenticated):
+- GET `/market/cart/`
+- POST `/market/cart/items/`
+- PATCH and DELETE `/market/cart/items/:id/`
+- GET and POST `/market/orders/`
+- GET `/market/orders/:id/`
+- POST `/market/orders/:id/cancel/`
+- GET and POST `/market/wishlist/`
+- DELETE `/market/wishlist/:product_id/`
 
-Resource response envelope: { "data": { ... } }.
-Error envelope: { "error": { "code": "COFFEE_PRODUCT_NOT_FOUND", "message": "...", "requestId": "..." } }.
+List endpoints return plain arrays where no pagination is configured, or the standard DRF page shape `{ "count": ..., "next": ..., "previous": ..., "results": [] }` when pagination is enabled. Error responses follow DRF conventions with `{ "detail": "..." }` or field-keyed validation errors.
 
 ## 6. SEO and rendering requirements
 
@@ -124,7 +132,7 @@ Every API-backed route must implement:
 - not-found state for missing/removed slug
 - forbidden/unpublished state without leaking private records
 - stale/cache state where relevant
-- cursor pagination and accessible filter controls
+- pagination and accessible filter controls
 
 Do not silently substitute demo products after an API error. Demo mode must be explicitly configured and visually disclosed. Keep API base URL in VITE_API_BASE_URL; use the typed adapter rather than calling fetch inside visual components.
 
@@ -142,14 +150,12 @@ Do not silently substitute demo products after an API error. Demo mode must be e
 
 ## 9. Integration sequence
 
-1. Backend publishes OpenAPI schemas for the DTOs and endpoints above.
-2. Frontend replaces local fixture arrays with coffeeMarketApi calls.
-3. Add RTK Query endpoints/cache tags if shared cache invalidation is required.
-4. Connect roastery moderation and publication status.
-5. Connect enquiries/order lifecycle only after product owner approves transactional scope.
-6. Add SSR/SSG/prerender and generated sitemap before SEO launch.
-7. Run API contract, authorization, composition-filter, pagination, SEO and end-to-end tests.
+1. Keep this document aligned with the actual backend routes; no shared `/api/v1` prefix exists.
+2. Keep API calls inside the typed service modules instead of adding `fetch` calls to visual components.
+3. Keep demo catalogue fallback visibly disclosed whenever backend data is empty or unavailable.
+4. Add SSR/prerender and a generated sitemap before SEO launch.
+5. Run API contract, authorization, composition-filter, pagination, SEO and end-to-end tests.
 
 ## 10. Current limitations
 
-The current branch is a functional visual/navigation prototype backed by hard-coded sample data. It does not authenticate roastery owners, moderate profiles, persist products, place orders, process payments, or guarantee crawlable server-rendered SEO. These are explicit backend/infrastructure handoff items, not implemented services.
+The frontend is connected to the backend for authentication, profiles, Coffee Market catalogue, articles, cart, orders and wishlist. Sample catalogue data remains only as a disclosed fallback. Server-rendered SEO/prerendering and a generated sitemap are still not implemented, and full payment processing is not part of the current flow.

@@ -16,9 +16,10 @@ const INVITATIONS_KEY = "rinna-invitation-drafts-v1";
 
 /**
  * Frontend preview only.
- * Production contract: POST /api/v1/invitations with targetType, targetId,
- * role and maxUses=1. The server must mint, hash, expire and atomically consume
- * the token. Never trust this browser-generated token for authentication.
+ * Proposed production contract (not yet implemented in the backend): POST /invitations
+ * with targetType, targetId, role and maxUses=1; paths have no /api/v1 prefix.
+ * The server must mint, hash, expire and atomically consume the token. Never
+ * trust this browser-generated token for authentication.
  */
 export function createInvitationPreview(targetType: InvitationTargetType, targetId: string, targetName: string) {
   if (!globalThis.crypto?.getRandomValues) {
@@ -56,7 +57,7 @@ export function readInvitationPreviews(): InvitationDraft[] {
   } catch { return []; }
 }
 
-/** Local preview only. Production must call DELETE /api/v1/invitations/:id. */
+/** Local preview only. Proposed production endpoint: DELETE /invitations/:id (not yet implemented). */
 export function revokeInvitationPreview(id: string): InvitationDraft | null {
   const records = readInvitationPreviews();
   const target = records.find(item => item.id === id);

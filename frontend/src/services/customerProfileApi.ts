@@ -18,7 +18,6 @@ export type AccountProfileInput = {
   first_name?: string;
   last_name?: string;
   email?: string;
-  phone?: string;
 };
 
 export type CustomerProfileInput = {
@@ -76,7 +75,7 @@ export function fetchAccountProfile(): Promise<BackendUser> {
   return profileRequest<BackendUser>("/auth/me/", {}, "دریافت اطلاعات حساب کاربری ناموفق بود.");
 }
 
-/** PATCH /auth/me/ — update name, email and phone of the signed-in account. */
+/** PATCH /auth/me/ - update name and email of the signed-in account (phone is read-only). */
 export function updateAccountProfile(input: AccountProfileInput): Promise<BackendUser> {
   return profileRequest<BackendUser>(
     "/auth/me/",
