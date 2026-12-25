@@ -179,26 +179,28 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
 
   const refreshBackend = useCallback(async () => {
     if (!backendMode) return;
-    try {
-      const [invoices, shiftRows, expenseRows, tableRows, profile, ingredientRows] = await Promise.all([
-        fetchCafeInvoices(backendSlug),
-        fetchCafeShifts(backendSlug),
-        fetchCafeExpenses(backendSlug),
-        fetchCafeTables(backendSlug),
-        fetchCafeProfile(backendSlug),
-        fetchCafeIngredients(backendSlug)
-      ]);
-      setTransactions(invoices.filter(invoice => invoice.status === "paid").map(invoice => mapBackendInvoiceToSale(invoice, "صندوق")));
-      setShifts(shiftRows.map(mapBackendShift));
-      setExpenses(expenseRows.filter(row => row.status !== "voided").map(mapBackendExpense));
-      setTables(tableRows.filter(row => row.is_active !== false).map(mapBackendTable));
-      setInventorySnapshot(ingredientRows.map(mapBackendIngredient));
-      if (profile?.name) setCafeName(profile.name);
-      if (profile?.brand_color && /^#[0-9a-fA-F]{6}$/.test(profile.brand_color)) setBrandColor(profile.brand_color);
-    } catch (error) {
-      setToast(errorText(error, "دریافت اطلاعات پنل از سرور ناموفق بود."));
+    // حسابدار و صاحب کافه هزینه‌ها را می‌خوانند؛ برای صندوق‌دار این مسیر بسته است.
+    const canReadExpenses = role === "owner" || role === "accountant";
+    const [invoices, shiftRows, expenseRows, tableRows, profile, ingredientRows] = await Promise.allSettled([
+      fetchCafeInvoices(backendSlug),
+      fetchCafeShifts(backendSlug),
+      canReadExpenses ? fetchCafeExpenses(backendSlug) : Promise.resolve(null),
+      fetchCafeTables(backendSlug),
+      fetchCafeProfile(backendSlug),
+      fetchCafeIngredients(backendSlug)
+    ]);
+    if (invoices.status === "fulfilled") setTransactions(invoices.value.filter(invoice => invoice.status === "paid").map(invoice => mapBackendInvoiceToSale(invoice, "صندوق")));
+    if (shiftRows.status === "fulfilled") setShifts(shiftRows.value.map(mapBackendShift));
+    if (expenseRows.status === "fulfilled" && expenseRows.value) setExpenses(expenseRows.value.filter(row => row.status !== "voided").map(mapBackendExpense));
+    if (tableRows.status === "fulfilled") setTables(tableRows.value.filter(row => row.is_active !== false).map(mapBackendTable));
+    if (ingredientRows.status === "fulfilled") setInventorySnapshot(ingredientRows.value.map(mapBackendIngredient));
+    if (profile.status === "fulfilled") {
+      if (profile.value?.name) setCafeName(profile.value.name);
+      if (profile.value?.brand_color && /^#[0-9a-fA-F]{6}$/.test(profile.value.brand_color)) setBrandColor(profile.value.brand_color);
     }
-  }, [backendMode, backendSlug]);
+    const failed = [invoices, shiftRows, expenseRows, tableRows, profile, ingredientRows].find(result => result.status === "rejected") as PromiseRejectedResult | undefined;
+    if (failed) setToast(errorText(failed.reason, "دریافت اطلاعات پنل از سرور ناموفق بود."));
+  }, [backendMode, backendSlug, role]);
 
   const mergeBackendMenu = useCallback(async () => {
     if (!backendMode) return;

@@ -79,6 +79,32 @@ export function updateCoffeeCartQuantity(productId: string, quantity: number) {
 }
 export function removeCoffeeCartItem(productId: string) { saveCoffeeCart(getCoffeeCart().filter(item => item.productId !== productId)); }
 export function clearCoffeeCart() { saveCoffeeCart([]); }
+/**
+ * Moves the guest browser cart into the signed-in server cart after login so
+ * the items chosen before signing in stay in the cart. Items that have no
+ * server variant stay in the browser cart for later.
+ */
+export async function mergeGuestCartIntoServerCart(): Promise<void> {
+  const scope = currentCoffeeCartScope();
+  if (!scope) return;
+  const guestItems = getCoffeeCart();
+  if (!guestItems.length) return;
+  const remaining: CoffeeCartItem[] = [];
+  let moved = 0;
+  for (const item of guestItems) {
+    if (!item.variantId) { remaining.push(item); continue; }
+    try {
+      await addCartItem(scope, item.variantId, item.quantity);
+      moved += 1;
+    } catch {
+      remaining.push(item);
+    }
+  }
+  if (moved) {
+    saveCoffeeCart(remaining);
+    emit();
+  }
+}
 export function getCoffeeOrders(): CoffeeOrder[] { return read(ORDERS_KEY, [] as CoffeeOrder[]); }
 export function getCoffeeOrder(id: string) { return getCoffeeOrders().find(order => order.id === id); }
 export function saveCoffeeOrder(order: CoffeeOrder) {

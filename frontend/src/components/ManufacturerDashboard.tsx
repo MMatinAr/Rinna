@@ -12,7 +12,7 @@ import RinnaSelect from "./RinnaSelect";
 import ManufacturerProductForm, { type ManufacturerProductDraft } from "./ManufacturerProductForm";
 import MoneyInput, { parseMoney, formatMoney } from "./MoneyInput";
 import { createInvitation, listInvitations, revokeInvitation } from "../data/invitations";
-import { apiErrorMessage } from "../services/cafeApiClient";
+import { apiErrorMessage, getBackendAuthSession } from "../services/cafeApiClient";
 import { confirmAction, notifyError, notifyMessage, notifySuccess } from "../utils/alerts";
 
 type Section = "overview" | "catalog" | "prices" | "distributors" | "regions";
@@ -43,6 +43,22 @@ const priceListStatusLabel = (status: "scheduled" | "active" | "archived") =>
   status === "active" ? "فعال" : status === "scheduled" ? "زمان‌بندی‌شده" : "بایگانی";
 
 export default function ManufacturerDashboard() {
+  // در حالت اتصال به سرویس، بدون ورود کاربر به صفحه ورود هدایت می‌شود.
+  const requiresAuth = import.meta.env.VITE_MANUFACTURER_DATA_MODE === "api";
+  const [authChecked, setAuthChecked] = useState(!requiresAuth);
+  useEffect(() => {
+    if (!requiresAuth) return;
+    if (!getBackendAuthSession()) {
+      window.location.replace("/login?next=%2Fmanufacturer");
+      return;
+    }
+    setAuthChecked(true);
+  }, [requiresAuth]);
+  if (!authChecked) return null;
+  return <ManufacturerWorkspace />;
+}
+
+function ManufacturerWorkspace() {
   const [section, setSection] = useState<Section>("overview");
   const [mobileNav, setMobileNav] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);

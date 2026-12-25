@@ -2,6 +2,7 @@ import {
   buildCoffeeAuthSession,
   saveCoffeeAuthSession
 } from "./coffeeMarketIdentity";
+import { mergeGuestCartIntoServerCart } from "./coffeeMarketCart";
 import {
   backendResendRegistration,
   backendVerifyRegistration
@@ -71,6 +72,7 @@ export async function verifyRegistrationCode(inputCode: string): Promise<{ retur
   });
   if (challenge.email) session.email = challenge.email;
   saveCoffeeAuthSession(session);
+  await mergeGuestCartIntoServerCart();
   clearRegistrationChallenge();
   return { returnTo: challenge.returnTo };
 }

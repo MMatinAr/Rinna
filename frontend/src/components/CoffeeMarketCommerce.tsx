@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import { ArrowLeft, ArrowRight, CheckCircle2, Coffee, KeyRound, Minus, Plus, ShoppingBag, Trash2, Truck, UserRound } from "lucide-react";
 import Footer from "./Footer";
 import Navbar from "./Navbar";
-import { clearCoffeeCart, getCoffeeCart, getCoffeeOrders, removeCoffeeCartItem, updateCoffeeCartQuantity, type CoffeeCartItem, type CoffeeOrder } from "../services/coffeeMarketCart";
+import { clearCoffeeCart, getCoffeeCart, getCoffeeOrders, mergeGuestCartIntoServerCart, removeCoffeeCartItem, updateCoffeeCartQuantity, type CoffeeCartItem, type CoffeeOrder } from "../services/coffeeMarketCart";
 import { cancelBackendOrder, createOrder, currentCoffeeCartScope, fetchOrder, fetchOrders, fetchShippingMethods, mapBackendOrder, removeCartItem, updateCartItem, useServerCart, type BackendOrder, type BackendShippingMethod } from "../services/coffeeMarketServerCart";
 import { getCoffeeAuthSession, loginCoffeeAccount, saveCoffeeAuthSession, startCoffeeBuyerRegistration, type CoffeeAccountRole, type CoffeeAuthSession } from "../services/coffeeMarketIdentity";
 import { fetchAccountProfile, fetchCustomerProfile, updateAccountProfile, updateCustomerProfile, type CustomerProfile } from "../services/customerProfileApi";
@@ -159,6 +159,7 @@ export function CoffeeAccountPage({ next = "/coffeeMarket/checkout" }: { next?: 
       if (mode === "login") {
         const session = await loginCoffeeAccount({ role, username, password });
         saveCoffeeAuthSession(session);
+        await mergeGuestCartIntoServerCart();
         window.location.replace(safeNext);
       } else if (role === "buyer") {
         const started = await startCoffeeBuyerRegistration({ username, password, fullName, phone });

@@ -6,6 +6,7 @@ import ContactCTA from "./ContactCTA";
 import { beginRegistrationVerification } from "../services/authVerification";
 import { backendLogin, cafeApiFetch, clearBackendAuthSession, readApiError } from "../services/cafeApiClient";
 import { loginCoffeeAccount, promoteManagerCoffeeSession, saveCoffeeAuthSession, startCoffeeBuyerRegistration } from "../services/coffeeMarketIdentity";
+import { mergeGuestCartIntoServerCart } from "../services/coffeeMarketCart";
 import { isSignedIn } from "../services/accountSync";
 
 export function ContactPage() {
@@ -61,6 +62,7 @@ export function AccountPage({ mode = "login" }: { mode?: "login" | "register" })
           try {
             const session = await promoteManagerCoffeeSession(await loginCoffeeAccount({ role: "buyer", username, password }));
             saveCoffeeAuthSession(email.trim() ? { ...session, email: email.trim() } : session);
+            await mergeGuestCartIntoServerCart();
             window.location.replace(safeNext);
             return;
           } catch { throw registerError; }
@@ -87,6 +89,7 @@ export function AccountPage({ mode = "login" }: { mode?: "login" | "register" })
         throw new Error("حسابی با این نام کاربری و رمز عبور پیدا نشد؛ اگر حساب نداری، ابتدا حساب بساز.");
       }
       saveCoffeeAuthSession(email.trim() ? { ...session, email: email.trim() } : session);
+      await mergeGuestCartIntoServerCart();
       window.location.replace(safeNext);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "ورود یا ثبت‌نام انجام نشد.");

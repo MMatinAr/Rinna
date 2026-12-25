@@ -5,6 +5,8 @@ const base = {
   direction: "rtl" as const,
   buttonsStyling: false,
   heightAuto: false,
+  // متن پیش‌فرض دکمه «رد» در SweetAlert انگلیسی است و در همه پنجره‌ها ساخته می‌شود.
+  denyButtonText: "خیر",
   customClass: {
     popup: "rinna-swal-popup",
     title: "rinna-swal-title",

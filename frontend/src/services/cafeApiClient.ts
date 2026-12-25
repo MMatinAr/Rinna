@@ -313,32 +313,19 @@ export async function fetchMyCafeWorkspaces(): Promise<BackendCafeWorkspace[]> {
 
 export type BackendMembership = { cafeSlug: string; cafeName: string; role: "manager" | "accountant" | "cashier" | "employee"; username: string; userId: number; phone: string };
 
-type EmployeeRow = { id: number; username: string; phone?: string; role: string; is_active?: boolean };
-
 /**
- * Resolves the signed-in user's role in a cafe. The cafe profile endpoint only
- * returns the cafe itself, so the role comes from the employees list, which
- * every active member of the cafe can read.
+ * Resolves the signed-in user's role in a cafe from the workspace list. The
+ * employees list cannot be used here: the server locks it for a cashier until
+ * their shift is open, and the cashier needs the membership to reach the panel
+ * that opens the shift.
  */
 export async function getCafeMembership(cafeSlug: string): Promise<BackendMembership | null> {
-  const me = await getBackendMe();
-  let employees: EmployeeRow[] = [];
-  try {
-    employees = await cafeApiGetAll<EmployeeRow>(`/cafe/${encodeURIComponent(cafeSlug)}/employees/`);
-  } catch {
-    return null;
-  }
-  const mine = employees.find(row => row.username?.toLowerCase() === me.username.toLowerCase());
-  if (!mine) return null;
-  const role = mine.role === "manager" ? "manager" : mine.role === "accountant" ? "accountant" : mine.role === "cashier" ? "cashier" : "employee";
-  let cafeName = cafeSlug;
-  try {
-    const cafe = await cafeApiJson<{ name?: string }>(`/cafe/${encodeURIComponent(cafeSlug)}/me/`);
-    cafeName = cafe.name || cafeSlug;
-  } catch {
-    /* the membership itself is enough to enter */
-  }
-  return { cafeSlug, cafeName, role, username: mine.username || me.username, userId: me.id, phone: mine.phone || me.phone || "" };
+  const [workspaces, me] = await Promise.all([fetchMyCafeWorkspaces(), getBackendMe()]);
+  const workspace = workspaces.find(row => row.slug === cafeSlug);
+  if (!workspace) return null;
+  const rawRole = workspace.role;
+  const role = rawRole === "manager" ? "manager" : rawRole === "accountant" ? "accountant" : rawRole === "cashier" ? "cashier" : "employee";
+  return { cafeSlug, cafeName: workspace.name || cafeSlug, role, username: me.username, userId: me.id, phone: me.phone || "" };
 }
 
 export { AUTH_EVENT as BACKEND_AUTH_EVENT };
