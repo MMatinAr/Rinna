@@ -477,6 +477,13 @@ class InvitationAcceptView(generics.GenericAPIView):
                         {"detail": "پخش‌کنندهٔ هدف دیگر در شبکهٔ این تولیدکننده فعال نیست."}
                     )
                 distributor = Distributor.objects.get(pk=link.distributor_id)
+                if distributor.status in {
+                    Distributor.Status.SUSPENDED,
+                    Distributor.Status.REJECTED,
+                }:
+                    raise ValidationError(
+                        {"detail": "پخش‌کنندهٔ هدف تعلیق یا رد شده است و نمی‌تواند دعوت را بپذیرد."}
+                    )
                 role_value = invitation.role or DistributorEmployee.Role.SALES
                 allowed_roles = {choice for choice, _label in DistributorEmployee.Role.choices}
                 if role_value not in allowed_roles:

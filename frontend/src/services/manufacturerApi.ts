@@ -1,5 +1,6 @@
-import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
-import { cafeApiBase, getBackendAuthSession } from "./cafeApiClient";
+import { createApi } from "@reduxjs/toolkit/query/react";
+import type { BaseQueryFn, FetchArgs, FetchBaseQueryError } from "@reduxjs/toolkit/query";
+import { cafeApiFetch } from "./cafeApiClient";
 
 /**
  * Manufacturer API client.
@@ -127,21 +128,81 @@ export interface ListQuery {
   status?: ApiStatus;
 }
 
-// بک‌اند هر اپ را در ریشه سوار می‌کند؛ اگر نشانی قدیمی /api/v1 داشته باشد حذف می‌شود.
-// همان قاعدهٔ cafeApiBase: اگر VITE_API_BASE_URL خالی باشد، درخواست هم‌مبدأ است و پروکسی Vite آن را به بک‌اند می‌رساند.
-const baseUrl = cafeApiBase;
+type QueryArgs = string | FetchArgs;
+
+// بک‌اند هر اپ را در ریشه سوار می‌کند و cafeApiFetch نشانی را می‌سازد، JWT را می‌فرستد
+// و در صورت ۴۰۱ توکن دسترسی را با refresh تازه می‌کند و درخواست را دوباره می‌فرستد.
+function buildPath(args: QueryArgs): string {
+  if (typeof args === "string") return args;
+  if (!args.params) return args.url;
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(args.params as Record<string, unknown>)) {
+    if (value === undefined || value === null) continue;
+    if (Array.isArray(value)) value.forEach((item) => query.append(key, String(item)));
+    else query.append(key, String(value));
+  }
+  const text = query.toString();
+  if (!text) return args.url;
+  return `${args.url}${args.url.includes("?") ? "&" : "?"}${text}`;
+}
+
+async function readResponseBody(response: Response): Promise<unknown> {
+  if (response.status === 204) return undefined;
+  const text = await response.text();
+  if (!text) return undefined;
+  if ((response.headers.get("content-type") || "").includes("json")) {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return text;
+    }
+  }
+  return text;
+}
+
+const cafeBaseQuery: BaseQueryFn<QueryArgs, unknown, FetchBaseQueryError> = async (args) => {
+  const request: FetchArgs = typeof args === "string" ? { url: args } : args;
+  const headers = new Headers(request.headers as HeadersInit | undefined);
+  let body: BodyInit | undefined;
+  if (request.body !== undefined && request.body !== null) {
+    if (
+      typeof request.body === "string" ||
+      request.body instanceof FormData ||
+      request.body instanceof Blob ||
+      request.body instanceof URLSearchParams
+    ) {
+      body = request.body as BodyInit;
+    } else {
+      if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+      body = JSON.stringify(request.body);
+    }
+  }
+  try {
+    const response = await cafeApiFetch(buildPath(args), {
+      method: request.method ?? "GET",
+      headers,
+      body,
+    });
+    const data = await readResponseBody(response);
+    if (!response.ok) {
+      return {
+        error: { status: response.status, data: data ?? response.statusText } as FetchBaseQueryError,
+      };
+    }
+    return { data };
+  } catch (error) {
+    return {
+      error: {
+        status: "FETCH_ERROR",
+        error: error instanceof Error ? error.message : String(error),
+      },
+    };
+  }
+};
 
 export const manufacturerApi = createApi({
   reducerPath: "manufacturerApi",
-  baseQuery: fetchBaseQuery({
-    baseUrl,
-    prepareHeaders: (headers) => {
-      headers.set("Accept", "application/json");
-      const session = getBackendAuthSession();
-      if (session?.access) headers.set("Authorization", `Bearer ${session.access}`);
-      return headers;
-    },
-  }),
+  baseQuery: cafeBaseQuery,
   tagTypes: ["ManufacturerOverview", "CatalogProduct", "PriceList", "Distributor", "DeliveryRegion"],
   endpoints: (builder) => ({
     getManufacturerOverview: builder.query<ManufacturerOverview, void>({

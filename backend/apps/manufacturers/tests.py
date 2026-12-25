@@ -989,6 +989,43 @@ class InvitationTests(ManufacturerTestBase):
         self.assertTrue(member.is_active)
         self.assertEqual(member.role, DistributorEmployee.Role.WAREHOUSE)
 
+    def test_business_owner_invitation_for_missing_business_is_rejected(self):
+        self.login(self.owner)
+        url = reverse("invitation-create")
+        response = self.client.post(
+            url,
+            {"target_type": "business-owner", "target_id": "999999"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("target_id", response.json())
+        response = self.client.post(
+            url,
+            {"target_type": "business-owner", "target_id": "not-a-number"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(Invitation.objects.exists())
+
+    def test_distributor_invitation_accept_rejects_inactive_distributor(self):
+        for bad_status in (Distributor.Status.SUSPENDED, Distributor.Status.REJECTED):
+            with self.subTest(distributor_status=bad_status):
+                self.distributor.status = Distributor.Status.ACTIVE
+                self.distributor.save(update_fields=["status"])
+                invite = self.create_distributor_invitation().json()
+                self.distributor.status = bad_status
+                self.distributor.save(update_fields=["status"])
+                self.login(self.accepter)
+                response = self.client.post(
+                    reverse("invitation-token-accept", args=[invite["token"]])
+                )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertFalse(
+                    DistributorEmployee.objects.filter(user=self.accepter).exists()
+                )
+                invitation = Invitation.objects.get(pk=invite["id"])
+                self.assertIsNone(invitation.used_at)
+
     def test_list_invitations_is_scoped_and_filterable(self):
         self.create_distributor_invitation()
         Invitation.objects.create(

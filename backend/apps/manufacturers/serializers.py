@@ -270,10 +270,17 @@ class InvitationCreateSerializer(serializers.Serializer):
             if not attrs.get("role"):
                 attrs["role"] = "sales"
         else:
+            business = (
+                Business.objects.filter(pk=int(target_id)).first()
+                if target_id.isdigit()
+                else None
+            )
+            if business is None:
+                raise serializers.ValidationError(
+                    {"target_id": "کسب‌وکار انتخاب‌شده پیدا نشد."}
+                )
             if not attrs.get("role"):
                 attrs["role"] = "business_owner"
-            if not attrs.get("target_name") and target_id.isdigit():
-                business = Business.objects.filter(pk=int(target_id)).first()
-                if business is not None:
-                    attrs["target_name"] = business.name
+            if not attrs.get("target_name"):
+                attrs["target_name"] = business.name
         return attrs

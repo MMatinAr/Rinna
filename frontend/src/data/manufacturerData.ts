@@ -27,6 +27,8 @@ export type ManufacturerProductView = {
   pack: string;
   price: number;
   status: string;
+  currency?: CatalogProduct["currency"];
+  apiStatus?: CatalogProduct["status"];
 };
 
 export type ManufacturerDistributorView = {
@@ -117,6 +119,8 @@ const toProductView = (product: CatalogProduct): ManufacturerProductView => ({
   // API amounts are explicit: IRR is converted to toman for this Persian UI.
   price: product.currency === "IRR" ? Math.round(product.base_price / 10) : product.base_price,
   status: productStatus(product.status),
+  currency: product.currency,
+  apiStatus: product.status,
 });
 const toDistributorView = (distributor: Distributor): ManufacturerDistributorView => ({
   id: String(distributor.id),
@@ -191,6 +195,7 @@ export function useManufacturerData(search: string) {
     distributorsQuery.isError,
     regionsQuery.isError,
     pricesQuery.isError,
+    categoriesQuery.isError,
   ].some(Boolean);
 
   return {
