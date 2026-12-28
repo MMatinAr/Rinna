@@ -1908,6 +1908,9 @@ class CafeOrderViewSet(CafeAccessMixin, viewsets.ModelViewSet):
     """Orders of one cafe; the manager moves them forward and records cash."""
 
     serializer_class = CafeOrderSerializer
+    # Cashiers may read the order queue before opening a shift; every write
+    # action still requires an open shift.
+    allow_without_open_shift_actions = frozenset({"list", "retrieve"})
     action_write_roles = {
         action: frozenset({CafeEmployee.Role.MANAGER, CafeEmployee.Role.CASHIER})
         for action in ("accept", "reject", "payment", "change_status")

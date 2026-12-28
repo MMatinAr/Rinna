@@ -4414,8 +4414,18 @@ class ShiftExpenseReportTests(CafeApiTestCase):
             self.client.get(self.url("cafe-shift-current")).status_code,
             status.HTTP_404_NOT_FOUND,
         )
+        # Reading the order queue is allowed before the shift opens; writes remain locked.
+        self.assertEqual(
+            self.client.get(self.url("cafe-order-list")).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.get(
+                self.url("cafe-order-detail", pk=guest_order.pk)
+            ).status_code,
+            status.HTTP_200_OK,
+        )
         for locked_url in (
-            self.url("cafe-order-list"),
             self.url("cafe-invoice-list"),
             self.url("cafe-shift-list"),
         ):
@@ -4486,8 +4496,11 @@ class ShiftExpenseReportTests(CafeApiTestCase):
             self.client.get(self.url("cafe-shift-current")).status_code,
             status.HTTP_404_NOT_FOUND,
         )
+        self.assertEqual(
+            self.client.get(self.url("cafe-order-list")).status_code,
+            status.HTTP_200_OK,
+        )
         for locked_url in (
-            self.url("cafe-order-list"),
             self.url("cafe-invoice-list"),
             self.url("cafe-shift-list"),
             self.url("cafe-shift-detail", pk=shift_id),

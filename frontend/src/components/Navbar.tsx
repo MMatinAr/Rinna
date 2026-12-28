@@ -98,7 +98,7 @@ export default function Navbar({ variant = "default" }: { variant?: "default" | 
 
         <div className="nav-actions">
           {profile ? (<>
-            {approvedApplication
+            {approvedApplication && panelHrefFor(approvedApplication)
               ? <a className="nav-biz-btn is-panel" href={panelHrefFor(approvedApplication)}><Building2 size={15} /> ورود به پنل</a>
               : pendingApplication?.status === "pending"
                 ? <a className="nav-biz-btn is-pending" href="/business-register"><Building2 size={15} /> درخواست در حال بررسی</a>

@@ -149,13 +149,13 @@ export async function decidePartnershipRequest(
   return normalize(kind, raw);
 }
 
-/** Panel path for an approved request; a cafe opens its owner portal with slug and username. */
+/** Panel path for an approved request; empty when the cafe slug or applicant is missing. */
 export function panelHrefFor(request: PartnershipRequest): string {
   if (request.kind === "cafe") {
     if (request.cafe_slug && request.applicant) {
       return `/${encodeURIComponent(request.cafe_slug)}/${encodeURIComponent(request.applicant)}`;
     }
-    return "/cafe";
+    return "";
   }
   return "/roastery";
 }

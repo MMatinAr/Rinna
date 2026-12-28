@@ -182,8 +182,15 @@ class BusinessOwnerUpdateSerializer(BusinessProfileUpdateMixin, serializers.Mode
         return value
 
 
+class DefaultActiveBooleanField(serializers.BooleanField):
+    """Unchecked checkboxes are absent from multipart forms; a new product is active."""
+
+    default_empty_html = True
+
+
 class BusinessProductSerializer(serializers.ModelSerializer):
     business = serializers.PrimaryKeyRelatedField(queryset=Business.objects.all())
+    image_url = serializers.SerializerMethodField()
     business_name = serializers.CharField(source="business.name", read_only=True)
     business_type = serializers.CharField(source="business.type", read_only=True)
     business_city = serializers.CharField(source="business.city", read_only=True)
@@ -196,7 +203,7 @@ class BusinessProductSerializer(serializers.ModelSerializer):
     )
     business_active = serializers.SerializerMethodField()
     business_distributor_ids = serializers.SerializerMethodField()
-    active = serializers.BooleanField(source="is_active", required=False)
+    active = DefaultActiveBooleanField(source="is_active", required=False)
 
     class Meta:
         model = BusinessProduct
@@ -216,6 +223,7 @@ class BusinessProductSerializer(serializers.ModelSerializer):
             "category",
             "unit",
             "description",
+            "image",
             "image_url",
             "base_price",
             "moq",
@@ -240,6 +248,19 @@ class BusinessProductSerializer(serializers.ModelSerializer):
             for link in obj.business.distributors.all()
             if link.is_active and link.distributor.status == "active"
         ]
+
+    def get_image_url(self, obj):
+        if not obj.image:
+            return ""
+        request = self.context.get("request")
+        return request.build_absolute_uri(obj.image.url) if request else obj.image.url
+
+    def to_internal_value(self, data):
+        # Multipart forms send an empty string for an unset optional date.
+        if hasattr(data, "get") and data.get("valid_until") == "":
+            data = data.copy()
+            data["valid_until"] = None
+        return super().to_internal_value(data)
 
     def validate_name(self, value):
         value = value.strip()

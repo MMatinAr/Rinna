@@ -78,13 +78,13 @@ const orderStatusLabel:Record<string,string> = { pending:"در انتظار تأ
 const emptyBusinessDraft = {name:"",type:"corporate" as "corporate"|"local",ownerUsername:"",ownerName:"",phone:"",email:"",registrationNumber:"",nationalId:"",city:"تهران",serviceCities:"تهران",areas:"",address:"",website:"",description:"",deliveryMode:"network" as "network"|"self"|"courier"};
 type BusinessDraft = typeof emptyBusinessDraft;
 type Tone = "ok" | "muted" | "warn" | "danger";
-type ProductDraft = { name:string; sku:string; category:string; unit:string; basePrice:string; moq:string; stock:string; shippingCost:string; freeShippingFrom:string; deliveryDays:string; validUntil:string; description:string; imageUrl:string; active:boolean; tiers:string };
+type ProductDraft = { name:string; sku:string; category:string; unit:string; basePrice:string; moq:string; stock:string; shippingCost:string; freeShippingFrom:string; deliveryDays:string; validUntil:string; description:string; active:boolean; tiers:string };
 const productDraftFrom = (product: ApiProduct): ProductDraft => ({
   name: product.name, sku: product.sku || "", category: product.category, unit: product.unit,
   basePrice: String(product.base_price), moq: String(product.moq), stock: String(product.stock),
   shippingCost: String(product.shipping_cost), freeShippingFrom: String(product.free_shipping_from),
   deliveryDays: String(product.delivery_days), validUntil: product.valid_until ? String(product.valid_until).slice(0,10) : "",
-  description: product.description || "", imageUrl: product.image_url || "", active: Boolean(product.active),
+  description: product.description || "", active: Boolean(product.active),
   tiers: (product.price_tiers || []).map(tier => `${tier.min}:${tier.price}`).join("، ")
 });
 const businessDraftFrom = (business: ApiBusiness): BusinessDraft => ({
@@ -141,6 +141,8 @@ export default function AdminDashboard(){
   const [businessEditDraft,setBusinessEditDraft]=useState<BusinessDraft|null>(null);
   const [editingProduct,setEditingProduct]=useState(false);
   const [productEditDraft,setProductEditDraft]=useState<ProductDraft|null>(null);
+  const [productImageFile,setProductImageFile]=useState<File|null>(null);
+  const [productImagePreview,setProductImagePreview]=useState("");
   const [orderStatusFilter,setOrderStatusFilter]=useState("all");
   const [reviewFilter,setReviewFilter]=useState<"all"|"low">("all");
   const [stockFilter,setStockFilter]=useState<"all"|"low">("all");
@@ -316,7 +318,7 @@ export default function AdminDashboard(){
     catch(error){void notifyError("ویرایش کسب‌وکار ناموفق بود",error instanceof Error?error.message:"");}
     finally{setDataBusy(false);}
   };
-  const startEditProduct=(product:ApiProduct)=>{setProductEditDraft(productDraftFrom(product));setEditingProduct(true);};
+  const startEditProduct=(product:ApiProduct)=>{setProductEditDraft(productDraftFrom(product));setProductImageFile(null);setProductImagePreview(product.image_url||"");setEditingProduct(true);};
   const saveProductEdit=async(product:ApiProduct)=>{
     const draft=productEditDraft;
     if(!draft)return;
@@ -329,16 +331,17 @@ export default function AdminDashboard(){
       const deliveryDays=Math.round(toNumber(draft.deliveryDays,2));
       input={
         name:draft.name.trim(),sku:draft.sku.trim(),category:draft.category.trim(),unit:draft.unit.trim(),
-        description:draft.description.trim(),image_url:draft.imageUrl.trim(),base_price:basePrice,
+        description:draft.description.trim(),base_price:basePrice,
         moq:Math.max(1,moq),stock:Math.max(0,Math.round(toNumber(draft.stock))),
         shipping_cost:Math.max(0,Math.round(toNumber(draft.shippingCost))),
         free_shipping_from:Math.max(0,Math.round(toNumber(draft.freeShippingFrom))),
         delivery_days:Math.max(1,deliveryDays),price_tiers:parseTiersInput(draft.tiers),
         valid_until:draft.validUntil||null,active:draft.active
       };
+      if(productImageFile)input.image=productImageFile;
     }catch(error){void notifyError("اطلاعات محصول معتبر نیست",error instanceof Error?error.message:"");return;}
     setDataBusy(true);
-    try{await adminUpdateProduct(product.id,input);await refreshData();setEditingProduct(false);setProductEditDraft(null);announce("محصول در سرور ذخیره شد.");}
+    try{await adminUpdateProduct(product.id,input);await refreshData();setEditingProduct(false);setProductEditDraft(null);setProductImageFile(null);setProductImagePreview("");announce("محصول در سرور ذخیره شد.");}
     catch(error){void notifyError("ویرایش محصول ناموفق بود",error instanceof Error?error.message:"");}
     finally{setDataBusy(false);}
   };
@@ -683,7 +686,7 @@ export default function AdminDashboard(){
           <label>قیمت پلکانی<input value={productEditDraft.tiers} onChange={e=>setProductField("tiers",e.target.value)} placeholder="مثلاً 10:95000، 25:92000" /></label>
           <label>اعتبار قیمت تا<input type="date" value={productEditDraft.validUntil} onChange={e=>setProductField("validUntil",e.target.value)} /></label>
           <label>وضعیت انتشار<select value={productEditDraft.active?"active":"inactive"} onChange={e=>setProductField("active",e.target.value==="active")}><option value="active">فعال</option><option value="inactive">غیرفعال</option></select></label>
-          <label className="wide">نشانی تصویر<input dir="ltr" value={productEditDraft.imageUrl} onChange={e=>setProductField("imageUrl",e.target.value)} placeholder="https://..." /></label>
+          <label className="wide">تصویر محصول<input type="file" accept="image/*" onChange={e=>{const file=e.target.files?.[0]||null;setProductImageFile(file);if(!file){setProductImagePreview(product.image_url||"");return;}const reader=new FileReader();reader.onload=()=>setProductImagePreview(typeof reader.result==="string"?reader.result:"");reader.readAsDataURL(file);}} />{productImagePreview&&<img className="admin-product-image" src={productImagePreview} alt="پیش‌نمایش تصویر محصول" />}</label>
           <label className="wide">توضیحات<textarea rows={3} value={productEditDraft.description} onChange={e=>setProductField("description",e.target.value)} /></label>
         </div>
         <div className="admin-business-actions"><button className="admin-export-btn" disabled={dataBusy} onClick={()=>void saveProductEdit(product)}>ذخیره تغییرات</button><button className="admin-row-action" disabled={dataBusy} onClick={()=>{setEditingProduct(false);setProductEditDraft(null);}}>انصراف</button></div>

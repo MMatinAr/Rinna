@@ -44,7 +44,7 @@ const priceListStatusLabel = (status: "scheduled" | "active" | "archived") =>
 
 export default function ManufacturerDashboard() {
   // در حالت اتصال به سرویس، بدون ورود کاربر به صفحه ورود هدایت می‌شود.
-  const requiresAuth = import.meta.env.VITE_MANUFACTURER_DATA_MODE === "api";
+  const requiresAuth = import.meta.env.VITE_MANUFACTURER_DATA_MODE !== "mock";
   const [authChecked, setAuthChecked] = useState(!requiresAuth);
   useEffect(() => {
     if (!requiresAuth) return;

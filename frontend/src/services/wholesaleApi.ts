@@ -180,7 +180,7 @@ export type ApiProductInput = {
   category: string;
   unit: string;
   description?: string;
-  image_url?: string;
+  image?: File | null;
   base_price: number;
   moq?: number;
   stock?: number;
@@ -290,11 +290,22 @@ export const updateMyBusiness = (id: number, input: ApiBusinessInput) =>
 export const fetchMyProducts = (businessId?: number | string) =>
   cafeApiGetAll<ApiProduct>(`/marketplace/business/products/${query({ business: businessId })}`);
 
+function productFormData(input: Partial<ApiProductInput>) {
+  const form = new FormData();
+  Object.entries(input).forEach(([key, value]) => {
+    if (value === undefined) return;
+    if (value instanceof File) { form.append(key, value, value.name || "product-image"); return; }
+    if (key === "price_tiers") { form.append(key, JSON.stringify(value ?? [])); return; }
+    form.append(key, value === null ? "" : String(value));
+  });
+  return form;
+}
+
 export const createMyProduct = (input: ApiProductInput) =>
-  cafeApiMutation<ApiProduct>("/marketplace/business/products/", "POST", input, "ثبت محصول ناموفق بود.");
+  cafeApiJson<ApiProduct>("/marketplace/business/products/", { method: "POST", body: productFormData(input) }, "ثبت محصول ناموفق بود.");
 
 export const updateMyProduct = (id: number, input: Partial<ApiProductInput>) =>
-  cafeApiMutation<ApiProduct>(`/marketplace/business/products/${id}/`, "PATCH", input, "ویرایش محصول ناموفق بود.");
+  cafeApiJson<ApiProduct>(`/marketplace/business/products/${id}/`, { method: "PATCH", body: productFormData(input) }, "ویرایش محصول ناموفق بود.");
 
 export const deleteMyProduct = (id: number) =>
   cafeApiMutation<void>(`/marketplace/business/products/${id}/`, "DELETE", undefined, "حذف محصول ناموفق بود.");
@@ -329,7 +340,7 @@ export const adminFetchProducts = (params: { search?: string; category?: string;
   cafeApiGetAll<ApiProduct>(`/admin/marketplace/products/${query(params)}`);
 
 export const adminUpdateProduct = (id: number, input: Partial<ApiProductInput>) =>
-  cafeApiMutation<ApiProduct>(`/admin/marketplace/products/${id}/`, "PATCH", input, "ویرایش محصول ناموفق بود.");
+  cafeApiJson<ApiProduct>(`/admin/marketplace/products/${id}/`, { method: "PATCH", body: productFormData(input) }, "ویرایش محصول ناموفق بود.");
 
 export const adminFetchOrders = (params: { search?: string; status?: string; business?: number | string } = {}) =>
   cafeApiGetAll<ApiOrder>(`/admin/marketplace/orders/${query(params)}`);

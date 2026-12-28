@@ -99,7 +99,7 @@ export default function BusinessApplicationsAdmin() {
                 <button className="admin-row-action" onClick={() => void approve(item)} disabled={busyId === item.id}>تأیید</button>
                 <button className="admin-row-action danger" onClick={() => void reject(item)} disabled={busyId === item.id}>رد</button>
               </>}
-              {item.status === "approved" && <a className="admin-row-action" href={panelHrefFor(item)}>مشاهده پنل</a>}
+              {item.status === "approved" && panelHrefFor(item) && <a className="admin-row-action" href={panelHrefFor(item)}>مشاهده پنل</a>}
               {item.status === "rejected" && <span className="admin-muted">—</span>}
             </div></td>
           </tr>)}

@@ -25,8 +25,8 @@ import {
 } from "../services/wholesaleApi";
 
 type Section = "overview" | "products" | "orders" | "network" | "profile";
-type ProductDraft = { name: string; sku: string; category: string; unit: string; description: string; image_url: string; base_price: string; moq: string; stock: string; shipping_cost: string; free_shipping_from: string; delivery_days: string; valid_until: string; tiers: string };
-const emptyProductDraft: ProductDraft = { name: "", sku: "", category: "", unit: "", description: "", image_url: "", base_price: "", moq: "1", stock: "0", shipping_cost: "0", free_shipping_from: "0", delivery_days: "2", valid_until: "", tiers: "" };
+type ProductDraft = { name: string; sku: string; category: string; unit: string; description: string; base_price: string; moq: string; stock: string; shipping_cost: string; free_shipping_from: string; delivery_days: string; valid_until: string; tiers: string };
+const emptyProductDraft: ProductDraft = { name: "", sku: "", category: "", unit: "", description: "", base_price: "", moq: "1", stock: "0", shipping_cost: "0", free_shipping_from: "0", delivery_days: "2", valid_until: "", tiers: "" };
 const labels: Record<Section,string> = { overview:"نمای کلی", products:"محصولات", orders:"سفارش‌ها", network:"شبکه توزیع", profile:"اطلاعات کسب‌وکار" };
 const fa = (n:number) => new Intl.NumberFormat("fa-IR").format(n);
 const money = (n:number) => fa(Math.round(n)) + " تومان";
@@ -54,6 +54,8 @@ export default function BusinessDashboard() {
   const [productDraft,setProductDraft] = useState<ProductDraft>(emptyProductDraft);
   const [editingProductId,setEditingProductId] = useState<number|null>(null);
   const [showProductForm,setShowProductForm] = useState(false);
+  const [productImage,setProductImage] = useState<File | null>(null);
+  const [productImagePreview,setProductImagePreview] = useState("");
   const [profileDraft,setProfileDraft] = useState<Record<string,string>>({});
   const [distributorDraft,setDistributorDraft] = useState({ distributor: "", estimated_days: "2" });
 
@@ -90,16 +92,18 @@ export default function BusinessDashboard() {
   const activeProducts = products.filter(item => item.active).length;
   const stats=[{label:"محصولات فعال",value:activeProducts,icon:Package},{label:"سفارش‌های ثبت‌شده",value:orders.length,icon:ClipboardList},{label:"پخش‌کننده‌های متصل",value:distributors.filter(d=>d.is_active).length,icon:Truck}];
 
-  const startNewProduct = () => { setEditingProductId(null); setProductDraft(emptyProductDraft); setShowProductForm(true); };
+  const startNewProduct = () => { setEditingProductId(null); setProductDraft(emptyProductDraft); setProductImage(null); setProductImagePreview(""); setShowProductForm(true); };
   const startEditProduct = (product:ApiProduct) => {
     setEditingProductId(product.id);
     setProductDraft({
       name: product.name, sku: product.sku || "", category: product.category, unit: product.unit,
-      description: product.description || "", image_url: product.image_url || "",
+      description: product.description || "",
       base_price: String(product.base_price), moq: String(product.moq), stock: String(product.stock),
       shipping_cost: String(product.shipping_cost), free_shipping_from: String(product.free_shipping_from),
       delivery_days: String(product.delivery_days), valid_until: product.valid_until || "", tiers: tiersText(product)
     });
+    setProductImage(null);
+    setProductImagePreview(product.image_url || "");
     setShowProductForm(true);
   };
   const saveProduct = async (event:React.FormEvent<HTMLFormElement>) => {
@@ -110,17 +114,18 @@ export default function BusinessDashboard() {
     const tiers = parseTiers(productDraft.tiers);
     const input: ApiProductInput = {
       business: businessId, name: productDraft.name.trim(), sku: productDraft.sku.trim(), category: productDraft.category.trim(), unit: productDraft.unit.trim(),
-      description: productDraft.description.trim(), image_url: productDraft.image_url.trim(),
+      description: productDraft.description.trim(),
       base_price: Math.round(toNumber(productDraft.base_price)), moq: Math.max(1, Math.round(toNumber(productDraft.moq, 1))), stock: Math.max(0, Math.round(toNumber(productDraft.stock))),
       shipping_cost: Math.max(0, Math.round(toNumber(productDraft.shipping_cost))), free_shipping_from: Math.max(0, Math.round(toNumber(productDraft.free_shipping_from))),
       delivery_days: Math.max(1, Math.round(toNumber(productDraft.delivery_days, 1))), price_tiers: tiers,
       valid_until: productDraft.valid_until || null
     };
+    if (productImage) input.image = productImage;
     setBusy(true);
     try{
       if(editingProductId) await updateMyProduct(editingProductId, input);
       else await createMyProduct(input);
-      setShowProductForm(false);setEditingProductId(null);setProductDraft(emptyProductDraft);
+      setShowProductForm(false);setEditingProductId(null);setProductDraft(emptyProductDraft);setProductImage(null);setProductImagePreview("");
       await load();void notifySuccess(editingProductId ? "محصول ویرایش شد" : "محصول جدید ثبت شد");
     }catch(err){void notifyError("ذخیره محصول ناموفق بود", err instanceof Error ? err.message : "");}
     finally{setBusy(false);}
@@ -215,7 +220,7 @@ export default function BusinessDashboard() {
             <label>مدت تحویل (روز)<input inputMode="numeric" value={productDraft.delivery_days} onChange={e=>setProductDraft(v=>({...v,delivery_days:e.target.value}))}/></label>
             <label>قیمت پلکانی<input value={productDraft.tiers} onChange={e=>setProductDraft(v=>({...v,tiers:e.target.value}))} placeholder="مثلاً 10:95000، 25:92000"/></label>
             <label>اعتبار قیمت تا<input type="date" value={productDraft.valid_until} onChange={e=>setProductDraft(v=>({...v,valid_until:e.target.value}))}/></label>
-            <label className="wide">نشانی تصویر<input value={productDraft.image_url} onChange={e=>setProductDraft(v=>({...v,image_url:e.target.value}))} placeholder="https://..."/></label>
+            <label className="wide">تصویر محصول<input type="file" accept="image/*" onChange={e=>{const file=e.target.files?.[0]||null;setProductImage(file);if(!file){setProductImagePreview(editingProductId?(products.find(p=>p.id===editingProductId)?.image_url||""):"");return;}const reader=new FileReader();reader.onload=()=>setProductImagePreview(typeof reader.result==="string"?reader.result:"");reader.readAsDataURL(file);}}/>{productImagePreview&&<img className="admin-product-image" src={productImagePreview} alt="پیش‌نمایش تصویر محصول"/>}</label>
             <label className="wide">توضیحات<textarea rows={3} value={productDraft.description} onChange={e=>setProductDraft(v=>({...v,description:e.target.value}))}/></label>
           </div>
           <div className="admin-business-actions"><button className="admin-export-btn" type="submit" disabled={busy}>{editingProductId?"ذخیره تغییرات":"ثبت محصول"}</button><button type="button" className="admin-row-action" onClick={()=>{setShowProductForm(false);setEditingProductId(null);}}>بستن فرم</button></div>

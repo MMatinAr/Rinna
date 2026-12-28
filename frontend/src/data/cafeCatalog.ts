@@ -46,21 +46,6 @@ export const cafeCategories = categorySeeds.map((category, index) => ({
   items: category.items
 }));
 
-export const cafeAddonLibrary: CafeAddon[] = [
-  { id: "addon-cookie", name: "کوکی", price: 35000, ingredients: [], active: true },
-  { id: "addon-truffle", name: "ترافل", price: 28000, ingredients: [] },
-  { id: "addon-chocolate", name: "شکلات اضافه", price: 18000, ingredients: [] },
-  { id: "addon-caramel", name: "سیروپ کارامل", price: 15000, ingredients: [] },
-  { id: "addon-vanilla", name: "سیروپ وانیل", price: 15000, ingredients: [] },
-  { id: "addon-hazelnut", name: "سیروپ فندق", price: 18000, ingredients: [] },
-  { id: "addon-extra-shot", name: "شات اسپرسو اضافه", price: 25000, ingredients: [] },
-  { id: "addon-oat-milk", name: "شیر جو دوسر", price: 30000, ingredients: [] },
-  { id: "addon-whipped-cream", name: "خامه", price: 20000, ingredients: [] },
-  { id: "addon-ice-cream", name: "اسکوپ بستنی", price: 25000, ingredients: [] },
-  { id: "addon-marshmallow", name: "مارشمالو", price: 16000, ingredients: [] },
-  { id: "addon-cheese", name: "پنیر اضافه", price: 22000, ingredients: [] }
-];
-
 export const cafeStarterCatalog: CafeMenuItem[] = categorySeeds.flatMap((category, categoryIndex) =>
   category.items.map((name, itemIndex) => {
     const workbookLatte = (name === "لته" || name === "لاته") && (category.name === "بار گرم" || category.name === "اسپرسو بار");

@@ -14,7 +14,6 @@ import DistributorDashboard from "./components/DistributorDashboard";
 import AdminDashboard from "./components/AdminDashboard";
 import AdminAuthPage from "./components/AdminAuthPage";
 import BusinessDashboard from "./components/BusinessDashboard";
-import CafeWorkspace from "./components/CafeWorkspace";
 import CafePortal from "./components/CafePortal";
 import PublicCafeMenu from "./components/PublicCafeMenu";
 import InvitationLanding from "./components/InvitationLanding";
@@ -93,7 +92,6 @@ export default function App() {
   if (path === "/admin" || path.startsWith("/admin/")) return <AdminDashboard />;
   if (path.startsWith("/menu-preview/")) return <PublicCafeMenu previewMode />;
   if (path.startsWith("/menu/")) return <PublicCafeMenu />;
-  if (path === "/cafe" || path.startsWith("/cafe/")) return <CafeWorkspace />;
   if (path.startsWith("/invite/")) return <InvitationLanding />;
   if (path.startsWith("/business/")) return <BusinessDashboard />;
   if (path === "/manufacturer" || path.startsWith("/manufacturer/")) return <ManufacturerDashboard />;

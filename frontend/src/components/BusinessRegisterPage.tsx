@@ -138,7 +138,7 @@ export default function BusinessRegisterPage() {
         <h1>درخواست تو تأیید شد؛ پنل کسب‌وکارت آماده است.</h1>
         <p>{effectiveApplication?.name} برای حساب «@{effectiveApplication?.applicant || profile?.username}» تأیید شده و فضای کاری اختصاصی‌اش ساخته شده است.</p>
         <div className="br-success is-ok"><CheckCircle2 size={26} /><span>وضعیت: <b>تأییدشده</b></span></div>
-        <a className="br-go-auth" href={effectiveApplication ? panelHrefFor(effectiveApplication) : "/"}><LogIn size={17} /> ورود به پنل</a>
+        <a className="br-go-auth" href={(effectiveApplication && panelHrefFor(effectiveApplication)) || "/"}><LogIn size={17} /> ورود به پنل</a>
       </>
       : state === "pending"
         ? <>

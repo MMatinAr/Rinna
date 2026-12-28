@@ -9,7 +9,7 @@ import {
   Wallet, ShieldCheck, CircleAlert, Pencil, Minus, CheckCircle2, Upload, Receipt, Truck
 } from "lucide-react";
 import {
-  cafeAddonLibrary, cafeCategories, cafeStarterCatalog,
+  cafeCategories,
   type CafeAddon, type CafeIngredient, type CafeMenuItem
 } from "../data/cafeCatalog";
 import "./CafeWorkspace.css";
@@ -23,7 +23,7 @@ import {
   addCafeInvoiceItem, cancelSupplyOrder, checkoutCafeInvoice, closeCafeShift, confirmSupplyOrderDelivery,
   createCafeEmployee, createCafeIngredient, createCafeInvoice, createCafeSupplier, createCafeTable, createInventoryTransaction,
   createPurchaseReceipt, deleteCafeTable, downloadReportCsv, errorText, fetchBackendMenu, fetchCafeEmployees, fetchCafeExpenses,
-  fetchCafeIngredients, fetchCafeInvoices, fetchCafeProfile, fetchCafeShifts, fetchCafeSuppliers, fetchCafeTables,
+  fetchCafeIngredients, fetchCafeInvoices, fetchCafeProfile, fetchCafeShifts, fetchCafeSuppliers, fetchCafeTables, fetchCurrentCafeShift,
   fetchExpensesReport, fetchMenuPriceProposals, fetchProductsReport, fetchPurchaseReceipts, fetchSalesReport,
   fetchShiftsReport, fetchSupplyOrders, finalizeCafeShift, fromBackendPaymentMethod, fromBackendUnit,
   INVENTORY_UNIT_OPTIONS, mapBackendExpense, mapBackendIngredient, mapBackendInvoiceToSale,
@@ -43,7 +43,7 @@ type CafeSale = { id:string; title?:string; createdAt:string; items:{id:string;p
 type RemoteCafeOrder = { id:number; order_number:string; status:string; payment_status:string; subtotal:string|number; total_price:string|number; notes?:string; created_at:string; table?:{id:number;name:string;table_number:string}|null; items:{id:number;cafe_product:number;product_title:string;unit_price:string|number;quantity:number;total_price:string|number;notes?:string;addons?:{id:number;addon:number;addon_title:string;price:string|number}[]}[] };
 type RemoteCafeInvoice = { id:number; invoice_number:string; status:string; order:RemoteCafeOrder };
 type CafeTable = { id:string; number:string; name:string; backendId?:number };
-type CafeShift = { id:string; cashierName:string; startedAt:string; endedAt?:string; status:"open"|"closed"; invoiceCount:number; total:number; paymentTotals:Record<string,number>; invoiceIds:string[]; expectedCash?:number; countedCash?:number; cashVariance?:number; finalClose?:boolean };
+type CafeShift = { id:string; cashierId?:number; cashierName:string; startedAt:string; endedAt?:string; status:"open"|"closed"; invoiceCount:number; total:number; paymentTotals:Record<string,number>; invoiceIds:string[]; expectedCash?:number; countedCash?:number; cashVariance?:number; finalClose?:boolean };
 type CafeExpense = { id:string; title:string; category:string; amount:number; date:string; note:string };
 type CafeStaff = { id:string; name:string; email:string; role:"accountant"|"cashier"; active:boolean };
 type MenuOption = { label: string; value: string; description?: string };
@@ -78,8 +78,6 @@ const hexToHue = (hex: string) => {
   const hue = max === r ? ((g-b)/delta)%6 : max === g ? (b-r)/delta+2 : (r-g)/delta+4;
   return Math.round((hue*60+360)%360);
 };
-const initialItems = cafeStarterCatalog.slice(0, 24);
-
 function CustomSelect({ value, options, onChange, placeholder = "انتخاب کنید", className = "" }: {
   value: string; options: MenuOption[]; onChange: (value: string) => void; placeholder?: string; className?: string;
 }) {
@@ -115,29 +113,20 @@ const navItems: { id: Page; label: string; icon: typeof Home; roles: Role[] }[] 
   { id: "shifts", label: "مدیریت شیفت", icon: Clock3, roles: ["cashier", "owner"] }
 ];
 
-const sales = [
-  { label: "کارت‌خوان", amount: 4250000, color: "#5b8c78" },
-  { label: "کارت‌به‌کارت", amount: 1280000, color: "#c59b61" },
-  { label: "نقدی", amount: 760000, color: "#8b83b6" },
-  { label: "اسنپ‌فود", amount: 1940000, color: "#d77f69" }
-];
-
-function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onManageCredentials }: { cafeAccount?: CafeAccount; staffMember?: CafeStaffAccount; onLogout?: () => void; onManageStaff?: () => void; onManageCredentials?: () => void } = {}) {
-  const tenantMode = Boolean(cafeAccount);
-  const scopedKey = (key: string) => tenantMode ? `rinna-cafe:${cafeAccount!.slug}:${key}` : key;
+function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onManageCredentials }: { cafeAccount: CafeAccount; staffMember?: CafeStaffAccount; onLogout?: () => void; onManageStaff?: () => void; onManageCredentials?: () => void }) {
+  const scopedKey = (key: string) => `rinna-cafe:${cafeAccount.slug}:${key}`;
   const readScoped = (key: string, fallback: string | null = null) => localStorage.getItem(scopedKey(key)) ?? fallback;
-  const routeParts = window.location.pathname.split("/").filter(Boolean);
-  const routeRole: Role = tenantMode ? (staffMember?.role || "owner") : routeParts.includes("accountant") ? "accountant" : routeParts.includes("cashier") ? "cashier" : "owner";
-  const [role, setRole] = useState<Role>(routeRole);
+  const routeRole: Role = staffMember?.role || "owner";
+  const [role] = useState<Role>(routeRole);
   const [page, setPage] = useState<Page>(routeRole === "cashier" ? "pos" : "home");
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const [dark, setDark] = useState(() => readScoped("rinna-cafe-theme") === "dark");
   const [brandColor, setBrandColor] = useState(() => readScoped("rinna-cafe-brand") || "#547a68");
-  const [cafeName, setCafeName] = useState(() => cafeAccount?.cafeName || readScoped("rinna-cafe-name") || "کافه رُستا");
+  const [cafeName, setCafeName] = useState(() => cafeAccount?.cafeName || readScoped("rinna-cafe-name") || "کافه");
   const [items, setItems] = useState<CafeMenuItem[]>(() => {
-    try { const saved = readScoped("rinna-cafe-menu-v2"); if (!saved) return tenantMode ? [] : initialItems; const parsed = JSON.parse(saved) as CafeMenuItem[]; return parsed.map(item => { const legacy = item.companionPriceModelVersion !== 2; const companionTotal = item.addons?.reduce((sum, addon) => sum + Number(addon.price || 0), 0) || 0; return { ...item, price: legacy ? Math.max(0, item.price - companionTotal) : item.price, companionPriceModelVersion: 2, ...(item.source === "template" && item.recipeNeedsReview === undefined ? { recipeNeedsReview: true } : {}) }; }); }
-    catch { return tenantMode ? [] : initialItems; }
+    try { const saved = readScoped("rinna-cafe-menu-v2"); if (!saved) return []; const parsed = JSON.parse(saved) as CafeMenuItem[]; return parsed.map(item => { const legacy = item.companionPriceModelVersion !== 2; const companionTotal = item.addons?.reduce((sum, addon) => sum + Number(addon.price || 0), 0) || 0; return { ...item, price: legacy ? Math.max(0, item.price - companionTotal) : item.price, companionPriceModelVersion: 2, ...(item.source === "template" && item.recipeNeedsReview === undefined ? { recipeNeedsReview: true } : {}) }; }); }
+    catch { return []; }
   });
   const [search, setSearch] = useState("");
   const [menuView, setMenuView] = useState<"products" | "addons" | "materials">("products");
@@ -151,7 +140,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   const [bulkAddon, setBulkAddon] = useState("addon-cookie");
   const [bulkMode, setBulkMode] = useState("increase_percent");
   const [bulkValue, setBulkValue] = useState("10");
-  const [addonCatalog, setAddonCatalog] = useState<CafeAddon[]>(() => { try { return JSON.parse(readScoped("rinna-cafe-addons", tenantMode ? "[]" : "null") || "[]") as CafeAddon[]; } catch { return tenantMode ? [] : cafeAddonLibrary; } });
+  const [addonCatalog, setAddonCatalog] = useState<CafeAddon[]>(() => { try { return JSON.parse(readScoped("rinna-cafe-addons", "[]") || "[]") as CafeAddon[]; } catch { return []; } });
   const [staff, setStaff] = useState<CafeStaff[]>(() => { try { return JSON.parse(readScoped("rinna-cafe-staff", "[]") || "[]") as CafeStaff[]; } catch { return []; } });
   const [scanState, setScanState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [scanText, setScanText] = useState("");
@@ -163,8 +152,9 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   const [expenses, setExpenses] = useState<CafeExpense[]>(() => { try { return JSON.parse(readScoped("rinna-cafe-expenses", "[]") || "[]") as CafeExpense[]; } catch { return []; } });
   const [tables,setTables] = useState<CafeTable[]>(()=>{try{return JSON.parse(readScoped("rinna-cafe-tables","[]")||"[]") as CafeTable[];}catch{return [];}});
   const [shifts,setShifts] = useState<CafeShift[]>(()=>{try{return JSON.parse(readScoped("rinna-cafe-shifts","[]")||"[]") as CafeShift[];}catch{return [];}});
+  const [currentShiftId,setCurrentShiftId] = useState<string | null>(null);
   const [pendingInvoiceSnapshot,setPendingInvoiceSnapshot] = useState<CafeSale[]>(()=>{try{return JSON.parse(readScoped("pending-invoices","[]")||"[]") as CafeSale[];}catch{return [];}});
-  const [inventorySnapshot,setInventorySnapshot] = useState<{id?:string;name:string;unit:string;qty:number;min:number;unitPrice?:number}[]>(()=>{try{const saved=readScoped("inventory");return saved?JSON.parse(saved):tenantMode?[]:[{name:"دانه قهوه اسپرسو",unit:"کیلوگرم",qty:0.8,min:2},{name:"شیر پرچرب",unit:"لیتر",qty:3,min:8},{name:"سیروپ وانیل",unit:"بطری",qty:0.45,min:1}];}catch{return [];}});
+  const [inventorySnapshot,setInventorySnapshot] = useState<{id?:string;name:string;unit:string;qty:number;min:number;unitPrice?:number}[]>(()=>{try{const saved=readScoped("inventory");return saved?JSON.parse(saved):[];}catch{return [];}});
   useEffect(()=>{const sync=(event:Event)=>{const detail=(event as CustomEvent).detail;if(detail?.key===scopedKey("inventory"))setInventorySnapshot(detail.stock||[]);};const syncPending=(event:Event)=>{const detail=(event as CustomEvent).detail;if(detail?.key===scopedKey("pending-invoices"))setPendingInvoiceSnapshot(detail.invoices||[]);};const syncExpenses=(event:Event)=>{const detail=(event as CustomEvent).detail;if(detail?.key===scopedKey("rinna-cafe-expenses")){try{setExpenses(JSON.parse(localStorage.getItem(scopedKey("rinna-cafe-expenses"))||"[]"));}catch{setExpenses([]);}}};window.addEventListener("rinna-inventory-updated",sync);window.addEventListener("rinna-pending-invoices-updated",syncPending);window.addEventListener("rinna-cafe-expenses-updated",syncExpenses);return()=>{window.removeEventListener("rinna-inventory-updated",sync);window.removeEventListener("rinna-pending-invoices-updated",syncPending);window.removeEventListener("rinna-cafe-expenses-updated",syncExpenses);};},[]);
   const [invoiceItems, setInvoiceItems] = useState<{ id: string; name: string; price: number; qty: number }[]>([]);
   const [payment, setPayment] = useState("pos");
@@ -174,16 +164,17 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   const fileInput = useRef<HTMLInputElement>(null);
 
   // Tenant workspaces use the real Django API when a backend session exists.
-  const backendSlug = cafeAccount?.slug || "";
-  const backendMode = Boolean(tenantMode && backendSlug && getBackendAuthSession());
+  const backendSlug = cafeAccount.slug;
+  const backendMode = Boolean(backendSlug && getBackendAuthSession());
 
   const refreshBackend = useCallback(async () => {
     if (!backendMode) return;
     // حسابدار و صاحب کافه هزینه‌ها را می‌خوانند؛ برای صندوق‌دار این مسیر بسته است.
     const canReadExpenses = role === "owner" || role === "accountant";
-    const [invoices, shiftRows, expenseRows, tableRows, profile, ingredientRows] = await Promise.allSettled([
+    const [invoices, shiftRows, currentShiftRow, expenseRows, tableRows, profile, ingredientRows] = await Promise.allSettled([
       fetchCafeInvoices(backendSlug),
       fetchCafeShifts(backendSlug),
+      role === "cashier" ? fetchCurrentCafeShift(backendSlug) : Promise.resolve(null),
       canReadExpenses ? fetchCafeExpenses(backendSlug) : Promise.resolve(null),
       fetchCafeTables(backendSlug),
       fetchCafeProfile(backendSlug),
@@ -191,6 +182,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
     ]);
     if (invoices.status === "fulfilled") setTransactions(invoices.value.filter(invoice => invoice.status === "paid").map(invoice => mapBackendInvoiceToSale(invoice, "صندوق")));
     if (shiftRows.status === "fulfilled") setShifts(shiftRows.value.map(mapBackendShift));
+    if (currentShiftRow.status === "fulfilled") setCurrentShiftId(currentShiftRow.value ? String(currentShiftRow.value.id) : null);
     if (expenseRows.status === "fulfilled" && expenseRows.value) setExpenses(expenseRows.value.filter(row => row.status !== "voided").map(mapBackendExpense));
     if (tableRows.status === "fulfilled") setTables(tableRows.value.filter(row => row.is_active !== false).map(mapBackendTable));
     if (ingredientRows.status === "fulfilled") setInventorySnapshot(ingredientRows.value.map(mapBackendIngredient));
@@ -198,7 +190,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
       if (profile.value?.name) setCafeName(profile.value.name);
       if (profile.value?.brand_color && /^#[0-9a-fA-F]{6}$/.test(profile.value.brand_color)) setBrandColor(profile.value.brand_color);
     }
-    const failed = [invoices, shiftRows, expenseRows, tableRows, profile, ingredientRows].find(result => result.status === "rejected") as PromiseRejectedResult | undefined;
+    const failed = [invoices, shiftRows, currentShiftRow, expenseRows, tableRows, profile, ingredientRows].find(result => result.status === "rejected") as PromiseRejectedResult | undefined;
     if (failed) setToast(errorText(failed.reason, "دریافت اطلاعات پنل از سرور ناموفق بود."));
   }, [backendMode, backendSlug, role]);
 
@@ -266,7 +258,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const availableNav = navItems.filter((item) => item.roles.includes(role) && !(tenantMode && !backendMode && item.id === "users"));
+  const availableNav = navItems.filter((item) => item.roles.includes(role) && (backendMode || item.id !== "users"));
   const filteredItems = useMemo(() => items.filter((item) =>
     (category === "all" || item.category === category) &&
     (menuStatusFilter === "all" || (menuStatusFilter === "active" ? item.active : !item.active)) &&
@@ -395,6 +387,11 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
   const toggleSelected = (id: string) => setSelected((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
   const toggleAll = () => setSelected(selected.length === filteredItems.length ? [] : filteredItems.map((item) => item.id));
 
+  // Cashier actions need the cashier's own open shift, not another cashier's shift.
+  const openShift = backendMode && role === "cashier"
+    ? shifts.find(shift => shift.status === "open" && shift.id === currentShiftId)
+    : shifts.find(shift => shift.status === "open");
+
   return <div className={`cafe-workspace ${dark ? "cw-dark" : ""} cw-role-${role}`} style={{ "--cafe-accent": brandColor } as CSSProperties & { "--cafe-accent": string }}>
     <aside className={`cw-sidebar ${collapsed ? "collapsed" : ""} ${mobileNav ? "mobile-open" : ""}`}>
       <div className="cw-brand-row">
@@ -413,7 +410,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
           </button>;
         })}
       </nav>
-      {tenantMode && role === "owner" && !collapsed && <div className="cw-tenant-actions"><button className="cw-nav-item" onClick={onManageStaff}><Users size={19}/><span>مدیریت کارکنان</span></button><button className="cw-nav-item" onClick={onManageCredentials}><Settings size={19}/><span>اطلاعات ورود</span></button></div>}
+      {role === "owner" && !collapsed && <div className="cw-tenant-actions"><button className="cw-nav-item" onClick={onManageStaff}><Users size={19}/><span>مدیریت کارکنان</span></button><button className="cw-nav-item" onClick={onManageCredentials}><Settings size={19}/><span>اطلاعات ورود</span></button></div>}
       {!collapsed && <div className="cw-sidebar-bottom">
         <div className="cw-help-card"><Sparkles size={17}/><b>به کمک نیاز دارید؟</b><p>راهنمای کوتاه استفاده از پنل کافه</p><button onClick={() => setToast("راهنمای پنل به‌زودی در دسترس قرار می‌گیرد.")}>مشاهده راهنما <ArrowDownLeft size={14}/></button></div>
         <div className="cw-profile"><div className="cw-profile-avatar">{(staffMember?.name || cafeAccount?.ownerName || "م").slice(0,1)}</div><div><b>{staffMember?.name || cafeAccount?.ownerName || "مدیر کافه"}</b><small>{role === "owner" ? "صاحب کافه" : role === "accountant" ? "حسابدار" : "صندوق‌دار"}</small></div><MoreHorizontal size={18}/></div>
@@ -427,7 +424,7 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
           <div className="cw-breadcrumb"><span>{cafeName}</span><ChevronLeft size={14}/><b>{availableNav.find((item) => item.id === page)?.label || "خانه"}</b></div>
         </div>
         <div className="cw-topbar-actions">
-          {!tenantMode && <div className="cw-role-switch"><ShieldCheck size={15}/><CustomSelect value={role} options={[{label:"صاحب کافه",value:"owner"},{label:"حسابدار",value:"accountant"},{label:"صندوق‌دار",value:"cashier"}]} onChange={(value) => { setRole(value as Role); setPage(value === "cashier" ? "pos" : "home"); }}/></div>}{tenantMode && <button className="cw-icon-button cw-logout-button" onClick={onLogout} title="خروج از حساب" aria-label="خروج از حساب"><LogOut size={18}/></button>}
+          <button className="cw-icon-button cw-logout-button" onClick={onLogout} title="خروج از حساب" aria-label="خروج از حساب"><LogOut size={18}/></button>
           <button className="cw-icon-button" onClick={() => setDark(!dark)} aria-label="تغییر حالت رنگ">{dark ? <Sun size={18}/> : <Moon size={18}/>}</button>
           <button className="cw-icon-button cw-notification" onClick={() => setToast("اعلان جدیدی ندارید.")} aria-label="اعلان‌ها"><Bell size={18}/><i/></button>
           <span className="cw-topbar-date">{new Intl.DateTimeFormat("fa-IR", { weekday: "long", day: "numeric", month: "long" }).format(new Date())}</span>
@@ -436,12 +433,12 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
 
       <div className="cw-content">
         <input ref={fileInput} type="file" accept="image/*" capture="environment" hidden onChange={(event) => scanMenuImage(event.target.files?.[0])}/>
-        {page === "home" && (role === "accountant" ? <AccountantHomePage cafeName={cafeName} onNavigate={changePage} sales={transactions} expenses={expenses} inventory={inventorySnapshot}/> : <HomePage cafeName={cafeName} onNavigate={changePage} toast={setToast} sales={transactions} pendingSales={pendingInvoiceSnapshot} expenses={expenses} inventory={inventorySnapshot} shifts={shifts} role={role}/>)}
+        {page === "home" && (role === "accountant" ? <AccountantHomePage cafeName={cafeName} onNavigate={changePage} sales={transactions} expenses={expenses} inventory={inventorySnapshot}/> : <HomePage cafeName={cafeName} onNavigate={changePage} toast={setToast} sales={transactions} pendingSales={pendingInvoiceSnapshot} expenses={expenses} inventory={inventorySnapshot} shifts={shifts} currentShift={openShift} role={role}/>)}
         {page === "reports" && <ReportsPage toast={setToast} sales={transactions} expenses={expenses} shifts={shifts} syncBackend={backendMode} cafeSlug={backendSlug}/>}
-        {page === "accounting" && (tenantMode ? <CafeFinancePage cafeSlug={cafeAccount!.slug} brandColor={brandColor} dark={dark} onToast={setToast}/> : <AccountingPage sales={transactions} expenses={expenses} setExpenses={setExpenses} toast={setToast}/>)}
+        {page === "accounting" && <CafeFinancePage cafeSlug={cafeAccount.slug} brandColor={brandColor} dark={dark} onToast={setToast}/>}
         
         {page === "menu" && <CafeMenuManagement
-          cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"}
+          cafeSlug={cafeAccount.slug}
           items={items}
           setItems={setItems}
           addons={addonCatalog}
@@ -451,18 +448,18 @@ function CafeWorkspace({ cafeAccount, staffMember, onLogout, onManageStaff, onMa
           toast={setToast}
           onSynced={refreshBackend}
           onScanMenu={() => fileInput.current?.click()}
-          materialsContent={<InventoryPage query={inventoryQuery} setQuery={setInventoryQuery} canEdit={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={scopedKey("inventory")} syncBackend={backendMode} cafeSlug={backendSlug} onStockChange={setInventorySnapshot}/>}
+          materialsContent={<InventoryPage query={inventoryQuery} setQuery={setInventoryQuery} canEdit={role === "owner"} toast={setToast} storageKey={scopedKey("inventory")} syncBackend={backendMode} cafeSlug={backendSlug} onStockChange={setInventorySnapshot}/>}
         />}
-        {page === "inventory" && <InventoryPage query={inventoryQuery} setQuery={setInventoryQuery} canEdit={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={scopedKey("inventory")} syncBackend={backendMode} cafeSlug={backendSlug} onStockChange={setInventorySnapshot}/>}
-        {page === "users" && (backendMode ? <BackendUsersPage cafeSlug={backendSlug} toast={setToast}/> : <UsersPage staff={staff} setStaff={setStaff} cafeName={cafeName} toast={setToast}/>)}
-        {page === "digital" && <DigitalMenuStudio brandColor={brandColor} cafeName={cafeName} cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} storageKey={scopedKey("digital-menu-settings")} toast={setToast} onManageMenu={()=>changePage("menu")} onManageTables={()=>changePage("settings")}/>}
-        {page === "orders" && <OrdersPage canUpdate={role === "owner"} toast={setToast} emptyInitial={tenantMode} storageKey={tenantMode ? scopedKey("orders") : undefined} priceProposalStorageKey={tenantMode ? scopedKey("rinna-cafe-price-proposals") : undefined} syncBackend={backendMode} cafeSlug={backendSlug} onSynced={refreshBackend}/>}
-        {page === "procurement" && <CafeProcurementPage cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} onToast={setToast}/>}
+        {page === "inventory" && <InventoryPage query={inventoryQuery} setQuery={setInventoryQuery} canEdit={role === "owner"} toast={setToast} storageKey={scopedKey("inventory")} syncBackend={backendMode} cafeSlug={backendSlug} onStockChange={setInventorySnapshot}/>}
+        {page === "users" && backendMode && <BackendUsersPage cafeSlug={backendSlug} toast={setToast}/>}
+        {page === "digital" && <DigitalMenuStudio brandColor={brandColor} cafeName={cafeName} cafeSlug={cafeAccount.slug} storageKey={scopedKey("digital-menu-settings")} toast={setToast} onManageMenu={()=>changePage("menu")} onManageTables={()=>changePage("settings")}/>}
+        {page === "orders" && <OrdersPage canUpdate={role === "owner"} toast={setToast} storageKey={scopedKey("orders")} priceProposalStorageKey={scopedKey("rinna-cafe-price-proposals")} syncBackend={backendMode} cafeSlug={backendSlug} onSynced={refreshBackend}/>}
+        {page === "procurement" && <CafeProcurementPage cafeSlug={cafeAccount.slug} onToast={setToast}/>}
         {page === "settings" && <SettingsPage cafeSlug={backendSlug} syncBackend={backendMode} onRefresh={refreshBackend} cafeName={cafeName} setCafeName={setCafeName} brandColor={brandColor} setBrandColor={setBrandColor} showColorPicker={showColorPicker} setShowColorPicker={setShowColorPicker} dark={dark} setDark={setDark} toast={setToast} tables={tables} setTables={setTables}/>}
-        {page === "pos" && <PosPage syncBackend={backendMode} onSync={refreshBackend} cafeSlug={cafeAccount?.slug || routeParts[1] || "demo-cafe"} items={backendMode ? items.filter((item) => item.active && item.backendId) : items.filter((item) => item.active)} addonCatalog={addonCatalog} tables={tables} shifts={shifts} staffName={staffMember?.name || cafeAccount?.ownerName || "صندوقدار"} storageKey={scopedKey("pending-invoices")} transactions={transactions} activeInvoice={activeInvoice} setActiveInvoice={setActiveInvoice} onCheckout={(sale) => { setTransactions(current => [sale, ...current]); if(sale.shiftId) setShifts(current=>current.map(shift=>shift.id===sale.shiftId?{...shift,invoiceCount:shift.invoiceCount+1,total:shift.total+sale.total,paymentTotals:{...shift.paymentTotals,[sale.payment]:(shift.paymentTotals[sale.payment]||0)+sale.total},invoiceIds:[...shift.invoiceIds,sale.id]}:shift)); if(backendMode) void refreshBackend(); }} onNavigate={changePage} toast={setToast}/>}
-        {page === "shifts" && <ShiftManagementPage cafeSlug={backendSlug} syncBackend={backendMode} onRefresh={refreshBackend} shifts={shifts} setShifts={setShifts} staffName={staffMember?.name || cafeAccount?.ownerName || "صندوقدار"} toast={setToast}/>}
+        {page === "pos" && <PosPage syncBackend={backendMode} onSync={refreshBackend} cafeSlug={cafeAccount.slug} items={backendMode ? items.filter((item) => item.active && item.backendId) : items.filter((item) => item.active)} addonCatalog={addonCatalog} tables={tables} currentShift={openShift} staffName={staffMember?.name || cafeAccount?.ownerName || "صندوقدار"} storageKey={scopedKey("pending-invoices")} transactions={transactions} activeInvoice={activeInvoice} setActiveInvoice={setActiveInvoice} onCheckout={(sale) => { setTransactions(current => [sale, ...current]); if(sale.shiftId) setShifts(current=>current.map(shift=>shift.id===sale.shiftId?{...shift,invoiceCount:shift.invoiceCount+1,total:shift.total+sale.total,paymentTotals:{...shift.paymentTotals,[sale.payment]:(shift.paymentTotals[sale.payment]||0)+sale.total},invoiceIds:[...shift.invoiceIds,sale.id]}:shift)); if(backendMode) void refreshBackend(); }} onNavigate={changePage} toast={setToast}/>}
+        {page === "shifts" && <ShiftManagementPage cafeSlug={backendSlug} syncBackend={backendMode} onRefresh={refreshBackend} shifts={shifts} currentShift={openShift} setShifts={setShifts} staffName={staffMember?.name || cafeAccount?.ownerName || "صندوقدار"} toast={setToast}/>}
       </div>
-      <footer className="cw-footer"><span>RINNA Cafe Workspace</span><span>{backendMode ? "متصل به سرور RINNA · اطلاعات از حساب کافه بارگذاری می‌شود" : "نسخه آزمایشی · داده‌ها در همین مرورگر ذخیره می‌شوند"}</span></footer>
+      <footer className="cw-footer"><span>RINNA Cafe Workspace</span><span>{backendMode ? "متصل به سرور RINNA · اطلاعات از حساب کافه بارگذاری می‌شود" : "برای بارگذاری اطلاعات، دوباره وارد حساب کافه شوید"}</span></footer>
     </main>
 
     {showEditor && editorItem && <ItemEditor item={editorItem} inventoryItems={inventorySnapshot} onChange={setEditorItem} onClose={() => setShowEditor(false)} onSave={saveEditor}/>}
@@ -488,14 +485,14 @@ function AccountantHomePage({cafeName,onNavigate,sales,expenses,inventory}:{cafe
  </section>;
 }
 
-function HomePage({cafeName,onNavigate,toast,sales,pendingSales,expenses,inventory,shifts,role}:{cafeName:string;onNavigate:(page:Page)=>void;toast:(message:string)=>void;sales:CafeSale[];pendingSales:CafeSale[];expenses:CafeExpense[];inventory:{name:string;unit:string;qty:number;min:number}[];shifts:CafeShift[];role:Role}) {
+function HomePage({cafeName,onNavigate,toast,sales,pendingSales,expenses,inventory,shifts,currentShift,role}:{cafeName:string;onNavigate:(page:Page)=>void;toast:(message:string)=>void;sales:CafeSale[];pendingSales:CafeSale[];expenses:CafeExpense[];inventory:{name:string;unit:string;qty:number;min:number}[];shifts:CafeShift[];currentShift?:CafeShift;role:Role}) {
  const today=new Date(),isToday=(value:string)=>new Date(value).toDateString()===today.toDateString();
  const todaysSales=sales.filter(s=>isToday(s.createdAt)),todaysPending=pendingSales.filter(s=>isToday(s.createdAt)),todaysExpenses=expenses.filter(e=>isToday(e.date));
  const revenue=todaysSales.reduce((sum,s)=>sum+s.total,0),expenseTotal=todaysExpenses.reduce((sum,e)=>sum+e.amount,0);
  const methods=[{id:"pos",label:"کارت‌خوان"},{id:"transfer",label:"کارت‌به‌کارت"},{id:"cash",label:"نقدی"},{id:"snapp",label:"اسنپ‌فود"}].map(method=>({...method,amount:todaysSales.filter(s=>s.payment===method.id).reduce((sum,s)=>sum+s.total,0)}));
  const lowStock=inventory.filter(item=>item.qty<=item.min);
  const lastSales=sales.filter(s=>isToday(s.createdAt)).sort((a,b)=>+new Date(b.createdAt)-+new Date(a.createdAt)).slice(0,8);
- const activeShift=shifts.find(shift=>shift.status==="open");
+ const activeShift=currentShift;
  return <section className="cw-page">
   <div className="cw-page-heading"><div><span className="cw-eyebrow">{new Intl.DateTimeFormat("fa-IR",{weekday:"long",day:"numeric",month:"long"}).format(today)}</span><h1>روز بخیر، {role==="cashier"?"صندوق‌دار":"مدیر کافه"} <span>☀️</span></h1><p>خلاصه عملکرد واقعی {cafeName} بر اساس اطلاعات ثبت‌شده در همین کافه.</p></div><button className="cw-button cw-button-soft" onClick={()=>onNavigate(role==="owner"?"reports":"pos")}>{role==="owner"?<><BarChart3 size={16}/> مشاهده گزارشات</>:<><Wallet size={16}/> ورود به صندوق</>}</button></div>
   <div className="cw-overview-grid">
@@ -630,8 +627,8 @@ function AccountingPage({sales,expenses,setExpenses,toast}:{sales:CafeSale[];exp
  </section>;
 }
 
-function InventoryPage({query,setQuery,canEdit,toast,emptyInitial=false,storageKey,syncBackend=false,cafeSlug="",onStockChange}:{query:string;setQuery:(value:string)=>void;canEdit:boolean;toast:(message:string)=>void;emptyInitial?:boolean;storageKey?:string;syncBackend?:boolean;cafeSlug?:string;onStockChange?:(rows:CafeInventoryRow[])=>void}) {
-  const [stock,setStock] = useState<CafeInventoryRow[]>(()=>{try{const saved=storageKey?localStorage.getItem(storageKey):null;if(saved)return JSON.parse(saved) as CafeInventoryRow[];return emptyInitial?[]:[{name:"دانه قهوه اسپرسو",unit:"کیلوگرم",qty:0.8,min:2},{name:"شیر پرچرب",unit:"لیتر",qty:3,min:8},{name:"سیروپ وانیل",unit:"بطری",qty:0.45,min:1},{name:"پودر شکلات",unit:"کیلوگرم",qty:4.2,min:1},{name:"شکر",unit:"کیلوگرم",qty:8,min:2}];}catch{return [];}});
+function InventoryPage({query,setQuery,canEdit,toast,storageKey,syncBackend=false,cafeSlug="",onStockChange}:{query:string;setQuery:(value:string)=>void;canEdit:boolean;toast:(message:string)=>void;storageKey?:string;syncBackend?:boolean;cafeSlug?:string;onStockChange?:(rows:CafeInventoryRow[])=>void}) {
+  const [stock,setStock] = useState<CafeInventoryRow[]>(()=>{try{const saved=storageKey?localStorage.getItem(storageKey):null;if(saved)return JSON.parse(saved) as CafeInventoryRow[];return [];}catch{return [];}});
   const [busy,setBusy]=useState(false);
   useEffect(()=>{if(storageKey&&!syncBackend)localStorage.setItem(storageKey,JSON.stringify(stock));},[stock,storageKey,syncBackend]);
   const [filter,setFilter]=useState("all");
@@ -998,8 +995,8 @@ const mapBackendPriceProposal = (row:BackendPriceProposal):CafeCoffeePricePropos
   };
 };
 
-function OrdersPage({canUpdate,toast,emptyInitial=false,storageKey,priceProposalStorageKey,syncBackend=false,cafeSlug="",onSynced}:{canUpdate:boolean;toast:(message:string)=>void;emptyInitial?:boolean;storageKey?:string;priceProposalStorageKey?:string;syncBackend?:boolean;cafeSlug?:string;onSynced?:()=>Promise<void>|void}) {
-  const [orders,setOrders] = useState<CafeOrder[]>(()=>{try{const saved=storageKey?localStorage.getItem(storageKey):null;if(saved)return JSON.parse(saved);return emptyInitial?[]:[{id:"RN-2048",supplier:"پخش قهوه آریا",date:"امروز · ۱۰:۲۴",items:"دانه قهوه، شیر، سیروپ",total:4850000,status:"در انتظار تأیید"},{id:"RN-2041",supplier:"لبنیات سپید",date:"دیروز · ۱۶:۱۰",items:"شیر پرچرب · ۲۴ عدد",total:2160000,status:"در حال آماده‌سازی"},{id:"RN-2036",supplier:"مواد اولیه باران",date:"۲ روز پیش",items:"شکلات، پودر کاکائو، شکر",total:1730000,status:"ارسال شده"}];}catch{return [];}});
+function OrdersPage({canUpdate,toast,storageKey,priceProposalStorageKey,syncBackend=false,cafeSlug="",onSynced}:{canUpdate:boolean;toast:(message:string)=>void;storageKey?:string;priceProposalStorageKey?:string;syncBackend?:boolean;cafeSlug?:string;onSynced?:()=>Promise<void>|void}) {
+  const [orders,setOrders] = useState<CafeOrder[]>(()=>{try{const saved=storageKey?localStorage.getItem(storageKey):null;if(saved)return JSON.parse(saved);return [];}catch{return [];}});
   const [remoteOrders,setRemoteOrders] = useState<BackendSupplyOrder[]>([]);
   const [priceProposals,setPriceProposals]=useState<CafeCoffeePriceProposal[]>(()=>{try{return priceProposalStorageKey?JSON.parse(localStorage.getItem(priceProposalStorageKey)||"[]"):[];}catch{return [];}});
   const [filter,setFilter] = useState("all");
@@ -1164,8 +1161,8 @@ function SettingsPage({cafeSlug,syncBackend,onRefresh,cafeName,setCafeName,brand
   </section>;
 }
 
-function ShiftManagementPage({cafeSlug,syncBackend,onRefresh,shifts,setShifts,staffName,toast}:{cafeSlug:string;syncBackend:boolean;onRefresh:()=>Promise<void>;shifts:CafeShift[];setShifts:Dispatch<SetStateAction<CafeShift[]>>;staffName:string;toast:(message:string)=>void}) {
- const current=shifts.find(shift=>shift.status==="open"),today=new Date().toDateString();
+function ShiftManagementPage({cafeSlug,syncBackend,onRefresh,shifts,currentShift,setShifts,staffName,toast}:{cafeSlug:string;syncBackend:boolean;onRefresh:()=>Promise<void>;shifts:CafeShift[];currentShift?:CafeShift;setShifts:Dispatch<SetStateAction<CafeShift[]>>;staffName:string;toast:(message:string)=>void}) {
+ const current=currentShift,today=new Date().toDateString();
  const closedToday=shifts.filter(shift=>!shift.finalClose&&shift.status==="closed"&&new Date(shift.startedAt).toDateString()===today);
  const [busy,setBusy]=useState(false);
  const [showHandover,setShowHandover]=useState(false);
@@ -1205,7 +1202,7 @@ function PosAddonPicker({itemName,addons,search,setSearch,selected,onToggle,onCl
  const visible=addons.filter(addon=>addon.name.toLowerCase().includes(search.trim().toLowerCase()));
  return <div className="cw-modal-backdrop cw-pos-addon-backdrop" onMouseDown={onClose}><div className="cw-modal cw-pos-addon-modal" onMouseDown={event=>event.stopPropagation()}><div className="cw-modal-head"><div><span className="cw-eyebrow">ITEM ADD-ONS</span><h2>افزودنی‌های {itemName}</h2><p>انتخاب‌ها فقط برای همین آیتم در فاکتور اعمال می‌شوند.</p></div><button className="cw-icon-button" onClick={onClose}><X size={19}/></button></div><div className="cw-search cw-pos-addon-search"><Search size={18}/><input autoFocus value={search} onChange={event=>setSearch(event.target.value)} placeholder="جست‌وجوی افزودنی…"/></div><div className="cw-pos-addon-results">{visible.map(addon=>{const active=selected.some(entry=>entry.id===addon.id);return <button type="button" key={addon.id} className={"cw-pos-addon-choice"+(active?" selected":"")} onClick={()=>onToggle(addon)}><span className="cw-pos-addon-check">{active?<Check size={17}/>:<Plus size={17}/>}</span><span><b>{addon.name}</b><small>{addon.ingredients.length?number(addon.ingredients.length)+" ماده در رسپی":"بدون رسپی ثبت‌شده"}</small></span><strong>{money(addon.price)}</strong></button>;})}{!visible.length&&<div className="cw-empty"><Search size={24}/><b>افزودنی‌ای پیدا نشد</b><span>عبارت دیگری جست‌وجو کنید.</span></div>}</div><div className="cw-pos-addon-footer"><span>{number(selected.length)} افزودنی انتخاب شده</span><button className="cw-button cw-button-primary" onClick={onClose}>تأیید افزودنی‌های همین آیتم</button></div></div></div>;
 }
-function PosPage({syncBackend,onSync,cafeSlug,items,addonCatalog,tables,shifts,staffName,storageKey,transactions,activeInvoice,setActiveInvoice,onCheckout,onNavigate,toast}:{syncBackend:boolean;onSync:()=>Promise<void>;cafeSlug:string;items:CafeMenuItem[];addonCatalog:CafeAddon[];tables:CafeTable[];shifts:CafeShift[];staffName:string;storageKey:string;transactions:CafeSale[];activeInvoice:number;setActiveInvoice:(v:number)=>void;onCheckout:(sale:CafeSale)=>void;onNavigate:(page:Page)=>void;toast:(v:string)=>void}) {
+function PosPage({syncBackend,onSync,cafeSlug,items,addonCatalog,tables,currentShift,staffName,storageKey,transactions,activeInvoice,setActiveInvoice,onCheckout,onNavigate,toast}:{syncBackend:boolean;onSync:()=>Promise<void>;cafeSlug:string;items:CafeMenuItem[];addonCatalog:CafeAddon[];tables:CafeTable[];currentShift?:CafeShift;staffName:string;storageKey:string;transactions:CafeSale[];activeInvoice:number;setActiveInvoice:(v:number)=>void;onCheckout:(sale:CafeSale)=>void;onNavigate:(page:Page)=>void;toast:(v:string)=>void}) {
  type Line={id:string;productId?:string;name:string;price:number;qty:number;note?:string;addons:{id:string;name:string;price:number;qty:number;backendId?:number}[]};
  type Draft={number:number;title:string;items:Line[];orderType:string;table:string;customer:string;discount:string;discountType:"amount"|"percent"};
  const [query,setQuery]=useState(""),[category,setCategory]=useState("all"),[editing,setEditing]=useState(false);
@@ -1259,7 +1256,6 @@ function PosPage({syncBackend,onSync,cafeSlug,items,addonCatalog,tables,shifts,s
  const finishDraft=()=>{setDraft(null);setEditing(false);setEditTarget(null);setSplitItems(false);setAddonTargetLine(null);setAddonSearch("");};
   const [addonTargetLine,setAddonTargetLine]=useState<string|null>(null),[addonSearch,setAddonSearch]=useState("");
   const [splitItems,setSplitItems]=useState(false),[customerFocused,setCustomerFocused]=useState(false);
-  const currentShift=shifts.find(shift=>shift.status==="open");
  const [onlineOrders,setOnlineOrders]=useState<RemoteCafeOrder[]>([]);
  const [onlineOrdersStatus,setOnlineOrdersStatus]=useState<"connecting"|"connected"|"offline"|"unauthorized">("connecting");
  const [soundEnabled,setSoundEnabled]=useState(false);
@@ -1330,7 +1326,7 @@ function PosPage({syncBackend,onSync,cafeSlug,items,addonCatalog,tables,shifts,s
  const acceptOnlineOrder=async(order:RemoteCafeOrder)=>{
    try{
      const response=await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/orders/${order.id}/accept/`,{method:"POST",credentials:"include",headers:{Accept:"application/json"}});
-     if(!response.ok)throw new Error("تأیید سفارش در سرور انجام نشد.");
+     if(!response.ok)throw new Error(response.status===403&&!currentShift?"برای تأیید سفارش ابتدا شیفت خود را شروع کنید.":"تأیید سفارش در سرور انجام نشد.");
      const invoice=await response.json() as RemoteCafeInvoice;
      const sale=saleFromOnlineOrder(order,invoice);
      setPending(current=>current.some(item=>item.sourceOrderId===order.id)?current:[sale,...current]);
@@ -1342,7 +1338,7 @@ function PosPage({syncBackend,onSync,cafeSlug,items,addonCatalog,tables,shifts,s
  const rejectOnlineOrder=async(order:RemoteCafeOrder)=>{
    try{
      const response=await cafeApiFetch(`/cafe/${encodeURIComponent(cafeSlug)}/orders/${order.id}/reject/`,{method:"POST",credentials:"include",headers:{Accept:"application/json"}});
-     if(!response.ok)throw new Error("رد سفارش در سرور انجام نشد.");
+     if(!response.ok)throw new Error(response.status===403&&!currentShift?"برای رد سفارش ابتدا شیفت خود را شروع کنید.":"رد سفارش در سرور انجام نشد.");
      setOnlineOrders(current=>current.filter(item=>item.id!==order.id));
      toast(`سفارش ${order.order_number} رد شد.`);
    }catch(error){toast(error instanceof Error?error.message:"ارتباط با سرور برقرار نشد.");}
@@ -1479,7 +1475,7 @@ function PosPage({syncBackend,onSync,cafeSlug,items,addonCatalog,tables,shifts,s
     <div className="cw-payment-hover cw-pos-direct-pay"><button type="button" className="cw-button cw-button-soft cw-payment-trigger" disabled={busy}>ثبت و پرداخت مستقیم · کارت‌خوان <ChevronDown size={15}/></button><div className="cw-payment-menu">{paymentOptions.map(option=><button key={option.value} disabled={busy} onClick={()=>void payDirect(option.value)}>{option.label}<Check size={14}/></button>)}</div></div>
    </div></div>
   </>}
-  {!editing&&<><section className={`cw-pos-online-orders ${onlineOrders.length?"has-new":""}`}><div className="cw-pos-online-orders-head"><div><h2>سفارش‌های آنلاین جدید</h2><p>سفارش‌ها ابتدا نیاز به تأیید صندوق‌دار دارند؛ پس از تأیید وارد فاکتورهای پرداخت‌نشده می‌شوند.</p></div><div><span className="cw-panel-tag">{number(onlineOrders.length)} در انتظار تأیید</span> <span className={"cw-pos-online-connection "+onlineOrdersStatus}>{onlineOrdersStatus==="connected"?"اتصال سرور برقرار":onlineOrdersStatus==="unauthorized"?"اتصال حساب بک‌اند لازم است":onlineOrdersStatus==="offline"?"سرور در دسترس نیست":"در حال اتصال…"}</span> <button type="button" className={"cw-pos-online-sound "+(soundEnabled?"enabled":"")} onClick={enableOrderSound}>{soundEnabled?"صدای اعلان فعال است":"فعال‌سازی صدای اعلان"}</button></div></div>{onlineOrders.length?<div className="cw-pos-online-orders-list">{onlineOrders.map(order=><article className="cw-pos-online-order-card" key={order.id}><header><b>{order.order_number}</b><span>نیازمند تأیید</span></header><div className="cw-pos-online-order-meta"><span>{order.table?`میز ${order.table.table_number}${order.table.name?" · "+order.table.name:""}`:"بدون میز"}</span><span>{new Date(order.created_at).toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit"})}</span></div><div className="cw-pos-online-order-lines">{order.items.map(item=><span key={item.id}><span>{item.product_title} × {number(item.quantity)}</span><b>{money(Number(item.total_price))}</b></span>)}</div>{order.notes&&<small>{order.notes}</small>}<div className="cw-pos-online-order-footer"><strong>{money(Number(order.total_price))}</strong><div className="cw-pos-online-order-actions"><button className="reject" onClick={()=>void rejectOnlineOrder(order)}>رد سفارش</button><button className="accept" onClick={()=>void acceptOnlineOrder(order)}>تأیید و ساخت فاکتور</button></div></div></article>)}</div>:<div className="cw-empty cw-empty-compact"><Bell size={20}/><b>{onlineOrdersStatus==="unauthorized"?"اتصال حساب بک‌اند برقرار نیست":onlineOrdersStatus==="offline"?"سرویس سفارش‌گیری در دسترس نیست":"سفارش تأییدنشده‌ای وجود ندارد"}</b><span>{onlineOrdersStatus==="unauthorized"?"ورود فعلی پنل کافه محلی است؛ برای دریافت سفارش‌های بین‌دستگاهی باید نشست احراز هویت بک‌اند فعال باشد.":onlineOrdersStatus==="offline"?"پس از در دسترس قرار گرفتن API، صف سفارش‌ها دوباره بررسی می‌شود.":"هنگام ثبت سفارش مهمان، اینجا نمایش داده می‌شود."}</span></div>}</section><section className="cw-pos-pending-section"><div className="cw-panel-heading"><div><h2>فاکتورهای در انتظار پرداخت</h2><p>اولویت اول صندوق · برای پرداخت روش پرداخت را انتخاب کنید.</p></div><span className="cw-panel-tag">{number(pending.length)} فاکتور</span></div><div className="cw-pos-pending-list">{pending.length?pending.map(sale=>invoiceCard(sale,false)):<div className="cw-empty cw-empty-compact"><Receipt size={22}/><b>فاکتور در انتظار پرداختی وجود ندارد</b><span>برای شروع، روی «فاکتور جدید» بزنید.</span></div>}</div></section>
+  {!editing&&<><section className={`cw-pos-online-orders ${onlineOrders.length?"has-new":""}`}><div className="cw-pos-online-orders-head"><div><h2>سفارش‌های آنلاین جدید</h2><p>سفارش‌ها ابتدا نیاز به تأیید صندوق‌دار دارند؛ پس از تأیید وارد فاکتورهای پرداخت‌نشده می‌شوند.{!currentShift && " برای تأیید و رد سفارش‌ها ابتدا شیفت خود را شروع کنید."}</p></div><div><span className="cw-panel-tag">{number(onlineOrders.length)} در انتظار تأیید</span> <span className={"cw-pos-online-connection "+onlineOrdersStatus}>{onlineOrdersStatus==="connected"?"اتصال سرور برقرار":onlineOrdersStatus==="unauthorized"?"ورود به حساب کافه لازم است":onlineOrdersStatus==="offline"?"سرور در دسترس نیست":"در حال اتصال…"}</span> <button type="button" className={"cw-pos-online-sound "+(soundEnabled?"enabled":"")} onClick={enableOrderSound}>{soundEnabled?"صدای اعلان فعال است":"فعال‌سازی صدای اعلان"}</button></div></div>{onlineOrders.length?<div className="cw-pos-online-orders-list">{onlineOrders.map(order=><article className="cw-pos-online-order-card" key={order.id}><header><b>{order.order_number}</b><span>نیازمند تأیید</span></header><div className="cw-pos-online-order-meta"><span>{order.table?`میز ${order.table.table_number}${order.table.name?" · "+order.table.name:""}`:"بدون میز"}</span><span>{new Date(order.created_at).toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit"})}</span></div><div className="cw-pos-online-order-lines">{order.items.map(item=><span key={item.id}><span>{item.product_title} × {number(item.quantity)}</span><b>{money(Number(item.total_price))}</b></span>)}</div>{order.notes&&<small>{order.notes}</small>}<div className="cw-pos-online-order-footer"><strong>{money(Number(order.total_price))}</strong><div className="cw-pos-online-order-actions"><button className="reject" onClick={()=>void rejectOnlineOrder(order)}>رد سفارش</button><button className="accept" onClick={()=>void acceptOnlineOrder(order)}>تأیید و ساخت فاکتور</button></div></div></article>)}</div>:<div className="cw-empty cw-empty-compact"><Bell size={20}/><b>{onlineOrdersStatus==="unauthorized"?"ورود به حساب کافه لازم است":onlineOrdersStatus==="offline"?"سرویس سفارش‌گیری در دسترس نیست":"سفارش تأییدنشده‌ای وجود ندارد"}</b><span>{onlineOrdersStatus==="unauthorized"?"برای دیدن سفارش‌های آنلاین دوباره وارد حساب کافه شوید.":onlineOrdersStatus==="offline"?"پس از در دسترس قرار گرفتن API، صف سفارش‌ها دوباره بررسی می‌شود.":"هنگام ثبت سفارش مهمان، اینجا نمایش داده می‌شود."}</span></div>}</section><section className="cw-pos-pending-section"><div className="cw-panel-heading"><div><h2>فاکتورهای در انتظار پرداخت</h2><p>اولویت اول صندوق · برای پرداخت روش پرداخت را انتخاب کنید.</p></div><span className="cw-panel-tag">{number(pending.length)} فاکتور</span></div><div className="cw-pos-pending-list">{pending.length?pending.map(sale=>invoiceCard(sale,false)):<div className="cw-empty cw-empty-compact"><Receipt size={22}/><b>فاکتور در انتظار پرداختی وجود ندارد</b><span>برای شروع، روی «فاکتور جدید» بزنید.</span></div>}</div></section>
     
     {!editing&&<div className="cw-pos-tabs"><div className="cw-pos-tab-caption">فاکتورهای در انتظار پرداخت</div><div className="cw-pos-open-tabs">{pending.map(sale=><button key={sale.id} className={selectedPendingId===sale.id?"active":""} onClick={()=>{setSelectedPendingId(sale.id);document.getElementById("cw-"+sale.id)?.scrollIntoView({behavior:"smooth",block:"nearest"});}}>{sale.title||sale.id}</button>)}</div><span className="cw-pos-pending-count">{number(pending.length)}</span><button className="cw-pos-new-tab" onClick={startInvoice}><Plus size={17}/> فاکتور جدید</button></div>}
   <section className="cw-pos-recent-section"><div className="cw-panel-heading"><div><h2>۱۰ فاکتور اخیر</h2><p>آخرین فاکتورهای پرداخت‌شده</p></div><span className="cw-panel-tag">{number(recent.length)} فاکتور</span></div><div className="cw-pos-pending-list">{recent.length?recent.map(sale=>invoiceCard(sale,true)):<div className="cw-empty cw-empty-compact"><Receipt size={22}/><b>هنوز فاکتور ثبت‌شده‌ای وجود ندارد</b></div>}</div></section>

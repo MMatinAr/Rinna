@@ -44,7 +44,7 @@ export type BackendExpenseCategory = { id: number; name: string; is_active: bool
 
 export type CafeTableRow = { id: string; number: string; name: string; backendId?: number };
 export type CafeShiftRow = {
-  id: string; cashierName: string; startedAt: string; endedAt?: string; status: "open" | "closed";
+  id: string; cashierId?: number; cashierName: string; startedAt: string; endedAt?: string; status: "open" | "closed";
   invoiceCount: number; total: number; paymentTotals: Record<string, number>; invoiceIds: string[];
   expectedCash?: number; countedCash?: number; cashVariance?: number; finalClose?: boolean;
 };
@@ -93,6 +93,7 @@ export function mapBackendShift(row: BackendShift): CafeShiftRow {
   }
   return {
     id: String(row.id),
+    cashierId: row.cashier,
     cashierName: row.cashier_name || "",
     startedAt: row.started_at,
     endedAt: row.closed_at || row.finalized_at || undefined,
@@ -311,6 +312,14 @@ export const deleteCafeTable = (slug: string, id: number) =>
 // ---- Shifts ----
 
 export const fetchCafeShifts = (slug: string) => cafeApiGetAll<BackendShift>(cafePath(slug, "/shifts/"));
+
+/** The logged-in cashier's own open shift; null when they have none. */
+export const fetchCurrentCafeShift = async (slug: string): Promise<BackendShift | null> => {
+  const response = await cafeApiFetch(cafePath(slug, "/shifts/current/"));
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(await readApiError(response, "دریافت شیفت جاری از سرور ناموفق بود."));
+  return response.json() as Promise<BackendShift>;
+};
 
 export const openCafeShift = (slug: string, openingCash = 0, registerLabel = "") =>
   cafeApiMutation<BackendShift>(cafePath(slug, "/shifts/"), "POST", { opening_cash: String(openingCash), register_label: registerLabel }, "شروع شیفت جدید در سرور ناموفق بود.");

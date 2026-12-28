@@ -121,7 +121,7 @@ class BusinessProduct(models.Model):
     category = models.CharField(max_length=100)
     unit = models.CharField(max_length=80)
     description = models.TextField(blank=True)
-    image_url = models.URLField(max_length=500, blank=True)
+    image = models.ImageField(upload_to="business-products/", blank=True)
     base_price = models.PositiveBigIntegerField(help_text="Price in Toman")
     moq = models.PositiveIntegerField(default=1)
     stock = models.PositiveIntegerField(default=0)
@@ -331,3 +331,9 @@ class CoffeeMarketArticle(models.Model):
         from django.utils.html import strip_tags
         words = len(strip_tags(self.content_html or "").split())
         return max(1, (words + 179) // 180)
+
+
+from apps.upload_cleanup import register_image_cleanup as _register_image_cleanup
+
+_register_image_cleanup(BusinessProduct, ["image"])
+

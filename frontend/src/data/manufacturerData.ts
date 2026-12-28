@@ -136,7 +136,8 @@ const toDistributorView = (distributor: Distributor): ManufacturerDistributorVie
 const LIST_PAGE_SIZE = 100;
 
 export function useManufacturerData(search: string) {
-  const isMock = import.meta.env.VITE_MANUFACTURER_DATA_MODE !== "api";
+  // Demo data is opt-in only; the dashboard uses the real service by default.
+  const isMock = import.meta.env.VITE_MANUFACTURER_DATA_MODE === "mock";
   // Avoid one catalog request per keystroke while the user types a search term.
   const [debouncedSearch, setDebouncedSearch] = useState(search);
   useEffect(() => {
