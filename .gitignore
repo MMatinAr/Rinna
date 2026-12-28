@@ -43,3 +43,7 @@ Desktop.ini
 .cache/
 # TypeScript incremental build info
 *.tsbuildinfo
+
+# Local assistant notes and tool memory
+.workbuddy-ai/
+
