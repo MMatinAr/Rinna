@@ -57,6 +57,20 @@ VITE_API_BASE_URL=http://localhost:8000
 
 The backend mounts each app at its own root and does not use a shared `/api/v1` prefix. If `VITE_API_BASE_URL` is not set, the frontend falls back to same-origin requests that the Vite development proxy forwards to the backend. The Django backend lives in `backend/` and must be running separately. Some screens may show visibly disclosed sample/demo data when API data is unavailable.
 
+## Run with Docker Compose
+
+Requirements: Docker with the Compose plugin.
+
+```bash
+cp .env.example .env
+# set DJANGO_SECRET_KEY and POSTGRES_PASSWORD in .env
+docker compose up -d --build
+```
+
+Open `http://localhost:8080`. The stack has three services: `web` (nginx serving the built frontend and proxying API prefixes to the backend), `backend` (Django on gunicorn; runs `collectstatic` and `migrate` at start) and `db` (PostgreSQL with a persistent volume). Only `web` publishes a port (`WEB_PORT`, default `8080`). Uploaded media and Django static files are kept in shared named volumes between `backend` and `web`.
+
+Stop with `docker compose down` (add `-v` to also remove the database volume).
+
 ## Available scripts
 
 | Command | Purpose |
